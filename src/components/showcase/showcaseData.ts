@@ -1,9 +1,6 @@
 import type { Product } from '../../types/erp';
 
 export const SHOWCASE_CONTACT = {
-  phone: '+27 61 364 5712',
-  phoneDisplay: '+27 61 364 5712',
-  phoneHref: 'tel:+27613645712',
   whatsappNumber: '27613645712',
   whatsappDisplay: 'Chat with Us on WhatsApp',
   whatsappHref: 'https://wa.me/27613645712?text=Hello%20Savour%C3%A9%2C%20I%20would%20like%20to%20enquire%20about%20your%20artisanal%20pastry%20range.',
@@ -203,7 +200,7 @@ export const SHOWCASE_FAQS: FAQItem[] = [
     category: 'ordering',
     question: 'How do I place an enquiry or order with Savouré?',
     answer:
-      'Simply click "Enquire now" on any page or tap the Contact tab. You can message our wholesale desk directly on WhatsApp (+27 61 364 5712) or submit your requirements via our online enquiry form. We deliver nationwide across South Africa with prompt confirmation.',
+      'Simply click "Enquire now" on any page or tap the Contact tab. You can message our wholesale desk directly on WhatsApp or submit your requirements via our online enquiry form. We deliver nationwide across South Africa with prompt confirmation.',
   },
   {
     id: 'q2',

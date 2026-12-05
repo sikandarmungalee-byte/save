@@ -105,6 +105,35 @@
   transform: rotate(12deg);
 }
 
+/* Smooth horizontal marquee for Admin ERP live news footer */
+@keyframes savoureNewsMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.savoure-news-marquee {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: savoureNewsMarquee 65s linear infinite;
+}
+
+.savoure-news-marquee-wrap:hover .savoure-news-marquee,
+.savoure-news-marquee.savoure-news-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .savoure-news-marquee {
+    animation: none;
+  }
+}
+
 /* Dedicated Luxury Print Stylesheet for Invoices & Documents */
 @media print {
   @page {

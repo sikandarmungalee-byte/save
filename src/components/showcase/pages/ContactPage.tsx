@@ -142,21 +142,6 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
 
               <div className="space-y-1 pt-4 border-t border-[#bd896e]/20">
                 <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#8d5037]">
-                  Call or WhatsApp
-                </span>
-                <div>
-                  <a
-                    href={SHOWCASE_CONTACT.phoneHref}
-                    className="font-serif text-lg text-[#3d2117] hover:text-[#b86643] transition-colors"
-                  >
-                    {SHOWCASE_CONTACT.phone}
-                  </a>
-                </div>
-                <p className="text-xs text-[#66483b]">Direct connection to bakery dispatch desk</p>
-              </div>
-
-              <div className="space-y-1 pt-4 border-t border-[#bd896e]/20">
-                <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#8d5037]">
                   Distribution Coverage
                 </span>
                 <p className="text-sm text-[#3d2117] font-medium leading-relaxed">

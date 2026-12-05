@@ -162,6 +162,7 @@
         "stockMovements": { "type": "array" },
         "journalEntries": { "type": "array" },
         "loginLogs": { "type": "array" },
+        "liveNews": { "type": "array" },
         "lastUpdated": { "type": "string" }
       }
     }

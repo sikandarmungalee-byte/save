@@ -36,6 +36,7 @@ import { ModuleSubcategoriesPage } from './components/dashboard/ModuleSubcategor
 import { CompactTopNav } from './components/dashboard/CompactTopNav';
 import { SubcategoryNavigationStrip } from './components/dashboard/SubcategoryNavigationStrip';
 import { UniversalInstallModal } from './components/UniversalInstallModal';
+import { AdminLiveNewsFooter } from './components/dashboard/AdminLiveNewsFooter';
 
 interface MainLayoutProps {
   onGoToWebsite?: () => void;
@@ -392,7 +393,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
         />
       ) : (
         /* SCREEN 2 & 3: MODULE VIEW WITH COMPACT TOP NAV (NO SIDEBAR) */
-        <div className="flex-1 flex flex-col min-h-screen bg-white">
+        <div className="flex-1 flex flex-col bg-white">
           {activeModule && (
             <CompactTopNav
               currentModule={activeModule}
@@ -434,6 +435,12 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
           </main>
         </div>
       )}
+
+      {/* Admin Live News Footer across Home & All ERP Modules */}
+      <AdminLiveNewsFooter
+        onSelectModule={handleSelectModule}
+        onSelectSubcategory={handleSelectSubcategory}
+      />
     </div>
   );
 };

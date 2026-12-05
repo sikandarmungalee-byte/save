@@ -119,12 +119,6 @@ export const ShowcaseFooter: React.FC<ShowcaseFooterProps> = ({
             </span>
             <div className="space-y-2 text-xs text-[#dfc4ae]">
               <div>
-                <span className="text-stone-400 block text-[10px]">Direct Phone:</span>
-                <a href={SHOWCASE_CONTACT.phoneHref} className="text-white hover:text-[#d89368] font-medium">
-                  {SHOWCASE_CONTACT.phone}
-                </a>
-              </div>
-              <div>
                 <span className="text-stone-400 block text-[10px]">Email:</span>
                 <a href={SHOWCASE_CONTACT.emailHref} className="text-white hover:text-[#d89368] font-medium">
                   {SHOWCASE_CONTACT.email}

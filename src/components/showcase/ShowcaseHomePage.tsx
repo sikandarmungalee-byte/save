@@ -141,10 +141,10 @@ export const ShowcaseHomePage: React.FC<ShowcaseHomePageProps> = ({ onNavigate }
           </div>
           <div className="flex items-center gap-4 text-xs text-stone-400">
             <a
-              href={SHOWCASE_CONTACT.phoneHref}
+              href={SHOWCASE_CONTACT.emailHref}
               className="hover:text-white transition-colors"
             >
-              Wholesale Desk: <strong className="text-stone-200">{SHOWCASE_CONTACT.phone}</strong>
+              Wholesale Desk: <strong className="text-stone-200">{SHOWCASE_CONTACT.email}</strong>
             </a>
           </div>
         </div>
@@ -691,7 +691,7 @@ export const ShowcaseHomePage: React.FC<ShowcaseHomePageProps> = ({ onNavigate }
                 {/* Actions */}
                 <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-stone-100">
                   <div className="text-xs text-stone-500 text-center sm:text-left">
-                    Direct Bakery Enquiries: <strong className="text-[#2B150A]">{SHOWCASE_CONTACT.phone}</strong>
+                    Direct Bakery Enquiries: <strong className="text-[#2B150A]">{SHOWCASE_CONTACT.email}</strong>
                   </div>
 
                   <div className="flex items-center gap-3 w-full sm:w-auto">

@@ -383,7 +383,7 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
         {!isSubmitted && (
           <div className="px-6 py-4 border-t border-[#bd896e]/30 bg-[#ead8c6] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
             <div className="text-xs text-[#66483b] text-center sm:text-left">
-              Direct desk: <strong className="text-[#3d2117]">+27 61 364 5712</strong>
+              Enquiries: <strong className="text-[#3d2117]">{SHOWCASE_CONTACT.email}</strong>
             </div>
 
             <div className="flex items-center gap-2.5 w-full sm:w-auto">

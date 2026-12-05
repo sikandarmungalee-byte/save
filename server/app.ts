@@ -1257,6 +1257,7 @@ app.post('/api/database/purge', (_req: Request, res: Response) => {
   db.leads = [];
   db.communications = [];
   db.loginLogs = [];
+  db.liveNews = [];
   saveDatabase(db);
   res.json({ success: true, message: 'All fake and transactional records purged successfully.' });
 });
@@ -1367,6 +1368,238 @@ app.post('/api/fcm/send-order-notification', (req: Request, res: Response) => {
 // Retrieve Order Push Notifications
 app.get('/api/fcm/notifications', (_req: Request, res: Response) => {
   res.json({ notifications: orderNotificationsHistory });
+});
+
+// ----------------------------------------------------
+// Live News24 (South Africa) RSS Feed Proxy & Cache
+// ----------------------------------------------------
+export interface News24Article {
+  id: string;
+  title: string;
+  summary: string;
+  url: string;
+  section: string;
+  publishedAt: string;
+  source: string;
+}
+
+let news24Cache: {
+  fetchedAt: number;
+  articles: News24Article[];
+} | null = null;
+
+const NEWS24_CACHE_TTL_MS = 3 * 60 * 1000;
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/g, "'")
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec) || 32))
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractXmlTag(block: string, tag: string): string {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i');
+  const m = block.match(re);
+  return m ? decodeHtmlEntities(m[1]) : '';
+}
+
+function resolveNews24UrlAndSection(rawUrl: string): { url: string; section: string } {
+  let cleanUrl = rawUrl.trim();
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.hostname.includes('bing.com') && parsed.searchParams.get('url')) {
+      cleanUrl = parsed.searchParams.get('url') || cleanUrl;
+    }
+  } catch {}
+
+  let section = 'News24';
+  try {
+    const u = new URL(cleanUrl);
+    if (u.hostname.includes('news24.com')) {
+      const seg = u.pathname.split('/').filter(Boolean)[0]?.toLowerCase() || '';
+      if (seg === 'fin24') section = 'Fin24';
+      else if (seg === 'sport') section = 'Sport24';
+      else if (seg === 'politics') section = 'Politics';
+      else if (seg === 'southafrica' || seg === 'news') section = 'South Africa';
+      else if (seg === 'business') section = 'Business';
+      else if (seg === 'life' || seg === 'citypress') section = 'Lifestyle';
+    }
+  } catch {}
+
+  return { url: cleanUrl, section };
+}
+
+function cleanNews24Summary(rawDesc: string, title: string): string {
+  const cleaned = decodeHtmlEntities(rawDesc);
+  if (
+    !cleaned ||
+    cleaned.toLowerCase().includes('shape the future with knowledge') ||
+    cleaned.toLowerCase().includes('free 14-day subscription') ||
+    cleaned.toLowerCase() === title.toLowerCase()
+  ) {
+    return '';
+  }
+  return cleaned.length > 220 ? `${cleaned.slice(0, 217)}...` : cleaned;
+}
+
+async function fetchLiveNews24Articles(): Promise<News24Article[]> {
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'application/rss+xml, application/xml, text/xml, */*',
+  };
+
+  const sources = [
+    {
+      kind: 'bing' as const,
+      url: 'https://www.bing.com/news/search?q=site%3Anews24.com&format=rss',
+      defaultSection: 'News24',
+    },
+    {
+      kind: 'google' as const,
+      url: 'https://news.google.com/rss?hl=en-ZA&gl=ZA&ceid=ZA:en',
+      defaultSection: 'South Africa',
+    },
+    {
+      kind: 'google' as const,
+      url: 'https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-ZA&gl=ZA&ceid=ZA:en',
+      defaultSection: 'Fin24 · Business',
+    },
+  ];
+
+  const results = await Promise.allSettled(
+    sources.map(async (src) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const res = await fetch(src.url, { headers, signal: controller.signal });
+        if (!res.ok) return [] as News24Article[];
+        const xml = await res.text();
+        const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((m) => m[1]);
+        const parsed: News24Article[] = [];
+
+        for (const item of items) {
+          const rawTitle = extractXmlTag(item, 'title');
+          const rawLink = extractXmlTag(item, 'link');
+          const rawDesc = extractXmlTag(item, 'description');
+          const rawPubDate = extractXmlTag(item, 'pubDate');
+          const rawSource = extractXmlTag(item, 'source');
+
+          if (src.kind === 'google') {
+            const isNews24 = /news24|fin24/i.test(rawSource) || /\s[-–—]\s*(News24|Fin24)$/i.test(rawTitle);
+            if (!isNews24) continue;
+          }
+
+          const title = rawTitle.replace(/\s*[-–—]\s*(News24|Fin24)\s*$/i, '').trim();
+          if (!title) continue;
+
+          const { url, section: resolvedSection } = resolveNews24UrlAndSection(rawLink);
+          const section =
+            resolvedSection !== 'News24'
+              ? resolvedSection
+              : /fin24/i.test(rawSource)
+              ? 'Fin24'
+              : src.defaultSection;
+
+          const ts = Date.parse(rawPubDate);
+          const publishedAt = !Number.isNaN(ts) ? new Date(ts).toISOString() : new Date().toISOString();
+
+          parsed.push({
+            id: `n24_${Buffer.from(title.toLowerCase().slice(0, 48)).toString('base64url')}`,
+            title,
+            summary: cleanNews24Summary(rawDesc, title),
+            url: url || 'https://www.news24.com/',
+            section,
+            publishedAt,
+            source: 'News24',
+          });
+        }
+        return parsed;
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  const seenTitles = new Set<string>();
+  const merged: News24Article[] = [];
+
+  for (const res of results) {
+    if (res.status !== 'fulfilled') continue;
+    for (const art of res.value) {
+      const key = art.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 64);
+      if (!key || seenTitles.has(key)) continue;
+      seenTitles.add(key);
+      merged.push(art);
+    }
+  }
+
+  merged.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  return merged.slice(0, 25);
+}
+
+app.get('/api/news/news24', async (req: Request, res: Response) => {
+  const forceRefresh = req.query.refresh === '1';
+  const now = Date.now();
+
+  if (!forceRefresh && news24Cache && now - news24Cache.fetchedAt < NEWS24_CACHE_TTL_MS) {
+    return res.json({
+      source: 'News24',
+      fetchedAt: new Date(news24Cache.fetchedAt).toISOString(),
+      cached: true,
+      articles: news24Cache.articles,
+    });
+  }
+
+  try {
+    const articles = await fetchLiveNews24Articles();
+    if (articles.length > 0) {
+      news24Cache = { fetchedAt: now, articles };
+      return res.json({
+        source: 'News24',
+        fetchedAt: new Date(now).toISOString(),
+        cached: false,
+        articles,
+      });
+    }
+
+    if (news24Cache) {
+      return res.json({
+        source: 'News24',
+        fetchedAt: new Date(news24Cache.fetchedAt).toISOString(),
+        cached: true,
+        articles: news24Cache.articles,
+      });
+    }
+
+    return res.json({
+      source: 'News24',
+      fetchedAt: new Date(now).toISOString(),
+      cached: false,
+      articles: [],
+    });
+  } catch (err: any) {
+    if (news24Cache) {
+      return res.json({
+        source: 'News24',
+        fetchedAt: new Date(news24Cache.fetchedAt).toISOString(),
+        cached: true,
+        articles: news24Cache.articles,
+      });
+    }
+    return res.status(502).json({
+      source: 'News24',
+      error: err?.message || 'Unable to reach live News24 feed.',
+      articles: [],
+    });
+  }
 });
 
 // Fallback for unmatched API routes - always returns JSON, never HTML

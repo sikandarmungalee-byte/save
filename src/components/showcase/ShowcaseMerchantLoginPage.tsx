@@ -9,7 +9,7 @@ import {
   Store,
   ShieldCheck,
   Truck,
-  Phone,
+  Mail,
   MessageCircle,
   CheckCircle2,
   Clock,
@@ -150,12 +150,15 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
             </div>
           </div>
 
-          {/* Bottom Helpline */}
+          {/* Bottom Desk Contact */}
           <div className="relative z-10 pt-2 flex items-center justify-between text-xs text-[#D8C7BC]">
-            <div className="flex items-center gap-2">
-              <Phone className="w-3.5 h-3.5 text-[#DE9E74]" />
-              <span className="font-mono">{SHOWCASE_CONTACT.phone}</span>
-            </div>
+            <a
+              href={SHOWCASE_CONTACT.emailHref}
+              className="flex items-center gap-2 hover:text-white transition-colors"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#DE9E74]" />
+              <span>{SHOWCASE_CONTACT.email}</span>
+            </a>
             <a
               href={SHOWCASE_CONTACT.whatsappHref}
               target="_blank"

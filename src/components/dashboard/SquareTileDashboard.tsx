@@ -227,7 +227,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   const userName = currentUser?.name || 'Master Admin';
 
   return (
-    <div className="min-h-screen bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
+    <div className="flex-1 bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
       {/* ============================================================ */}
       {/* 1. LUXURY WELCOME HEADER (WHITE + BROWN & COPPER ACCENTS)    */}
       {/* ============================================================ */}

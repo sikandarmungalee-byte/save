@@ -752,6 +752,26 @@ export interface MerchantPortalSettings {
   updatedBy?: string;
 }
 
+export type LiveNewsCategory =
+  | 'ANNOUNCEMENT'
+  | 'DISPATCH'
+  | 'FINANCE'
+  | 'PRODUCTION'
+  | 'ALERT';
+
+export interface AdminLiveNewsItem {
+  id: string;
+  title: string;
+  message: string;
+  category: LiveNewsCategory;
+  priority: 'normal' | 'urgent';
+  active: boolean;
+  targetModuleId?: string;
+  targetSubcategoryId?: string;
+  createdBy: string;
+  createdAt: string;
+}
+
 export interface ERPDatabase {
   users: User[];
   company: CompanySettings;
@@ -779,5 +799,6 @@ export interface ERPDatabase {
   stockMovements?: StockMovement[];
   journalEntries?: JournalEntry[];
   loginLogs?: UserLoginLog[];
+  liveNews?: AdminLiveNewsItem[];
   lastUpdated: string;
 }

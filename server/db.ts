@@ -82,6 +82,7 @@ export function getCleanEmptyDatabase(): ERPDatabase {
     stockMovements: [],
     journalEntries: [],
     loginLogs: [],
+    liveNews: [],
     lastUpdated: new Date().toISOString(),
   };
 }

@@ -30,7 +30,9 @@ import {
   ProductionBatch,
   ProductionIngredientUsage,
   ProductionQualityCheck,
-  MerchantPortalSettings
+  MerchantPortalSettings,
+  AdminLiveNewsItem,
+  LiveNewsCategory
 } from '../types/erp';
 import { db, testFirebaseConnection, handleFirestoreError, OperationType } from '../lib/firebase';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -444,6 +446,19 @@ interface ERPContextType {
   completeProductionBatch: (batchId: string, actualYield: number, rejectedQuantity: number, qcNotes?: string) => Promise<void>;
   deleteProductionBatch: (batchId: string) => Promise<void>;
   
+  // Admin Live News Bulletins
+  liveNews: AdminLiveNewsItem[];
+  addLiveNewsItem: (data: {
+    title: string;
+    message: string;
+    category: LiveNewsCategory;
+    priority: 'normal' | 'urgent';
+    targetModuleId?: string;
+    targetSubcategoryId?: string;
+  }) => Promise<AdminLiveNewsItem>;
+  toggleLiveNewsItem: (id: string) => Promise<void>;
+  deleteLiveNewsItem: (id: string) => Promise<void>;
+
   // Database & Portability
   purgeMockData: () => Promise<void>;
   restoreBackup: (db: ERPDatabase) => Promise<void>;
@@ -590,6 +605,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [posSessions, setPosSessions] = useState<POSSession[]>([]);
   const [productionLines, setProductionLines] = useState<ProductionLine[]>([]);
   const [productionBatches, setProductionBatches] = useState<ProductionBatch[]>([]);
+  const [liveNews, setLiveNews] = useState<AdminLiveNewsItem[]>([]);
 
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('syncing');
@@ -611,6 +627,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     usersRef.current = users;
   }, [users]);
+  const liveNewsRef = useRef<AdminLiveNewsItem[]>(liveNews);
+  useEffect(() => {
+    liveNewsRef.current = liveNews;
+  }, [liveNews]);
 
   // Helper to persist state to local cache
   const persistToLocal = useCallback((override?: Partial<ERPDatabase>) => {
@@ -642,6 +662,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stockMovements,
         journalEntries,
         loginLogs,
+        liveNews,
         lastUpdated: new Date().toISOString(),
         ...override,
       };
@@ -649,7 +670,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Cache write warning:', e);
     }
-  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs]);
+  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
 
   // Helper to sanitize payload and remove all undefined values recursively for Firestore compatibility
   const sanitizeForCloud = (obj: any): any => {
@@ -820,6 +841,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(cleaned.loginLogs) && (respectEmptyArrays || cleaned.loginLogs.length > 0)) {
       setLoginLogs(cleaned.loginLogs);
     }
+    if (Array.isArray(cleaned.liveNews) && (respectEmptyArrays || cleaned.liveNews.length > 0)) {
+      liveNewsRef.current = cleaned.liveNews;
+      setLiveNews(cleaned.liveNews);
+    }
 
     if (cleaned.lastUpdated) {
       const ts = new Date(cleaned.lastUpdated).getTime();
@@ -988,6 +1013,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           leads: [],
           communications: [],
           loginLogs: [],
+          liveNews: [],
           lastUpdated: new Date().toISOString(),
         });
         setDoc(doc(db, 'erp', 'main'), initialPayload).catch((err) => {
@@ -2436,6 +2462,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStockMovements([]);
     setJournalEntries([]);
     setLoginLogs([]);
+    liveNewsRef.current = [];
+    setLiveNews([]);
 
     const purgedData: Partial<ERPDatabase> = {
       users: finalUsers,
@@ -2462,6 +2490,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       stockMovements: [],
       journalEntries: [],
       loginLogs: [],
+      liveNews: [],
     };
     try {
       localStorage.removeItem('savoure_merchant_reports');
@@ -2487,6 +2516,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (importedDb.payrollPayouts) setPayrollPayouts(importedDb.payrollPayouts);
     if (importedDb.stockPurchases) setStockPurchases(importedDb.stockPurchases);
     if (importedDb.stockItemStatuses) setStockItemStatuses(importedDb.stockItemStatuses);
+    if (importedDb.liveNews) {
+      liveNewsRef.current = importedDb.liveNews;
+      setLiveNews(importedDb.liveNews);
+    }
     persistToLocal(importedDb);
     await syncToCloud(importedDb);
   };
@@ -3585,6 +3618,53 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await syncToCloud({ productionBatches: nextBatches });
   };
 
+  // Admin Live News Bulletin CRUD
+  const addLiveNewsItem = async (data: {
+    title: string;
+    message: string;
+    category: LiveNewsCategory;
+    priority: 'normal' | 'urgent';
+    targetModuleId?: string;
+    targetSubcategoryId?: string;
+  }): Promise<AdminLiveNewsItem> => {
+    const item: AdminLiveNewsItem = {
+      id: `news_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: data.title.trim(),
+      message: data.message.trim(),
+      category: data.category,
+      priority: data.priority,
+      active: true,
+      targetModuleId: data.targetModuleId || undefined,
+      targetSubcategoryId: data.targetSubcategoryId || undefined,
+      createdBy: currentUser?.name || 'Admin',
+      createdAt: new Date().toISOString(),
+    };
+    const nextNews = [item, ...liveNewsRef.current];
+    liveNewsRef.current = nextNews;
+    setLiveNews(nextNews);
+    persistToLocal({ liveNews: nextNews });
+    await syncToCloud({ liveNews: nextNews });
+    return item;
+  };
+
+  const toggleLiveNewsItem = async (id: string): Promise<void> => {
+    const nextNews = liveNewsRef.current.map((n) =>
+      n.id === id ? { ...n, active: !n.active } : n
+    );
+    liveNewsRef.current = nextNews;
+    setLiveNews(nextNews);
+    persistToLocal({ liveNews: nextNews });
+    await syncToCloud({ liveNews: nextNews });
+  };
+
+  const deleteLiveNewsItem = async (id: string): Promise<void> => {
+    const nextNews = liveNewsRef.current.filter((n) => n.id !== id);
+    liveNewsRef.current = nextNews;
+    setLiveNews(nextNews);
+    persistToLocal({ liveNews: nextNews });
+    await syncToCloud({ liveNews: nextNews });
+  };
+
   return (
     <ERPContext.Provider
       value={{
@@ -3700,6 +3780,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateLead,
         deleteLead,
         addCommunication,
+        liveNews,
+        addLiveNewsItem,
+        toggleLiveNewsItem,
+        deleteLiveNewsItem,
         purgeMockData,
         restoreBackup,
       }}
