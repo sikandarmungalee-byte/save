@@ -43,7 +43,8 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
     updateMerchantOrderStatus,
     deleteMerchantOrder,
     convertOrderToInvoice,
-    company
+    users,
+    customers
   } = useERP();
 
   const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter);
@@ -125,6 +126,14 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
     }
   };
 
+  const escapeHtml = (value: string) =>
+    String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const handlePrintOrder = (order: MerchantOrder) => {
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
@@ -137,70 +146,69 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
     const doc = iframe.contentWindow?.document;
     if (!doc) return;
 
+    const linkedUser = (users || []).find((u) => u.id === order.merchantId);
+    const linkedCustomer = (customers || []).find(
+      (c) =>
+        (linkedUser?.customerId && c.id === linkedUser.customerId) ||
+        (order.merchantStoreName &&
+          (c.registeredName?.toLowerCase() === order.merchantStoreName.toLowerCase() ||
+            c.tradingName?.toLowerCase() === order.merchantStoreName.toLowerCase()))
+    );
+
+    const customerName = (order.merchantName || linkedUser?.name || linkedCustomer?.primaryContact || '').trim();
+    const companyName = (
+      order.merchantStoreName ||
+      linkedCustomer?.registeredName ||
+      linkedCustomer?.tradingName ||
+      linkedUser?.customerName ||
+      linkedUser?.merchantStoreName ||
+      ''
+    ).trim();
+
     doc.write(`
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Savouré Order Picking Slip - ${order.orderNumber}</title>
+        <title>Packing Slip</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 30px; color: #1E0F07; }
-          .header { border-bottom: 2px solid #CC8468; padding-bottom: 15px; margin-bottom: 20px; }
-          h1 { margin: 0; font-size: 24px; color: #1E0F07; }
-          .meta { font-size: 13px; color: #66483B; margin-top: 5px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-          th { background: #FBF7F1; border-bottom: 1px solid #CC8468; padding: 10px; text-align: left; font-size: 11px; text-transform: uppercase; }
-          td { border-bottom: 1px solid #eee; padding: 10px; font-size: 13px; }
-          .total { text-align: right; font-size: 16px; font-weight: bold; margin-top: 20px; }
-          .footer { margin-top: 40px; font-size: 11px; color: #888; border-top: 1px dashed #ccc; padding-top: 10px; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 32px; color: #1E0F07; }
+          .header { border-bottom: 2px solid #2B150A; padding-bottom: 14px; margin-bottom: 22px; }
+          h1 { margin: 0 0 12px 0; font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: #1E0F07; }
+          .customer-row { font-size: 14px; color: #1E0F07; margin-top: 4px; }
+          .customer-label { color: #66483B; font-weight: 600; display: inline-block; min-width: 90px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+          th { background: #FBF7F1; border-bottom: 2px solid #2B150A; padding: 10px 12px; text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+          th.qty, td.qty { text-align: right; width: 120px; font-variant-numeric: tabular-nums; }
+          td { border-bottom: 1px solid #E5DDD5; padding: 10px 12px; font-size: 14px; }
+          .pack-spec { font-size: 12px; color: #66483B; font-weight: normal; margin-left: 6px; }
         </style>
       </head>
       <body>
         <div class="header">
-          <h1>Savouré Artisanal Bakery — Order Picking Slip</h1>
-          <div class="meta">Order Number: <strong>${order.orderNumber}</strong> · Placed: ${new Date(order.createdAt).toLocaleString()}</div>
-          <div class="meta">Merchant Store: <strong>${order.merchantStoreName || order.merchantName}</strong> (${order.merchantPhone})</div>
-          <div class="meta">Branch: ${order.branch} · Delivery Target: <strong>${order.requestedDeliveryDate}</strong></div>
-          <div class="meta">Drop-off: ${order.deliveryAddress || 'Standard Delivery'}</div>
+          <h1>Packing Slip</h1>
+          ${customerName ? `<div class="customer-row"><span class="customer-label">Customer:</span> <strong>${escapeHtml(customerName)}</strong></div>` : ''}
+          ${companyName ? `<div class="customer-row"><span class="customer-label">Company:</span> <strong>${escapeHtml(companyName)}</strong></div>` : ''}
         </div>
 
         <table>
           <thead>
             <tr>
-              <th>#</th>
-              <th>Product Specialty</th>
-              <th>Pack Spec</th>
-              <th>Quantity Ordered</th>
-              <th>Unit Rate</th>
-              <th>Total (ZAR)</th>
+              <th>Product</th>
+              <th class="qty">Quantity</th>
             </tr>
           </thead>
           <tbody>
-            ${order.items.map((it, idx) => `
+            ${order.items.map((it) => `
               <tr>
-                <td>${idx + 1}</td>
-                <td><strong>${it.productName}</strong></td>
-                <td>${it.packSize}</td>
-                <td><strong>${it.quantity} packs</strong></td>
-                <td>R ${it.unitPrice.toFixed(2)}</td>
-                <td>R ${it.lineTotal.toFixed(2)}</td>
+                <td>
+                  <strong>${escapeHtml(it.productName)}</strong>
+                  ${it.packSize ? `<span class="pack-spec">(${escapeHtml(it.packSize)})</span>` : ''}
+                </td>
+                <td class="qty"><strong>${Number(it.quantity) || 0}</strong></td>
               </tr>
             `).join('')}
           </tbody>
         </table>
-
-        <div class="total">
-          Consignment Total: R ${order.total.toFixed(2)}
-        </div>
-
-        ${order.specialInstructions ? `
-          <div style="margin-top: 20px; padding: 12px; background: #FBF7F1; border-left: 3px solid #CC8468; font-size: 12px;">
-            <strong>Bakery Instructions:</strong> ${order.specialInstructions}
-          </div>
-        ` : ''}
-
-        <div class="footer">
-          Handcrafted Daily in Johannesburg · 100% Halal Certified · Nationwide Cold-Chain Delivery Desk: +27 61 364 5712
-        </div>
       </body>
       </html>
     `);
@@ -525,10 +533,10 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
                         type="button"
                         onClick={() => handlePrintOrder(ord)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FBF7F1] hover:bg-[#EAD8C6] text-[#2B150A] border border-[#BD896E]/30 font-semibold text-[11px] cursor-pointer"
-                        title="Print Picking Slip"
+                        title="Print Packing Slip"
                       >
                         <Printer className="w-3.5 h-3.5 text-[#8D5037]" />
-                        <span>Picking Slip</span>
+                        <span>Packing Slip</span>
                       </button>
 
                       <a

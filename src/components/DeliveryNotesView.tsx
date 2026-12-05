@@ -37,6 +37,7 @@ export const DeliveryNotesView: React.FC<DeliveryNotesViewProps> = ({ initialSta
 
   // Selected note for Print Modal
   const [printNote, setPrintNote] = useState<DeliveryNote | null>(null);
+  const [printSlipMode, setPrintSlipMode] = useState<'packing' | 'waybill'>('packing');
 
   // Digital POD Signature Modal
   const [podNote, setPodNote] = useState<DeliveryNote | null>(null);
@@ -315,11 +316,14 @@ export const DeliveryNotesView: React.FC<DeliveryNotesViewProps> = ({ initialSta
                             </button>
                           )}
 
-                          {/* Print Waybill */}
+                          {/* Print Packing Slip */}
                           <button
-                            onClick={() => setPrintNote(note)}
+                            onClick={() => {
+                              setPrintSlipMode('packing');
+                              setPrintNote(note);
+                            }}
                             className="p-1.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white transition-colors"
-                            title="Print Delivery Slip"
+                            title="Print Packing Slip"
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
@@ -458,137 +462,226 @@ export const DeliveryNotesView: React.FC<DeliveryNotesViewProps> = ({ initialSta
         </div>
       )}
 
-      {/* Printable Delivery Slip Modal */}
-      {printNote && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl my-auto">
-            <div className="px-6 py-4 border-b border-neutral-800 flex items-center justify-between no-print bg-neutral-900/90 rounded-t-xl">
-              <span className="font-bold text-white text-sm">
-                Delivery Slip: <span className="font-mono text-[#DE9E74]">{printNote.deliveryNoteNumber}</span>
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleDeleteDeliveryNote(printNote)}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-semibold text-xs transition-colors flex items-center gap-1.5"
-                  title="Delete this delivery note"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  className="px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-neutral-950 font-semibold text-xs transition-colors flex items-center gap-1.5"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print Slip</span>
-                </button>
-                <button
-                  onClick={() => setPrintNote(null)}
-                  className="p-1 rounded text-neutral-400 hover:text-white"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+      {/* Printable Packing Slip / Waybill Modal */}
+      {printNote && (() => {
+        const linkedCustomer = customers.find((c) => c.id === printNote.customerId);
+        const customerPersonName = (
+          printNote.recipientName ||
+          printNote.merchantName ||
+          linkedCustomer?.primaryContact ||
+          ''
+        ).trim();
+        const customerCompanyName = (
+          linkedCustomer?.registeredName ||
+          printNote.customerName ||
+          linkedCustomer?.tradingName ||
+          ''
+        ).trim();
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+            <div className="w-full max-w-3xl bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl my-auto">
+              <div className="px-6 py-4 border-b border-neutral-800 flex flex-wrap items-center justify-between gap-2 no-print bg-neutral-900/90 rounded-t-xl">
+                <div className="flex items-center gap-3">
+                  <span className="font-bold text-white text-sm">
+                    {printSlipMode === 'packing' ? 'Packing Slip' : 'Delivery Waybill'}:{' '}
+                    <span className="font-mono text-[#DE9E74]">{printNote.deliveryNoteNumber}</span>
+                  </span>
+                  <div className="inline-flex items-center bg-neutral-800 p-0.5 rounded-lg border border-neutral-700">
+                    <button
+                      type="button"
+                      onClick={() => setPrintSlipMode('packing')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        printSlipMode === 'packing'
+                          ? 'bg-[#C98A5B] text-neutral-950'
+                          : 'text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      Packing Slip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintSlipMode('waybill')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        printSlipMode === 'waybill'
+                          ? 'bg-[#C98A5B] text-neutral-950'
+                          : 'text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      POD Waybill
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleDeleteDeliveryNote(printNote)}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-semibold text-xs transition-colors flex items-center gap-1.5"
+                    title="Delete this delivery note"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                  <button
+                    onClick={() => window.print()}
+                    className="px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-neutral-950 font-semibold text-xs transition-colors flex items-center gap-1.5"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Print Slip</span>
+                  </button>
+                  <button
+                    onClick={() => setPrintNote(null)}
+                    className="p-1 rounded text-neutral-400 hover:text-white"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Printable Waybill Sheet */}
-            <div className="p-8 bg-neutral-950/40">
-              <div className="print-container bg-white text-neutral-900 rounded-lg p-8 shadow-lg text-xs font-sans border border-neutral-200">
-                <div className="flex justify-between items-start border-b-2 border-neutral-900 pb-4 mb-4">
-                  <div className="flex items-start gap-3">
-                    <img
-                      src={company.logoUrl || "/src/assets/images/savoure_master_logo_1790775722136.jpg"}
-                      alt="Savouré Logo"
-                      className="w-12 h-12 rounded-full object-cover border border-[#C98A5B] shrink-0"
-                    />
-                    <div>
-                      <h2 className="text-xl font-serif font-bold text-neutral-950">{company.companyName}</h2>
-                      <div className="text-[11px] text-[#9B5D34] font-serif font-semibold italic">{company.tradingName}</div>
-                      <div className="text-[11px] text-neutral-600">{company.address}</div>
-                      <div className="text-[11px] text-neutral-600">Dispatch Desk: {company.phone}</div>
+              {/* Printable Sheet */}
+              <div className="p-8 bg-neutral-950/40">
+                {printSlipMode === 'packing' ? (
+                  <div className="print-container bg-white text-neutral-900 rounded-lg p-8 shadow-lg text-sm font-sans border border-neutral-200">
+                    <div className="border-b-2 border-neutral-900 pb-4 mb-5">
+                      <h2 className="text-xl font-bold uppercase tracking-wider text-neutral-950 mb-3">
+                        Packing Slip
+                      </h2>
+                      {customerPersonName && (
+                        <div className="text-sm text-neutral-900 mt-1">
+                          <span className="text-neutral-500 font-semibold inline-block w-24">Customer:</span>
+                          <span className="font-bold">{customerPersonName}</span>
+                        </div>
+                      )}
+                      {customerCompanyName && (
+                        <div className="text-sm text-neutral-900 mt-1">
+                          <span className="text-neutral-500 font-semibold inline-block w-24">Company:</span>
+                          <span className="font-bold">{customerCompanyName}</span>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="inline-block bg-[#201713] text-white font-extrabold text-xs uppercase px-2.5 py-0.5 tracking-wider mb-1 border-b border-[#C98A5B]">
-                      DELIVERY SLIP / WAYBILL
-                    </div>
-                    <div className="font-mono font-bold text-sm text-neutral-950">{printNote.deliveryNoteNumber}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono">Invoice Ref: {printNote.invoiceNumber}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono">Date: {new Date(printNote.dispatchDate).toLocaleDateString()}</div>
-                  </div>
-                </div>
 
-                {/* Logistics breakdown */}
-                <div className="grid grid-cols-2 gap-4 mb-4 pb-4 border-b border-neutral-200 text-[11px]">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-neutral-500">Delivered To:</div>
-                    <div className="font-bold text-neutral-900">{printNote.customerName}</div>
-                    <div className="font-medium text-neutral-800">{printNote.branchName}</div>
-                    <div className="text-neutral-600 leading-tight mt-0.5">{printNote.deliveryAddress}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-neutral-500">Driver & Vehicle:</div>
-                    <div className="text-neutral-900 font-medium">{printNote.driverName}</div>
-                    <div className="font-mono text-neutral-700">{printNote.vehicleReg}</div>
-                    <div className="text-[10px] text-neutral-600 mt-1">Instructions: {printNote.specialInstructions}</div>
-                  </div>
-                </div>
-
-                {/* Items checklist */}
-                <div className="mb-6">
-                  <table className="w-full text-left border-collapse text-[11px]">
-                    <thead>
-                      <tr className="border-b-2 border-neutral-900 text-[10px] font-bold uppercase text-neutral-700">
-                        <th className="py-1 px-1">SKU</th>
-                        <th className="py-1 px-2">Description</th>
-                        <th className="py-1 px-2">Pack Count</th>
-                        <th className="py-1 px-2 text-right">Ordered</th>
-                        <th className="py-1 px-2 text-right">Delivered</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-200">
-                      {printNote.items.map((it, idx) => (
-                        <tr key={it.id || idx}>
-                          <td className="py-2 px-1 font-mono text-[10px] text-neutral-600">{it.sku}</td>
-                          <td className="py-2 px-2 font-medium">{it.description}</td>
-                          <td className="py-2 px-2 text-neutral-600">{it.packSize}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{it.quantityOrdered}</td>
-                          <td className="py-2 px-2 text-right font-mono font-bold tabular-nums text-neutral-900">{it.quantityDelivered}</td>
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b-2 border-neutral-900 text-xs font-bold uppercase text-neutral-700">
+                          <th className="py-2 pr-4">Product</th>
+                          <th className="py-2 pl-4 text-right w-28">Quantity</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Signature Box Section */}
-                <div className="border-2 border-neutral-300 rounded p-4 grid grid-cols-2 gap-4">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-neutral-500 mb-2">Driver Dispatch Signature:</div>
-                    <div className="h-16 border-b border-neutral-400 flex items-end pb-1 text-neutral-600 font-mono text-[10px]">
-                      Dispatched by: {printNote.driverName}
-                    </div>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200">
+                        {printNote.items.map((it, idx) => (
+                          <tr key={it.id || idx}>
+                            <td className="py-2.5 pr-4 font-semibold text-neutral-900">
+                              {it.description}
+                              {it.packSize ? (
+                                <span className="ml-1.5 text-xs font-normal text-neutral-500">
+                                  ({it.packSize})
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="py-2.5 pl-4 text-right font-mono font-bold tabular-nums text-neutral-950">
+                              {it.quantityDelivered || it.quantityOrdered}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-neutral-500 mb-2">Proof of Delivery (Receiving Bay):</div>
-                    {printNote.podSignature ? (
-                      <div className="h-16 flex flex-col justify-end">
-                        <img src={printNote.podSignature} alt="POD Signature" className="h-10 object-contain self-start" />
-                        <div className="text-[10px] font-mono text-neutral-700 mt-1">
-                          Received by: <span className="font-bold">{printNote.podReceivedBy}</span> ({new Date(printNote.podReceivedAt || '').toLocaleString()})
+                ) : (
+                  <div className="print-container bg-white text-neutral-900 rounded-lg p-8 shadow-lg text-xs font-sans border border-neutral-200">
+                    <div className="flex justify-between items-start border-b-2 border-neutral-900 pb-4 mb-4">
+                      <div className="flex items-start gap-3">
+                        <img
+                          src={company.logoUrl || "/src/assets/images/savoure_master_logo_1790775722136.jpg"}
+                          alt="Savouré Logo"
+                          className="w-12 h-12 rounded-full object-cover border border-[#C98A5B] shrink-0"
+                        />
+                        <div>
+                          <h2 className="text-xl font-serif font-bold text-neutral-950">{company.companyName}</h2>
+                          <div className="text-[11px] text-[#9B5D34] font-serif font-semibold italic">{company.tradingName}</div>
                         </div>
                       </div>
-                    ) : (
-                      <div className="h-16 border-b border-neutral-400 flex items-end pb-1 text-neutral-400 text-[10px]">
-                        Sign and Stamp upon receiving goods in good order.
+                      <div className="text-right">
+                        <div className="inline-block bg-[#201713] text-white font-extrabold text-xs uppercase px-2.5 py-0.5 tracking-wider mb-1 border-b border-[#C98A5B]">
+                          DELIVERY SLIP / WAYBILL
+                        </div>
+                        <div className="font-mono font-bold text-sm text-neutral-950">{printNote.deliveryNoteNumber}</div>
+                        <div className="text-[10px] text-neutral-500 font-mono">Invoice Ref: {printNote.invoiceNumber}</div>
+                        <div className="text-[10px] text-neutral-500 font-mono">Date: {new Date(printNote.dispatchDate).toLocaleDateString()}</div>
                       </div>
-                    )}
+                    </div>
+
+                    {/* Logistics breakdown */}
+                    <div className="grid grid-cols-2 gap-4 mb-4 pb-4 border-b border-neutral-200 text-[11px]">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-neutral-500">Delivered To:</div>
+                        <div className="font-bold text-neutral-900">{printNote.customerName}</div>
+                        <div className="font-medium text-neutral-800">{printNote.branchName}</div>
+                        <div className="text-neutral-600 leading-tight mt-0.5">{printNote.deliveryAddress}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-neutral-500">Driver & Vehicle:</div>
+                        <div className="text-neutral-900 font-medium">{printNote.driverName}</div>
+                        <div className="font-mono text-neutral-700">{printNote.vehicleReg}</div>
+                        <div className="text-[10px] text-neutral-600 mt-1">Instructions: {printNote.specialInstructions}</div>
+                      </div>
+                    </div>
+
+                    {/* Items checklist */}
+                    <div className="mb-6">
+                      <table className="w-full text-left border-collapse text-[11px]">
+                        <thead>
+                          <tr className="border-b-2 border-neutral-900 text-[10px] font-bold uppercase text-neutral-700">
+                            <th className="py-1 px-1">SKU</th>
+                            <th className="py-1 px-2">Description</th>
+                            <th className="py-1 px-2">Pack Count</th>
+                            <th className="py-1 px-2 text-right">Ordered</th>
+                            <th className="py-1 px-2 text-right">Delivered</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-200">
+                          {printNote.items.map((it, idx) => (
+                            <tr key={it.id || idx}>
+                              <td className="py-2 px-1 font-mono text-[10px] text-neutral-600">{it.sku}</td>
+                              <td className="py-2 px-2 font-medium">{it.description}</td>
+                              <td className="py-2 px-2 text-neutral-600">{it.packSize}</td>
+                              <td className="py-2 px-2 text-right font-mono tabular-nums">{it.quantityOrdered}</td>
+                              <td className="py-2 px-2 text-right font-mono font-bold tabular-nums text-neutral-900">{it.quantityDelivered}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Signature Box Section */}
+                    <div className="border-2 border-neutral-300 rounded p-4 grid grid-cols-2 gap-4">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-neutral-500 mb-2">Driver Dispatch Signature:</div>
+                        <div className="h-16 border-b border-neutral-400 flex items-end pb-1 text-neutral-600 font-mono text-[10px]">
+                          Dispatched by: {printNote.driverName}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-neutral-500 mb-2">Proof of Delivery (Receiving Bay):</div>
+                        {printNote.podSignature ? (
+                          <div className="h-16 flex flex-col justify-end">
+                            <img src={printNote.podSignature} alt="POD Signature" className="h-10 object-contain self-start" />
+                            <div className="text-[10px] font-mono text-neutral-700 mt-1">
+                              Received by: <span className="font-bold">{printNote.podReceivedBy}</span> ({new Date(printNote.podReceivedAt || '').toLocaleString()})
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="h-16 border-b border-neutral-400 flex items-end pb-1 text-neutral-400 text-[10px]">
+                            Sign and Stamp upon receiving goods in good order.
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
