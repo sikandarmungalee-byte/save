@@ -102,6 +102,30 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onNavigate }) => {
             </div>
           </div>
         </div>
+
+        {/* Directly underneath About Us: Who Do We Supply */}
+        <div className="rounded-3xl bg-[#3d2117] text-[#fff8f0] p-8 sm:p-12 border border-[#2b150a] flex flex-col lg:flex-row lg:items-center justify-between gap-6 shadow-md">
+          <div className="space-y-2 max-w-2xl">
+            <span className="text-[10px] uppercase font-bold tracking-[0.24em] text-[#d89368] block">
+              Next Under About Us
+            </span>
+            <h2 className="font-serif text-2xl sm:text-4xl font-normal text-white">
+              Who Do We Supply?
+            </h2>
+            <p className="text-xs sm:text-sm text-[#dfc4ae] leading-relaxed">
+              We proudly supply Restaurants, Retailers, Home Businesses, Businesses, and
+              Individuals — including Fresh Chilled and Frozen Options for Retail Distribution.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('who-we-supply')}
+            className="shrink-0 inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#b86643] hover:bg-[#a55635] text-white text-[10px] font-bold uppercase tracking-[0.16em] transition-colors cursor-pointer"
+          >
+            <span>Explore Who We Supply</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );

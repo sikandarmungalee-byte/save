@@ -3,6 +3,7 @@ export type UserRole = 'super_admin' | 'accountant' | 'sales' | 'logistics' | 'a
 export interface UserPermissions {
   manageUsers: boolean;
   invoices: boolean;
+  creditNotes?: boolean;
   deliveryNotes: boolean;
   quotations: boolean;
   payments: boolean;
@@ -18,6 +19,7 @@ export interface UserPermissions {
   pos?: boolean;
   productionLine?: boolean;
   merchantControls?: boolean;
+  enquiries?: boolean;
   reports: boolean;
   crmLeads: boolean;
   databaseExplorer: boolean;
@@ -245,6 +247,7 @@ export interface Invoice {
   discountTotal: number;
   grandTotal: number;
   amountPaid: number;
+  creditApplied?: number;
   balanceDue: number;
   status: InvoiceStatus;
   notes: string;
@@ -336,6 +339,81 @@ export interface Payment {
   notes: string;
   recordedBy: string;
   createdAt: string;
+}
+
+export type CreditNoteType = 'CREDIT_NOTE' | 'REFUND';
+
+export type CreditNoteSourceType = 'INVOICE' | 'MERCHANT_ORDER' | 'POS_RECEIPT' | 'STANDALONE';
+
+export type CreditNoteReason =
+  | 'Returned Goods'
+  | 'Damaged / Spoiled'
+  | 'Pricing Error'
+  | 'Short Delivery'
+  | 'Order Cancellation'
+  | 'Goodwill Discount'
+  | 'POS Return'
+  | 'Other';
+
+export type CreditNoteSettlementMethod =
+  | 'Apply to Invoice Balance'
+  | 'Account Credit'
+  | 'Bank Transfer / EFT Refund'
+  | 'Cash Refund'
+  | 'Card Refund';
+
+export type CreditNoteStatus = 'Issued' | 'Applied' | 'Refunded' | 'Voided';
+
+export interface CreditNoteItem {
+  id: string;
+  productId?: string;
+  sku: string;
+  description: string;
+  packSize: string;
+  quantity: number;
+  unitPrice: number;
+  vatRate: number;
+  subtotal: number;
+  vatAmount: number;
+  total: number;
+}
+
+export interface CreditNote {
+  id: string;
+  creditNoteNumber: string;
+  type: CreditNoteType;
+  sourceType: CreditNoteSourceType;
+  issueDate: string;
+  customerId: string;
+  customerName: string;
+  customerTradingName?: string;
+  customerVat?: string;
+  branchId?: string;
+  branchName?: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  merchantOrderId?: string;
+  merchantOrderNumber?: string;
+  posTransactionId?: string;
+  posReceiptNumber?: string;
+  items: CreditNoteItem[];
+  subtotal: number;
+  vatTotal: number;
+  grandTotal: number;
+  reason: CreditNoteReason;
+  settlementMethod: CreditNoteSettlementMethod;
+  refundReference?: string;
+  restockItems: boolean;
+  restocked: boolean;
+  journalEntryId?: string;
+  stockMovementIds?: string[];
+  status: CreditNoteStatus;
+  notes?: string;
+  createdBy: string;
+  createdAt: string;
+  voidedAt?: string;
+  voidedBy?: string;
+  voidReason?: string;
 }
 
 export type LeadStage = 'New' | 'Contacted' | 'Qualified' | 'Proposal' | 'Won' | 'Lost';
@@ -517,6 +595,8 @@ export interface JournalEntry {
   createdAt: string;
 }
 
+export type SupplyFormatOption = 'Fresh' | 'Frozen (Retail Distribution)';
+
 export interface MerchantOrderItem {
   productId: string;
   productName: string;
@@ -524,6 +604,7 @@ export interface MerchantOrderItem {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  supplyFormat?: SupplyFormatOption;
   notes?: string;
 }
 
@@ -539,6 +620,7 @@ export interface MerchantOrder {
   deliveryAddress?: string;
   requestedDeliveryDate: string;
   status: 'PENDING' | 'ACCEPTED' | 'PREPARING' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
+  distributionMode?: 'Fresh' | 'Frozen (Retail Distribution)' | 'Mixed';
   items: MerchantOrderItem[];
   subtotal: number;
   vat: number;
@@ -772,6 +854,52 @@ export interface AdminLiveNewsItem {
   createdAt: string;
 }
 
+export type EnquiryStatus = 'NEW' | 'REVIEWING' | 'CONTACTED' | 'QUOTED' | 'CLOSED';
+
+export type EnquiryCustomerType =
+  | 'Restaurant'
+  | 'Retailer'
+  | 'Home Business'
+  | 'Business'
+  | 'Individual';
+
+export interface EnquiryCartItem {
+  id: string;
+  productId?: string;
+  sku?: string;
+  productName: string;
+  category?: string;
+  packSize?: string;
+  quantity: number;
+  supplyFormat: SupplyFormatOption;
+  moqApplied?: number;
+  belowMoq?: boolean;
+  notes?: string;
+}
+
+export interface CustomerEnquiry {
+  id: string;
+  enquiryNumber: string;
+  source: 'Website Cart' | 'Website Contact' | 'WhatsApp Modal' | 'Manual Entry';
+  customerName: string;
+  companyName?: string;
+  customerType: EnquiryCustomerType;
+  email?: string;
+  phone?: string;
+  deliveryArea?: string;
+  preferredSupplyFormat: 'Fresh' | 'Frozen (Retail Distribution)' | 'Both / Mixed';
+  items: EnquiryCartItem[];
+  totalPacks: number;
+  moqStatus: 'WHOLESALE_MOQ_MET' | 'BELOW_MOQ_RETAIL_PRICING' | 'GENERAL_ENQUIRY';
+  erpOrderMoqSnapshot?: number;
+  erpLineMoqSnapshot?: number;
+  message?: string;
+  status: EnquiryStatus;
+  staffNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ERPDatabase {
   users: User[];
   company: CompanySettings;
@@ -783,6 +911,8 @@ export interface ERPDatabase {
   deliveryNotes: DeliveryNote[];
   quotations: Quotation[];
   payments: Payment[];
+  creditNotes?: CreditNote[];
+  enquiries?: CustomerEnquiry[];
   merchantOrders?: MerchantOrder[];
   merchantReports?: MerchantReport[];
   showcaseProducts?: any[];

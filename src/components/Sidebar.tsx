@@ -25,6 +25,7 @@ import {
   Globe,
   Barcode,
   Factory,
+  Inbox,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -50,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     deliveryNotes,
     quotations,
     leads,
+    enquiries,
     users,
     stockItemStatuses,
     staff,
@@ -190,6 +192,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: '52-Week Reports',
       icon: BarChart3,
       allowed: isSuperAdmin ? true : Boolean(perms?.reports),
+    },
+    {
+      id: 'enquiries',
+      label: 'Customer Enquiries',
+      icon: Inbox,
+      allowed: isSuperAdmin ? true : Boolean(perms?.enquiries ?? perms?.crmLeads ?? perms?.websiteShowcase ?? (currentUser?.role === 'sales')),
+      highlight: true,
+      badge: (enquiries || []).filter((e) => e.status === 'NEW').length > 0
+        ? `${(enquiries || []).filter((e) => e.status === 'NEW').length} new`
+        : (enquiries || []).length > 0
+          ? `${(enquiries || []).length}`
+          : undefined,
     },
     {
       id: 'crm',

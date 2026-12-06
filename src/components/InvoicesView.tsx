@@ -18,12 +18,14 @@ import {
   AlertTriangle,
   X,
   ChevronRight,
-  Download
+  Download,
+  RotateCcw
 } from 'lucide-react';
 
 interface InvoicesViewProps {
   onNavigateToDeliveryNotes?: () => void;
   onNavigateToPayments?: () => void;
+  onIssueCreditNote?: (invoiceId: string) => void;
   initialStatusFilter?: string;
   initialOpenCreate?: boolean;
   initialTab?: string;
@@ -32,6 +34,7 @@ interface InvoicesViewProps {
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
   onNavigateToDeliveryNotes,
   onNavigateToPayments,
+  onIssueCreditNote,
   initialStatusFilter,
   initialOpenCreate,
   initialTab,
@@ -551,6 +554,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         <span className={inv.balanceDue > 0 ? 'text-[#DE9E74]' : 'text-emerald-400'}>
                           {company.currency} {inv.balanceDue.toFixed(2)}
                         </span>
+                        {(Number(inv.creditApplied) || 0) > 0 && (
+                          <div className="text-[10px] font-normal text-rose-300 mt-0.5">
+                            Credited: -{company.currency} {(Number(inv.creditApplied) || 0).toFixed(2)}
+                          </div>
+                        )}
                       </td>
 
                       {/* Status Quick Update Selector */}
@@ -609,6 +617,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                               title="Record Payment against Invoice"
                             >
                               <CreditCard className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Issue Credit Note / Refund shortcut */}
+                          {onIssueCreditNote && (
+                            <button
+                              onClick={() => onIssueCreditNote(inv.id)}
+                              className="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900/80 text-rose-300 hover:text-white transition-colors"
+                              title="Issue Linked Credit Note or Refund"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
                             </button>
                           )}
 

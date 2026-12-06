@@ -1242,6 +1242,8 @@ app.post('/api/database/purge', (_req: Request, res: Response) => {
   db.deliveryNotes = [];
   db.quotations = [];
   db.payments = [];
+  db.creditNotes = [];
+  db.enquiries = [];
   db.merchantOrders = [];
   db.merchantReports = [];
   db.posTransactions = [];
@@ -1273,6 +1275,8 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
       deliveryNotes: db.deliveryNotes.length,
       quotations: db.quotations.length,
       payments: db.payments.length,
+      creditNotes: (db.creditNotes || []).length,
+      enquiries: (db.enquiries || []).length,
       leads: db.leads.length,
       communications: db.communications.length,
     },
@@ -1285,6 +1289,8 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
       deliveryNotes: db.deliveryNotes,
       quotations: db.quotations,
       payments: db.payments,
+      creditNotes: db.creditNotes || [],
+      enquiries: db.enquiries || [],
       leads: db.leads,
       communications: db.communications,
     }

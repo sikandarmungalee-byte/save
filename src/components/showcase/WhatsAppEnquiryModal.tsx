@@ -27,7 +27,7 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
   onClose,
   selectedSpecialtyId,
 }) => {
-  const { createLead, products, showcaseProducts } = useERP();
+  const { createLead, createEnquiry, products, showcaseProducts } = useERP();
   const productList = useMemo(
     () => buildLiveWebsiteProducts(products, showcaseProducts),
     [products, showcaseProducts]
@@ -94,8 +94,33 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
     const encoded = encodeURIComponent(message);
     const whatsappUrl = `https://wa.me/${SHOWCASE_CONTACT.whatsappNumber}?text=${encoded}`;
 
-    // Record lead in CRM
+    // Record enquiry in ERP Module 25 (zero prices) & CRM
     try {
+      await createEnquiry({
+        source: 'WhatsApp Modal',
+        customerName: clientName.trim() || 'WhatsApp Enquiry',
+        companyName: businessName.trim(),
+        customerType: enquiryType === 'Retail Shelving' ? 'Retailer' : enquiryType === 'Event Catering' ? 'Business' : 'Restaurant',
+        phone: clientPhone.trim(),
+        deliveryArea: deliveryArea.trim(),
+        preferredSupplyFormat: enquiryType === 'Retail Shelving' ? 'Frozen (Retail Distribution)' : 'Fresh',
+        items:
+          currentSpecialty.id !== 'general'
+            ? [
+                {
+                  productId: currentSpecialty.id,
+                  productName: currentSpecialty.name,
+                  packSize: currentSpecialty.detail,
+                  quantity: 1,
+                  supplyFormat:
+                    enquiryType === 'Retail Shelving'
+                      ? 'Frozen (Retail Distribution)'
+                      : 'Fresh',
+                },
+              ]
+            : [],
+        message: `${enquiryType}${requiredDate ? ` · Required: ${requiredDate}` : ''}${specialNotes ? ` · ${specialNotes}` : ''}`,
+      });
       await createLead({
         name: clientName.trim() || 'WhatsApp Enquiry',
         companyName: businessName.trim() || 'Direct Enquiry',
@@ -103,7 +128,7 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
         phone: clientPhone.trim(),
         status: 'NEW',
         source: 'WEBSITE',
-        notes: `Enquiry: ${currentSpecialty.name} (${enquiryType}). Area: ${deliveryArea || 'Gauteng'}. Date: ${requiredDate}. Notes: ${specialNotes}`,
+        notes: `Enquiry: ${currentSpecialty.name} (${enquiryType}). Area: ${deliveryArea || 'Nationwide'}. Date: ${requiredDate}. Notes: ${specialNotes}`,
       });
     } catch (e) {
       console.warn('CRM notice:', e);
@@ -117,12 +142,36 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
   const handleSubmitDirect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() && !clientPhone.trim()) {
-      alert('Please enter your name or phone number so our team can reach you.');
       return;
     }
 
     setIsSending(true);
     try {
+      await createEnquiry({
+        source: 'WhatsApp Modal',
+        customerName: clientName.trim() || 'Website Visitor',
+        companyName: businessName.trim(),
+        customerType: enquiryType === 'Retail Shelving' ? 'Retailer' : enquiryType === 'Event Catering' ? 'Business' : 'Restaurant',
+        phone: clientPhone.trim(),
+        deliveryArea: deliveryArea.trim(),
+        preferredSupplyFormat: enquiryType === 'Retail Shelving' ? 'Frozen (Retail Distribution)' : 'Fresh',
+        items:
+          currentSpecialty.id !== 'general'
+            ? [
+                {
+                  productId: currentSpecialty.id,
+                  productName: currentSpecialty.name,
+                  packSize: currentSpecialty.detail,
+                  quantity: 1,
+                  supplyFormat:
+                    enquiryType === 'Retail Shelving'
+                      ? 'Frozen (Retail Distribution)'
+                      : 'Fresh',
+                },
+              ]
+            : [],
+        message: `${enquiryType}${requiredDate ? ` · Required: ${requiredDate}` : ''}${specialNotes ? ` · ${specialNotes}` : ''}`,
+      });
       await createLead({
         name: clientName.trim(),
         companyName: businessName.trim() || 'Direct Customer',
@@ -181,7 +230,7 @@ export const WhatsAppEnquiryModal: React.FC<WhatsAppEnquiryModalProps> = ({
               Enquiry Received
             </h3>
             <p className="text-sm text-[#66483b] max-w-md mx-auto leading-relaxed">
-              Thank you! Our bakery dispatch manager will review your request for <strong>{currentSpecialty.name}</strong> and contact you promptly via WhatsApp or phone.
+              Thank you! Please note that <strong>this is not confirming an order — this is an enquiry only</strong>. Our team will review your request for <strong>{currentSpecialty.name}</strong> and get back to you promptly.
             </p>
             <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
               <button

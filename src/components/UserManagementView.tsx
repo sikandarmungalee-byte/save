@@ -430,7 +430,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
 
   const permissionItems: { key: keyof UserPermissions; label: string; desc: string; icon: any }[] = [
     { key: 'manageUsers', label: 'User & Role Administration', desc: 'Create users, grant/revoke permissions and reset passwords', icon: ShieldCheck },
-    { key: 'invoices', label: 'Tax Invoices & Credit Notes', desc: 'Issue, duplicate, and manage South African tax invoices', icon: FileText },
+    { key: 'invoices', label: 'Tax Invoices & Billing', desc: 'Issue, duplicate, and manage South African tax invoices', icon: FileText },
+    { key: 'creditNotes', label: 'Refunds & Credit Notes', desc: 'Issue linked credit notes, cash/EFT refunds, and inventory returns', icon: Receipt },
     { key: 'deliveryNotes', label: 'Delivery Notes & POD Signatures', desc: 'Generate delivery slips and record driver/customer POD signatures', icon: Truck },
     { key: 'quotations', label: 'Quotations & Cost Estimates', desc: 'Draft quotes and perform 1-click conversion to active invoices', icon: FileSpreadsheet },
     { key: 'payments', label: 'Payments & AR Ledger', desc: 'Log EFT payments and reconcile customer accounts receivable', icon: Receipt },

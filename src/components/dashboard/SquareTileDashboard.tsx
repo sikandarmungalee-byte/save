@@ -122,6 +122,18 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       });
     }
 
+    const newEnquiriesCount = (erp.enquiries || []).filter((e) => e.status === 'NEW').length;
+    if (newEnquiriesCount > 0) {
+      list.push({
+        id: 'enquiries-new',
+        title: `${newEnquiriesCount} New Customer Enquiries`,
+        desc: 'Incoming website cart & trade enquiries awaiting follow-up.',
+        type: 'info',
+        moduleId: 'enquiries',
+        subId: 'new-enquiries'
+      });
+    }
+
     return list;
   }, [erp]);
 
@@ -138,6 +150,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       case 'invoices':
       case 'invoice-studio':
         return Boolean(perms.invoices);
+      case 'credit-notes':
+        return Boolean(perms.creditNotes ?? perms.invoices ?? perms.payments);
       case 'delivery-notes':
         return Boolean(perms.deliveryNotes);
       case 'quotations':
@@ -164,6 +178,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         return Boolean(perms.reports);
       case 'crm':
         return Boolean(perms.crmLeads);
+      case 'enquiries':
+        return Boolean(perms.enquiries ?? perms.crmLeads ?? perms.websiteShowcase ?? (currentUser.role === 'sales'));
       case 'users':
         return Boolean(perms.manageUsers);
       case 'merchants':

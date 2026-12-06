@@ -111,14 +111,28 @@ export function handleFirestoreError(
   return errInfo;
 }
 
-// Connection test with graceful offline resilience
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error) return false;
+  const code = typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code || '') : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  const lower = msg.toLowerCase();
+  return (
+    code === 'unavailable' ||
+    lower.includes('the client is offline') ||
+    lower.includes('failed to get document from server') ||
+    lower.includes('unavailable') ||
+    lower.includes('timeout')
+  );
+}
+
+// Connection test with graceful offline & cache resilience
 export async function testFirebaseConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'erp', 'main'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase client is currently operating in offline mode.');
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firebase client is currently operating in offline/cache mode.');
     } else {
       handleFirestoreError(error, OperationType.GET, 'erp/main');
     }

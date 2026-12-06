@@ -10,6 +10,15 @@ import {
   DeliveryNote,
   Quotation,
   Payment,
+  CreditNote,
+  CreditNoteItem,
+  CreditNoteReason,
+  CreditNoteSettlementMethod,
+  CreditNoteSourceType,
+  CustomerEnquiry,
+  EnquiryCartItem,
+  EnquiryCustomerType,
+  EnquiryStatus,
   Lead,
   CommunicationLog,
   ERPDatabase,
@@ -34,7 +43,7 @@ import {
   AdminLiveNewsItem,
   LiveNewsCategory
 } from '../types/erp';
-import { db, testFirebaseConnection, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, testFirebaseConnection, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../lib/firebase';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { LEGACY_SHOWCASE_IDS, SHOWCASE_COLLECTION, ShowcaseProductItem } from '../components/showcase/showcaseData';
 import { dispatchOrderPushNotification } from '../lib/fcmNotifications';
@@ -95,6 +104,7 @@ export const MASTER_ADMIN_USER: User = {
   permissions: {
     manageUsers: true,
     invoices: true,
+    creditNotes: true,
     deliveryNotes: true,
     quotations: true,
     payments: true,
@@ -102,6 +112,7 @@ export const MASTER_ADMIN_USER: User = {
     catalog: true,
     reports: true,
     crmLeads: true,
+    enquiries: true,
     databaseExplorer: true,
     companySettings: true,
   },
@@ -312,6 +323,8 @@ interface ERPContextType {
   deliveryNotes: DeliveryNote[];
   quotations: Quotation[];
   payments: Payment[];
+  creditNotes: CreditNote[];
+  enquiries: CustomerEnquiry[];
   leads: Lead[];
   communications: CommunicationLog[];
   isLocked: boolean;
@@ -367,7 +380,51 @@ interface ERPContextType {
   // Payments
   recordPayment: (data: any) => Promise<Payment>;
   deletePayment: (id: string) => Promise<void>;
+
+  // Refunds & Credit Notes (Linked across Invoices, Orders, POS, Stock & Accounting)
+  createCreditNote: (data: {
+    sourceType?: CreditNoteSourceType;
+    issueDate?: string;
+    customerId?: string;
+    customerName: string;
+    customerTradingName?: string;
+    customerVat?: string;
+    branchId?: string;
+    branchName?: string;
+    invoiceId?: string;
+    invoiceNumber?: string;
+    merchantOrderId?: string;
+    merchantOrderNumber?: string;
+    posTransactionId?: string;
+    posReceiptNumber?: string;
+    items: Partial<CreditNoteItem>[];
+    reason: CreditNoteReason;
+    settlementMethod: CreditNoteSettlementMethod;
+    refundReference?: string;
+    restockItems?: boolean;
+    notes?: string;
+  }) => Promise<CreditNote>;
+  voidCreditNote: (id: string, voidReason?: string) => Promise<void>;
+  deleteCreditNote: (id: string) => Promise<void>;
   
+  // Customer Enquiries (Website Cart & Trade Enquiries — Zero Prices)
+  createEnquiry: (data: {
+    source?: CustomerEnquiry['source'];
+    customerName: string;
+    companyName?: string;
+    customerType: EnquiryCustomerType;
+    email?: string;
+    phone?: string;
+    deliveryArea?: string;
+    preferredSupplyFormat?: CustomerEnquiry['preferredSupplyFormat'];
+    items?: Omit<EnquiryCartItem, 'id'>[];
+    message?: string;
+    staffNotes?: string;
+  }) => Promise<CustomerEnquiry>;
+  updateEnquiryStatus: (id: string, status: EnquiryStatus) => Promise<void>;
+  updateEnquiryNotes: (id: string, staffNotes: string) => Promise<void>;
+  deleteEnquiry: (id: string) => Promise<void>;
+
   // Leads & CRM
   createLead: (data: any) => Promise<Lead>;
   updateLead: (id: string, data: any) => Promise<Lead>;
@@ -579,6 +636,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [deliveryNotes, setDeliveryNotes] = useState<DeliveryNote[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
+  const [enquiries, setEnquiries] = useState<CustomerEnquiry[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [communications, setCommunications] = useState<CommunicationLog[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -631,6 +690,34 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     liveNewsRef.current = liveNews;
   }, [liveNews]);
+  const creditNotesRef = useRef<CreditNote[]>(creditNotes);
+  useEffect(() => {
+    creditNotesRef.current = creditNotes;
+  }, [creditNotes]);
+  const enquiriesRef = useRef<CustomerEnquiry[]>(enquiries);
+  useEffect(() => {
+    enquiriesRef.current = enquiries;
+  }, [enquiries]);
+  const invoicesRef = useRef<Invoice[]>(invoices);
+  useEffect(() => {
+    invoicesRef.current = invoices;
+  }, [invoices]);
+  const stockItemStatusesRef = useRef<StockItemStatus[]>(stockItemStatuses);
+  useEffect(() => {
+    stockItemStatusesRef.current = stockItemStatuses;
+  }, [stockItemStatuses]);
+  const stockMovementsRef = useRef<StockMovement[]>(stockMovements);
+  useEffect(() => {
+    stockMovementsRef.current = stockMovements;
+  }, [stockMovements]);
+  const journalEntriesRef = useRef<JournalEntry[]>(journalEntries);
+  useEffect(() => {
+    journalEntriesRef.current = journalEntries;
+  }, [journalEntries]);
+  const posTransactionsRef = useRef<POSTransaction[]>(posTransactions);
+  useEffect(() => {
+    posTransactionsRef.current = posTransactions;
+  }, [posTransactions]);
 
   // Helper to persist state to local cache
   const persistToLocal = useCallback((override?: Partial<ERPDatabase>) => {
@@ -646,6 +733,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deliveryNotes,
         quotations,
         payments,
+        creditNotes,
+        enquiries,
         merchantOrders,
         merchantReports,
         showcaseProducts,
@@ -670,7 +759,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Cache write warning:', e);
     }
-  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
+  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, creditNotes, enquiries, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
 
   // Helper to sanitize payload and remove all undefined values recursively for Firestore compatibility
   const sanitizeForCloud = (obj: any): any => {
@@ -700,7 +789,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncStatus('synced');
       setLastSynced(new Date().toLocaleTimeString());
     } catch (err: any) {
-      if (err?.message && (err.message.includes('offline') || err.message.includes('unavailable'))) {
+      if (isFirestoreOfflineError(err)) {
         console.warn('[Firebase Cloud Sync] Client operating offline; changes cached locally.');
       } else {
         handleFirestoreError(err, OperationType.WRITE, 'erp/main');
@@ -789,6 +878,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (Array.isArray(cleaned.payments) && (respectEmptyArrays || cleaned.payments.length > 0)) {
       setPayments(cleaned.payments);
+    }
+    if (Array.isArray(cleaned.creditNotes) && (respectEmptyArrays || cleaned.creditNotes.length > 0)) {
+      creditNotesRef.current = cleaned.creditNotes;
+      setCreditNotes(cleaned.creditNotes);
+    }
+    if (Array.isArray(cleaned.enquiries) && (respectEmptyArrays || cleaned.enquiries.length > 0)) {
+      enquiriesRef.current = cleaned.enquiries;
+      setEnquiries(cleaned.enquiries);
     }
     if (Array.isArray(cleaned.merchantOrders) && (respectEmptyArrays || cleaned.merchantOrders.length > 0)) {
       setMerchantOrders(cleaned.merchantOrders);
@@ -889,7 +986,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSyncStatus('synced');
         setLastSynced(new Date().toLocaleTimeString());
       } catch (fsErr) {
-        if (fsErr instanceof Error && fsErr.message.includes('the client is offline')) {
+        if (isFirestoreOfflineError(fsErr)) {
           setSyncStatus('offline');
         } else {
           handleFirestoreError(fsErr, OperationType.GET, 'erp/main');
@@ -997,6 +1094,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           deliveryNotes: [],
           quotations: [],
           payments: [],
+          creditNotes: [],
+          enquiries: [],
           merchantOrders: [],
           merchantReports: [],
           showcaseProducts: [],
@@ -1024,7 +1123,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }, (error) => {
       if (!mounted) return;
-      if (error && error.message && (error.message.includes('offline') || error.message.includes('unavailable') || error.message.includes('timeout'))) {
+      if (isFirestoreOfflineError(error)) {
         console.warn('[Cloud Sync] Client operating in resilient offline cache mode.');
       } else {
         handleFirestoreError(error, OperationType.GET, 'erp/main');
@@ -2337,12 +2436,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let nextInvoices = invoices;
     if (inv) {
       const newPaid = Math.round((inv.amountPaid + amount) * 100) / 100;
-      const newBal = Math.max(0, Math.round((inv.grandTotal - newPaid) * 100) / 100);
+      const creditApplied = Number(inv.creditApplied) || 0;
+      const newBal = Math.max(0, Math.round((inv.grandTotal - newPaid - creditApplied) * 100) / 100);
       let newStat = inv.status;
       if (newBal <= 0.01) newStat = 'Paid';
-      else if (newPaid > 0) newStat = 'Partial';
+      else if (newPaid + creditApplied > 0) newStat = 'Partial';
 
       nextInvoices = invoices.map((i) => (i.id === inv.id ? { ...i, amountPaid: newPaid, balanceDue: newBal, status: newStat } : i));
+      invoicesRef.current = nextInvoices;
       setInvoices(nextInvoices);
     }
 
@@ -2359,6 +2460,469 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPayments(nextPayments);
     persistToLocal({ payments: nextPayments });
     await syncToCloud({ payments: nextPayments });
+  };
+
+  // Refunds & Credit Notes (Linked across Tax Invoices, Merchant Orders, POS, Stock & General Ledger)
+  const createCreditNote = async (data: {
+    sourceType?: CreditNoteSourceType;
+    issueDate?: string;
+    customerId?: string;
+    customerName: string;
+    customerTradingName?: string;
+    customerVat?: string;
+    branchId?: string;
+    branchName?: string;
+    invoiceId?: string;
+    invoiceNumber?: string;
+    merchantOrderId?: string;
+    merchantOrderNumber?: string;
+    posTransactionId?: string;
+    posReceiptNumber?: string;
+    items: Partial<CreditNoteItem>[];
+    reason: CreditNoteReason;
+    settlementMethod: CreditNoteSettlementMethod;
+    refundReference?: string;
+    restockItems?: boolean;
+    notes?: string;
+  }): Promise<CreditNote> => {
+    const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const isDirectRefund =
+      data.settlementMethod === 'Bank Transfer / EFT Refund' ||
+      data.settlementMethod === 'Cash Refund' ||
+      data.settlementMethod === 'Card Refund';
+
+    const prefix = isDirectRefund ? 'RF' : 'CN';
+    const year = new Date().getFullYear();
+    const seq = creditNotesRef.current.length + 1;
+    const creditNoteNumber = `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+    const issueDate = data.issueDate || new Date().toISOString().split('T')[0];
+    const nowIso = new Date().toISOString();
+
+    const normalizedItems: CreditNoteItem[] = (data.items || [])
+      .filter((it) => (Number(it.quantity) || 0) > 0)
+      .map((it, idx) => {
+        const qty = Number(it.quantity) || 0;
+        const unitPrice = Number(it.unitPrice) || 0;
+        const vatRate = Number(it.vatRate ?? company.vatRate ?? 0);
+        const subtotal = round2(qty * unitPrice);
+        const vatAmount = round2(subtotal * (vatRate / 100));
+        const total = round2(subtotal + vatAmount);
+        return {
+          id: it.id || `cni_${Date.now()}_${idx}`,
+          productId: it.productId,
+          sku: it.sku || 'ADJ',
+          description: it.description || 'Credit Adjustment',
+          packSize: it.packSize || 'Unit',
+          quantity: qty,
+          unitPrice,
+          vatRate,
+          subtotal,
+          vatAmount,
+          total,
+        };
+      });
+
+    const subtotal = round2(normalizedItems.reduce((acc, it) => acc + it.subtotal, 0));
+    const vatTotal = round2(normalizedItems.reduce((acc, it) => acc + it.vatAmount, 0));
+    const grandTotal = round2(subtotal + vatTotal);
+
+    const payload: Partial<ERPDatabase> = {};
+
+    // 1. Link to Tax Invoice & update balanceDue / creditApplied / status
+    let linkedInvId = data.invoiceId;
+    let linkedInvNum = data.invoiceNumber;
+    if (!linkedInvId && data.merchantOrderId) {
+      const ord = merchantOrders.find((o) => o.id === data.merchantOrderId);
+      if (ord?.invoiceId) linkedInvId = ord.invoiceId;
+    }
+    if (!linkedInvId && data.posTransactionId) {
+      const tx = posTransactionsRef.current.find((t) => t.id === data.posTransactionId);
+      if (tx?.invoiceId) linkedInvId = tx.invoiceId;
+    }
+
+    let invoiceApplied = false;
+    if (linkedInvId) {
+      const invIdx = invoicesRef.current.findIndex((i) => i.id === linkedInvId);
+      if (invIdx >= 0) {
+        const inv = invoicesRef.current[invIdx];
+        linkedInvNum = linkedInvNum || inv.invoiceNumber;
+
+        if (data.settlementMethod === 'Apply to Invoice Balance') {
+          const nextCreditApplied = round2((Number(inv.creditApplied) || 0) + grandTotal);
+          const nextBalanceDue = Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied));
+          let nextStatus = inv.status;
+          if (nextBalanceDue <= 0.01) {
+            nextStatus = 'Paid';
+          } else if (inv.amountPaid + nextCreditApplied > 0) {
+            nextStatus = 'Partial';
+          }
+          const updatedInvoices = invoicesRef.current.map((i) =>
+            i.id === inv.id
+              ? {
+                  ...i,
+                  creditApplied: nextCreditApplied,
+                  balanceDue: nextBalanceDue,
+                  status: nextStatus,
+                }
+              : i
+          );
+          invoicesRef.current = updatedInvoices;
+          setInvoices(updatedInvoices);
+          payload.invoices = updatedInvoices;
+          invoiceApplied = true;
+        }
+      }
+    }
+
+    // 2. Link to Inventory & Stock Movements when Restock Returned Goods is enabled
+    const stockMovementIds: string[] = [];
+    let didRestock = false;
+    if (data.restockItems && normalizedItems.length > 0) {
+      let nextProducts = [...productsRef.current];
+      let nextStatuses = [...stockItemStatusesRef.current];
+      let nextMovements = [...stockMovementsRef.current];
+      let productsModified = false;
+      let statusesModified = false;
+
+      normalizedItems.forEach((it, idx) => {
+        if (it.quantity <= 0) return;
+
+        // Match catalog product
+        const pIdx = nextProducts.findIndex(
+          (p) =>
+            (it.productId && p.id === it.productId) ||
+            (it.sku && it.sku !== 'ADJ' && p.sku?.toLowerCase() === it.sku.toLowerCase()) ||
+            p.name.toLowerCase() === it.description.toLowerCase()
+        );
+        if (pIdx >= 0) {
+          const prod = nextProducts[pIdx];
+          nextProducts[pIdx] = {
+            ...prod,
+            stockOnHand: round2((Number(prod.stockOnHand) || 0) + it.quantity),
+          };
+          productsModified = true;
+        }
+
+        // Match stock status record
+        const sIdx = nextStatuses.findIndex(
+          (s) =>
+            (it.sku && it.sku !== 'ADJ' && s.sku?.toLowerCase() === it.sku.toLowerCase()) ||
+            s.name.toLowerCase() === it.description.toLowerCase()
+        );
+        if (sIdx >= 0) {
+          const st = nextStatuses[sIdx];
+          nextStatuses[sIdx] = {
+            ...st,
+            quantityOnHand: round2((Number(st.quantityOnHand) || 0) + it.quantity),
+            isFinished: false,
+            updatedAt: nowIso,
+          };
+          statusesModified = true;
+        }
+
+        const mvId = `sm_cn_${Date.now()}_${idx}`;
+        const mvNum = `SM-${year}-${String(nextMovements.length + 1).padStart(4, '0')}`;
+        const newMv: StockMovement = {
+          id: mvId,
+          movementNumber: mvNum,
+          timestamp: nowIso,
+          type: 'RETURN',
+          productId: pIdx >= 0 ? nextProducts[pIdx].id : it.productId,
+          stockItemId: sIdx >= 0 ? nextStatuses[sIdx].id : undefined,
+          barcode: (pIdx >= 0 && nextProducts[pIdx].barcode) || it.sku || 'RETURN',
+          sku: it.sku,
+          productName: it.description,
+          category: pIdx >= 0 ? nextProducts[pIdx].category : 'Sales Return',
+          quantity: it.quantity,
+          unit: it.packSize || 'Unit',
+          destinationBranch: data.branchName || 'Main Bakery',
+          reason: `Sales Return (${creditNoteNumber})`,
+          notes: `Restocked via ${creditNoteNumber} for ${data.customerName} — ${data.reason}`,
+          recordedBy: currentUser?.name || 'Admin',
+          costValue: round2((pIdx >= 0 ? nextProducts[pIdx].costPrice || it.unitPrice : it.unitPrice) * it.quantity),
+        };
+        nextMovements = [newMv, ...nextMovements];
+        stockMovementIds.push(mvId);
+        didRestock = true;
+      });
+
+      if (productsModified) {
+        productsRef.current = nextProducts;
+        setProducts(nextProducts);
+        payload.products = nextProducts;
+      }
+      if (statusesModified) {
+        stockItemStatusesRef.current = nextStatuses;
+        setStockItemStatuses(nextStatuses);
+        payload.stockItemStatuses = nextStatuses;
+      }
+      if (stockMovementIds.length > 0) {
+        stockMovementsRef.current = nextMovements;
+        setStockMovements(nextMovements);
+        payload.stockMovements = nextMovements;
+      }
+    }
+
+    // 3. Link to Accounting / General Ledger (Balanced Double-Entry Journal)
+    let journalEntryId: string | undefined;
+    if (grandTotal > 0) {
+      const jeLines = [];
+      if (subtotal > 0) {
+        jeLines.push({
+          id: `jel_cn_rev_${Date.now()}`,
+          accountCode: '4010',
+          accountName: 'Sales Returns & Allowances (Contra Revenue)',
+          debit: subtotal,
+          credit: 0,
+          description: `${creditNoteNumber} — ${data.customerName}`,
+        });
+      }
+      if (vatTotal > 0) {
+        jeLines.push({
+          id: `jel_cn_vat_${Date.now() + 1}`,
+          accountCode: '2020',
+          accountName: 'SARS Output VAT Control',
+          debit: vatTotal,
+          credit: 0,
+          description: `VAT reversal on ${creditNoteNumber}`,
+        });
+      }
+
+      const creditAccount =
+        data.settlementMethod === 'Cash Refund'
+          ? { code: '1020', name: 'Petty Cash - Bakery Front & Kitchen' }
+          : data.settlementMethod === 'Bank Transfer / EFT Refund' || data.settlementMethod === 'Card Refund'
+          ? { code: '1010', name: `Bank Account - ${company.bankName || 'Operating Bank'}` }
+          : { code: '1030', name: 'Accounts Receivable (Debtors Control)' };
+
+      jeLines.push({
+        id: `jel_cn_cr_${Date.now() + 2}`,
+        accountCode: creditAccount.code,
+        accountName: creditAccount.name,
+        debit: 0,
+        credit: grandTotal,
+        description: `${data.settlementMethod}${linkedInvNum ? ` (${linkedInvNum})` : ''}`,
+      });
+
+      const newJE: JournalEntry = {
+        id: `je_cn_${Date.now()}`,
+        entryNumber: `JE-${creditNoteNumber}`,
+        date: issueDate,
+        reference: creditNoteNumber,
+        description: `${isDirectRefund ? 'Customer Refund' : 'Credit Note'} ${creditNoteNumber} — ${data.customerName} (${data.reason})`,
+        lines: jeLines,
+        totalDebit: grandTotal,
+        totalCredit: grandTotal,
+        postedBy: currentUser?.name || 'Financial Controller',
+        createdAt: nowIso,
+      };
+      journalEntryId = newJE.id;
+      const nextJournals = [newJE, ...journalEntriesRef.current];
+      journalEntriesRef.current = nextJournals;
+      setJournalEntries(nextJournals);
+      payload.journalEntries = nextJournals;
+    }
+
+    // 4. Link to POS Receipt if sourced from POS
+    if (data.posTransactionId) {
+      const txIdx = posTransactionsRef.current.findIndex((t) => t.id === data.posTransactionId);
+      if (txIdx >= 0 && posTransactionsRef.current[txIdx].status !== 'REFUNDED') {
+        const nextTxs = posTransactionsRef.current.map((t) =>
+          t.id === data.posTransactionId
+            ? {
+                ...t,
+                status: 'REFUNDED' as const,
+                notes: `${t.notes ? t.notes + ' | ' : ''}Refunded via ${creditNoteNumber}: ${data.reason}`,
+              }
+            : t
+        );
+        posTransactionsRef.current = nextTxs;
+        setPosTransactions(nextTxs);
+        payload.posTransactions = nextTxs;
+      }
+    }
+
+    const newCN: CreditNote = {
+      id: `cn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      creditNoteNumber,
+      type: isDirectRefund ? 'REFUND' : 'CREDIT_NOTE',
+      sourceType: data.sourceType || (linkedInvId ? 'INVOICE' : data.merchantOrderId ? 'MERCHANT_ORDER' : data.posTransactionId ? 'POS_RECEIPT' : 'STANDALONE'),
+      issueDate,
+      customerId: data.customerId || '',
+      customerName: data.customerName,
+      customerTradingName: data.customerTradingName || data.customerName,
+      customerVat: data.customerVat || '',
+      branchId: data.branchId,
+      branchName: data.branchName,
+      invoiceId: linkedInvId,
+      invoiceNumber: linkedInvNum,
+      merchantOrderId: data.merchantOrderId,
+      merchantOrderNumber: data.merchantOrderNumber,
+      posTransactionId: data.posTransactionId,
+      posReceiptNumber: data.posReceiptNumber,
+      items: normalizedItems,
+      subtotal,
+      vatTotal,
+      grandTotal,
+      reason: data.reason,
+      settlementMethod: data.settlementMethod,
+      refundReference: data.refundReference || '',
+      restockItems: Boolean(data.restockItems),
+      restocked: didRestock,
+      journalEntryId,
+      stockMovementIds,
+      status: isDirectRefund ? 'Refunded' : invoiceApplied ? 'Applied' : 'Issued',
+      notes: data.notes || '',
+      createdBy: currentUser?.name || 'Admin',
+      createdAt: nowIso,
+    };
+
+    const nextCreditNotes = [newCN, ...creditNotesRef.current];
+    creditNotesRef.current = nextCreditNotes;
+    setCreditNotes(nextCreditNotes);
+    payload.creditNotes = nextCreditNotes;
+
+    persistToLocal(payload);
+    await syncToCloud(payload);
+    return newCN;
+  };
+
+  const reverseCreditNoteEffects = (cn: CreditNote): Partial<ERPDatabase> => {
+    const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const payload: Partial<ERPDatabase> = {};
+    if (cn.status === 'Voided') return payload;
+
+    // 1. Reverse applied invoice credit
+    if (cn.invoiceId && cn.settlementMethod === 'Apply to Invoice Balance') {
+      const inv = invoicesRef.current.find((i) => i.id === cn.invoiceId);
+      if (inv) {
+        const nextCreditApplied = Math.max(0, round2((Number(inv.creditApplied) || 0) - cn.grandTotal));
+        const nextBalanceDue = Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied));
+        let nextStatus = inv.status;
+        if (nextBalanceDue <= 0.01) nextStatus = 'Paid';
+        else if (inv.amountPaid + nextCreditApplied > 0) nextStatus = 'Partial';
+        else nextStatus = 'Sent';
+
+        const nextInvoices = invoicesRef.current.map((i) =>
+          i.id === inv.id
+            ? {
+                ...i,
+                creditApplied: nextCreditApplied,
+                balanceDue: nextBalanceDue,
+                status: nextStatus,
+              }
+            : i
+        );
+        invoicesRef.current = nextInvoices;
+        setInvoices(nextInvoices);
+        payload.invoices = nextInvoices;
+      }
+    }
+
+    // 2. Reverse restocked inventory
+    if (cn.restocked && cn.items.length > 0) {
+      let nextProducts = [...productsRef.current];
+      let nextStatuses = [...stockItemStatusesRef.current];
+      let productsModified = false;
+      let statusesModified = false;
+
+      cn.items.forEach((it) => {
+        const pIdx = nextProducts.findIndex(
+          (p) =>
+            (it.productId && p.id === it.productId) ||
+            (it.sku && it.sku !== 'ADJ' && p.sku?.toLowerCase() === it.sku.toLowerCase()) ||
+            p.name.toLowerCase() === it.description.toLowerCase()
+        );
+        if (pIdx >= 0) {
+          nextProducts[pIdx] = {
+            ...nextProducts[pIdx],
+            stockOnHand: Math.max(0, round2((Number(nextProducts[pIdx].stockOnHand) || 0) - it.quantity)),
+          };
+          productsModified = true;
+        }
+
+        const sIdx = nextStatuses.findIndex(
+          (s) =>
+            (it.sku && it.sku !== 'ADJ' && s.sku?.toLowerCase() === it.sku.toLowerCase()) ||
+            s.name.toLowerCase() === it.description.toLowerCase()
+        );
+        if (sIdx >= 0) {
+          nextStatuses[sIdx] = {
+            ...nextStatuses[sIdx],
+            quantityOnHand: Math.max(0, round2((Number(nextStatuses[sIdx].quantityOnHand) || 0) - it.quantity)),
+            updatedAt: new Date().toISOString(),
+          };
+          statusesModified = true;
+        }
+      });
+
+      if (productsModified) {
+        productsRef.current = nextProducts;
+        setProducts(nextProducts);
+        payload.products = nextProducts;
+      }
+      if (statusesModified) {
+        stockItemStatusesRef.current = nextStatuses;
+        setStockItemStatuses(nextStatuses);
+        payload.stockItemStatuses = nextStatuses;
+      }
+      if (cn.stockMovementIds && cn.stockMovementIds.length > 0) {
+        const idSet = new Set(cn.stockMovementIds);
+        const nextMovements = stockMovementsRef.current.filter((m) => !idSet.has(m.id));
+        stockMovementsRef.current = nextMovements;
+        setStockMovements(nextMovements);
+        payload.stockMovements = nextMovements;
+      }
+    }
+
+    // 3. Remove linked auto-posted journal entry
+    if (cn.journalEntryId) {
+      const nextJournals = journalEntriesRef.current.filter((je) => je.id !== cn.journalEntryId);
+      journalEntriesRef.current = nextJournals;
+      setJournalEntries(nextJournals);
+      payload.journalEntries = nextJournals;
+    }
+
+    return payload;
+  };
+
+  const voidCreditNote = async (id: string, voidReason?: string): Promise<void> => {
+    const target = creditNotesRef.current.find((c) => c.id === id);
+    if (!target || target.status === 'Voided') return;
+
+    const payload = reverseCreditNoteEffects(target);
+    const nextCreditNotes = creditNotesRef.current.map((c) =>
+      c.id === id
+        ? {
+            ...c,
+            status: 'Voided' as const,
+            restocked: false,
+            voidedAt: new Date().toISOString(),
+            voidedBy: currentUser?.name || 'Admin',
+            voidReason: voidReason || 'Voided by administrator',
+          }
+        : c
+    );
+    creditNotesRef.current = nextCreditNotes;
+    setCreditNotes(nextCreditNotes);
+    payload.creditNotes = nextCreditNotes;
+
+    persistToLocal(payload);
+    await syncToCloud(payload);
+  };
+
+  const deleteCreditNote = async (id: string): Promise<void> => {
+    const target = creditNotesRef.current.find((c) => c.id === id);
+    if (!target) return;
+
+    const payload = reverseCreditNoteEffects(target);
+    const nextCreditNotes = creditNotesRef.current.filter((c) => c.id !== id);
+    creditNotesRef.current = nextCreditNotes;
+    setCreditNotes(nextCreditNotes);
+    payload.creditNotes = nextCreditNotes;
+
+    persistToLocal(payload);
+    await syncToCloud(payload);
   };
 
   // CRM Leads & Communications
@@ -2433,6 +2997,135 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newComm;
   };
 
+  // Customer Enquiries (Website Cart & Trade Enquiries — Strictly Zero Prices)
+  const createEnquiry = async (data: {
+    source?: CustomerEnquiry['source'];
+    customerName: string;
+    companyName?: string;
+    customerType: EnquiryCustomerType;
+    email?: string;
+    phone?: string;
+    deliveryArea?: string;
+    preferredSupplyFormat?: CustomerEnquiry['preferredSupplyFormat'];
+    items?: Omit<EnquiryCartItem, 'id'>[];
+    message?: string;
+    staffNotes?: string;
+  }): Promise<CustomerEnquiry> => {
+    const now = new Date();
+    const currentList = enquiriesRef.current || enquiries;
+    const enquiryNumber = `ENQ-${now.getFullYear()}-${String(currentList.length + 1).padStart(4, '0')}`;
+    const liveSettings = merchantSettingsRef.current || merchantSettings;
+    const liveProducts = productsRef.current || products;
+
+    const orderMoq = liveSettings.enforceMoq ? Math.max(0, Number(liveSettings.globalMinOrderQty || 0)) : 0;
+    const lineMoq = liveSettings.enforceMoq ? Math.max(0, Number(liveSettings.globalMinLineQty || 0)) : 0;
+
+    const normalizedItems: EnquiryCartItem[] = (data.items || []).map((it, idx) => {
+      const matchedProduct = liveProducts.find(
+        (p) => (it.productId && p.id === it.productId) || p.name.toLowerCase() === it.productName.toLowerCase()
+      );
+      const effectiveItemMoq = Math.max(
+        Number(it.moqApplied || 0),
+        Number(matchedProduct?.moq || 0),
+        lineMoq
+      );
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const belowMoq = effectiveItemMoq > 0 ? qty < effectiveItemMoq : false;
+      return {
+        id: `eqi_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
+        productId: it.productId || matchedProduct?.id,
+        sku: it.sku || matchedProduct?.sku,
+        productName: it.productName,
+        category: it.category || matchedProduct?.category,
+        packSize: it.packSize || matchedProduct?.packSize,
+        quantity: qty,
+        supplyFormat: it.supplyFormat || 'Fresh',
+        moqApplied: effectiveItemMoq > 0 ? effectiveItemMoq : undefined,
+        belowMoq,
+        notes: it.notes,
+      };
+    });
+
+    const totalPacks = normalizedItems.reduce((sum, it) => sum + it.quantity, 0);
+    const anyLineBelowMoq = normalizedItems.some((it) => it.belowMoq);
+    const totalBelowOrderMoq = orderMoq > 0 && totalPacks > 0 && totalPacks < orderMoq;
+    const moqStatus: CustomerEnquiry['moqStatus'] =
+      normalizedItems.length === 0
+        ? 'GENERAL_ENQUIRY'
+        : anyLineBelowMoq || totalBelowOrderMoq
+          ? 'BELOW_MOQ_RETAIL_PRICING'
+          : 'WHOLESALE_MOQ_MET';
+
+    let preferredSupplyFormat: CustomerEnquiry['preferredSupplyFormat'] =
+      data.preferredSupplyFormat || 'Fresh';
+    if (!data.preferredSupplyFormat && normalizedItems.length > 0) {
+      const hasFresh = normalizedItems.some((it) => it.supplyFormat === 'Fresh');
+      const hasFrozen = normalizedItems.some((it) => it.supplyFormat === 'Frozen (Retail Distribution)');
+      if (hasFresh && hasFrozen) preferredSupplyFormat = 'Both / Mixed';
+      else if (hasFrozen) preferredSupplyFormat = 'Frozen (Retail Distribution)';
+      else preferredSupplyFormat = 'Fresh';
+    }
+
+    const newEnquiry: CustomerEnquiry = {
+      id: 'enq_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      enquiryNumber,
+      source: data.source || 'Website Cart',
+      customerName: data.customerName.trim() || 'Website Visitor',
+      companyName: data.companyName?.trim() || '',
+      customerType: data.customerType || 'Individual',
+      email: data.email?.trim() || '',
+      phone: data.phone?.trim() || '',
+      deliveryArea: data.deliveryArea?.trim() || '',
+      preferredSupplyFormat,
+      items: normalizedItems,
+      totalPacks,
+      moqStatus,
+      erpOrderMoqSnapshot: orderMoq > 0 ? orderMoq : undefined,
+      erpLineMoqSnapshot: lineMoq > 0 ? lineMoq : undefined,
+      message: data.message?.trim() || '',
+      status: 'NEW',
+      staffNotes: data.staffNotes?.trim() || '',
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+
+    const nextEnquiries = [newEnquiry, ...currentList];
+    enquiriesRef.current = nextEnquiries;
+    setEnquiries(nextEnquiries);
+    persistToLocal({ enquiries: nextEnquiries });
+    await syncToCloud({ enquiries: nextEnquiries });
+
+    return newEnquiry;
+  };
+
+  const updateEnquiryStatus = async (id: string, status: EnquiryStatus): Promise<void> => {
+    const nextEnquiries = (enquiriesRef.current || enquiries).map((e) =>
+      e.id === id ? { ...e, status, updatedAt: new Date().toISOString() } : e
+    );
+    enquiriesRef.current = nextEnquiries;
+    setEnquiries(nextEnquiries);
+    persistToLocal({ enquiries: nextEnquiries });
+    await syncToCloud({ enquiries: nextEnquiries });
+  };
+
+  const updateEnquiryNotes = async (id: string, staffNotes: string): Promise<void> => {
+    const nextEnquiries = (enquiriesRef.current || enquiries).map((e) =>
+      e.id === id ? { ...e, staffNotes, updatedAt: new Date().toISOString() } : e
+    );
+    enquiriesRef.current = nextEnquiries;
+    setEnquiries(nextEnquiries);
+    persistToLocal({ enquiries: nextEnquiries });
+    await syncToCloud({ enquiries: nextEnquiries });
+  };
+
+  const deleteEnquiry = async (id: string): Promise<void> => {
+    const nextEnquiries = (enquiriesRef.current || enquiries).filter((e) => e.id !== id);
+    enquiriesRef.current = nextEnquiries;
+    setEnquiries(nextEnquiries);
+    persistToLocal({ enquiries: nextEnquiries });
+    await syncToCloud({ enquiries: nextEnquiries });
+  };
+
   // Database Tools
   const purgeMockData = async () => {
     const cleanUsers = users.filter((u) => u.role === 'super_admin');
@@ -2446,6 +3139,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDeliveryNotes([]);
     setQuotations([]);
     setPayments([]);
+    creditNotesRef.current = [];
+    setCreditNotes([]);
+    enquiriesRef.current = [];
+    setEnquiries([]);
     setMerchantOrders([]);
     setMerchantReports([]);
     setShowcaseProducts([]);
@@ -2474,6 +3171,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deliveryNotes: [],
       quotations: [],
       payments: [],
+      creditNotes: [],
+      enquiries: [],
       merchantOrders: [],
       merchantReports: [],
       showcaseProducts: [],
@@ -2509,6 +3208,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (importedDb.deliveryNotes) setDeliveryNotes(importedDb.deliveryNotes);
     if (importedDb.quotations) setQuotations(importedDb.quotations);
     if (importedDb.payments) setPayments(importedDb.payments);
+    if (importedDb.creditNotes) {
+      creditNotesRef.current = importedDb.creditNotes;
+      setCreditNotes(importedDb.creditNotes);
+    }
+    if (importedDb.enquiries) {
+      enquiriesRef.current = importedDb.enquiries;
+      setEnquiries(importedDb.enquiries);
+    }
     if (importedDb.leads) setLeads(importedDb.leads);
     if (importedDb.communications) setCommunications(importedDb.communications);
     if (importedDb.users) setUsers(importedDb.users);
@@ -3072,6 +3779,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deliveryAddress: data.deliveryAddress || currentUser?.deliveryAddress || 'Direct Store Delivery',
       requestedDeliveryDate: data.requestedDeliveryDate || new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0],
       status: 'PENDING',
+      distributionMode:
+        data.distributionMode ||
+        (items.some((i) => i.supplyFormat === 'Frozen (Retail Distribution)') &&
+        items.some((i) => i.supplyFormat !== 'Frozen (Retail Distribution)')
+          ? 'Mixed'
+          : items.some((i) => i.supplyFormat === 'Frozen (Retail Distribution)')
+            ? 'Frozen (Retail Distribution)'
+            : 'Fresh'),
       items,
       subtotal,
       vat,
@@ -3438,18 +4153,45 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refundPOSTransaction = async (id: string, reason?: string): Promise<void> => {
-    const nextTxs = posTransactions.map((tx) =>
-      tx.id === id
-        ? {
-            ...tx,
-            status: 'REFUNDED' as const,
-            notes: `${tx.notes ? tx.notes + ' | ' : ''}Refunded: ${reason || 'Customer return'}`,
-          }
-        : tx
-    );
-    setPosTransactions(nextTxs);
-    persistToLocal({ posTransactions: nextTxs });
-    await syncToCloud({ posTransactions: nextTxs });
+    const tx = posTransactionsRef.current.find((t) => t.id === id);
+    if (!tx || tx.status === 'REFUNDED') return;
+
+    const settlementMethod: CreditNoteSettlementMethod =
+      tx.paymentMethod === 'CASH'
+        ? 'Cash Refund'
+        : tx.paymentMethod === 'CARD'
+        ? 'Card Refund'
+        : tx.paymentMethod === 'EFT'
+        ? 'Bank Transfer / EFT Refund'
+        : tx.paymentMethod === 'ON_ACCOUNT'
+        ? 'Apply to Invoice Balance'
+        : 'Cash Refund';
+
+    const vatRate = company.vatRate || 0;
+    await createCreditNote({
+      sourceType: 'POS_RECEIPT',
+      customerId: tx.customerId || 'cust_walk_in',
+      customerName: tx.customerName || 'Walk-in Retail Customer',
+      customerTradingName: tx.customerName || 'Walk-in Retail Customer',
+      branchName: tx.branch || 'POS Retail Counter',
+      invoiceId: tx.invoiceId,
+      posTransactionId: tx.id,
+      posReceiptNumber: tx.receiptNumber,
+      items: (tx.items || []).map((it) => ({
+        productId: it.productId,
+        sku: it.sku,
+        description: it.productName,
+        packSize: it.packSize || 'Unit',
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        vatRate: it.vatApplicable === false ? 0 : vatRate,
+      })),
+      reason: 'POS Return',
+      settlementMethod,
+      refundReference: tx.receiptNumber,
+      restockItems: true,
+      notes: reason || `POS Counter Refund for receipt ${tx.receiptNumber}`,
+    });
   };
 
   // ------------------------------------------------------------------
@@ -3685,6 +4427,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deliveryNotes,
         quotations,
         payments,
+        creditNotes,
+        enquiries,
         merchantOrders,
         createMerchantOrder,
         updateMerchantOrderStatus,
@@ -3776,6 +4520,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteQuotation,
         recordPayment,
         deletePayment,
+        createCreditNote,
+        voidCreditNote,
+        deleteCreditNote,
+        createEnquiry,
+        updateEnquiryStatus,
+        updateEnquiryNotes,
+        deleteEnquiry,
         createLead,
         updateLead,
         deleteLead,

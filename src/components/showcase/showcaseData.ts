@@ -1,4 +1,4 @@
-import type { Product } from '../../types/erp';
+import type { MerchantPortalSettings, Product } from '../../types/erp';
 
 export const SHOWCASE_CONTACT = {
   whatsappNumber: '27613645712',
@@ -15,6 +15,7 @@ export type CraftSpecialty = ShowcaseProductItem;
 
 export interface ShowcaseProductItem {
   id: string;
+  sku?: string;
   name: string;
   detail: string;
   tone: 'roti' | 'wrap' | 'samosa' | 'springroll';
@@ -27,7 +28,20 @@ export interface ShowcaseProductItem {
   sizeSpec: string;
   tags: string[];
   highlights: string[];
+  moq?: number;
+  frozenAvailable?: boolean;
   sourceType?: 'erp' | 'custom';
+}
+
+export function getEffectiveWebsiteProductMoq(
+  item: Pick<ShowcaseProductItem, 'moq'>,
+  merchantSettings?: MerchantPortalSettings
+): number {
+  const productMoq = Math.max(0, Number(item.moq || 0));
+  const globalLineMoq = merchantSettings?.enforceMoq
+    ? Math.max(0, Number(merchantSettings.globalMinLineQty || 0))
+    : 0;
+  return Math.max(productMoq, globalLineMoq);
 }
 
 export const LEGACY_SHOWCASE_IDS = new Set(['roti', 'tortilla', 'samoosa', 'springroll']);
@@ -70,11 +84,13 @@ export function mapERPProductToShowcase(product: Product): ShowcaseProductItem {
     product.physicalSize && product.physicalSize.toLowerCase() !== 'standard'
       ? `Size: ${product.physicalSize}`
       : '',
+    'Available Fresh Chilled & Frozen for Retail Distribution',
     'Prepared daily in our Halaal-certified bakery',
   ].filter(Boolean);
 
   return {
     id: product.id,
+    sku: product.sku || undefined,
     name: product.name,
     detail,
     tone,
@@ -89,6 +105,8 @@ export function mapERPProductToShowcase(product: Product): ShowcaseProductItem {
     sizeSpec: product.physicalSize || '',
     tags: Array.from(new Set(tags)),
     highlights,
+    moq: product.moq && Number(product.moq) > 0 ? Number(product.moq) : undefined,
+    frozenAvailable: true,
     sourceType: 'erp',
   };
 }

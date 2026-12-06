@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../../context/ERPContext';
-import { Invoice, DeliveryNote, MerchantOrderItem, Product, ProductSizeOption, MerchantOrder } from '../../types/erp';
+import { Invoice, DeliveryNote, MerchantOrderItem, Product, ProductSizeOption, MerchantOrder, CreditNote, SupplyFormatOption } from '../../types/erp';
 import {
   Store,
   FileText,
@@ -45,7 +45,9 @@ import {
   RotateCcw,
   FileDown,
   ChevronRight,
-  Scale
+  Scale,
+  Snowflake,
+  Leaf
 } from 'lucide-react';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { SHOWCASE_CONTACT } from '../showcase/showcaseData';
@@ -108,6 +110,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
     currentUser,
     users,
     invoices,
+    creditNotes,
     deliveryNotes,
     products,
     categories,
@@ -126,17 +129,19 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
     merchantSettings,
   } = useERP();
 
-  // Navigation tab: 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'delivery-notes'
-  const [activeTab, setActiveTab] = useState<'place-order' | 'my-orders' | 'reports' | 'invoices' | 'delivery-notes'>('place-order');
+  // Navigation tab: 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes'
+  const [activeTab, setActiveTab] = useState<'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes'>('place-order');
 
   // Search & filter states
   const [search, setSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'ALL' | 'Paid' | 'Pending' | 'Overdue'>('ALL');
+  const [creditNoteStatusFilter, setCreditNoteStatusFilter] = useState<'ALL' | 'Applied' | 'Refunded' | 'Issued'>('ALL');
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<'ALL' | 'In Transit' | 'Delivered'>('ALL');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'PREPARING' | 'DISPATCHED' | 'DELIVERED'>('ALL');
 
   // Modal states
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
+  const [selectedCreditNoteForPrint, setSelectedCreditNoteForPrint] = useState<CreditNote | null>(null);
   const [selectedDeliveryNoteForView, setSelectedDeliveryNoteForView] = useState<DeliveryNote | null>(null);
 
   // Digital POD Signature Modal
@@ -149,10 +154,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
   const [hasDrawn, setHasDrawn] = useState(false);
 
   // ------------------------------------------------------------------
-  // NEW ORDER FORM STATE (WITH DYNAMIC SIZE PICKER & SPECIFICATIONS)
+  // NEW ORDER FORM STATE (WITH DYNAMIC SIZE PICKER & FROZEN RETAIL OPTIONS)
   // ------------------------------------------------------------------
   const [orderQuantities, setOrderQuantities] = useState<Record<string, number>>({});
   const [selectedSizePerProduct, setSelectedSizePerProduct] = useState<Record<string, string>>({});
+  const [defaultSupplyFormat, setDefaultSupplyFormat] = useState<SupplyFormatOption>('Fresh');
+  const [itemSupplyFormats, setItemSupplyFormats] = useState<Record<string, SupplyFormatOption>>({});
   const [catalogSearch, setCatalogSearch] = useState<string>('');
   const [catalogCategory, setCatalogCategory] = useState<string>('ALL');
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
@@ -339,6 +346,42 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
     )[0];
   }, [myOrdersList]);
 
+  // ------------------------------------------------------------------
+  // STRICT AUTOMATIC FILTERING FOR MERCHANT CREDIT NOTES & REFUNDS
+  // ------------------------------------------------------------------
+  const merchantCreditNotes = useMemo(() => {
+    if (!currentUser) return [];
+    const merchantInvoiceIds = new Set(merchantInvoices.map((i) => i.id));
+    const merchantOrderIds = new Set(myOrdersList.map((o) => o.id));
+    const targetNames = [
+      currentUser.customerName?.toLowerCase(),
+      currentUser.merchantStoreName?.toLowerCase(),
+      currentUser.name?.toLowerCase(),
+      linkedCustomer?.registeredName?.toLowerCase(),
+      linkedCustomer?.tradingName?.toLowerCase(),
+    ].filter(Boolean) as string[];
+
+    return (creditNotes || [])
+      .filter((cn) => {
+        if (cn.status === 'Voided') return false;
+        if (cn.invoiceId && merchantInvoiceIds.has(cn.invoiceId)) return true;
+        if (cn.merchantOrderId && merchantOrderIds.has(cn.merchantOrderId)) return true;
+        if (currentUser.customerId && cn.customerId === currentUser.customerId) return true;
+        if (linkedCustomer?.id && cn.customerId === linkedCustomer.id) return true;
+        const cnName = (cn.customerName || '').toLowerCase();
+        const cnTrade = (cn.customerTradingName || '').toLowerCase();
+        return targetNames.some(
+          (t) => cnName === t || cnTrade === t || (cnName && (cnName.includes(t) || t.includes(cnName)))
+        );
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [creditNotes, merchantInvoices, myOrdersList, currentUser, linkedCustomer]);
+
+  const totalCreditedValue = useMemo(
+    () => merchantCreditNotes.reduce((acc, cn) => acc + (Number(cn.grandTotal) || 0), 0),
+    [merchantCreditNotes]
+  );
+
   // Financial statistics
   const totalBilled = merchantInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
   const totalPaid = merchantInvoices.reduce((acc, i) => acc + (Number(i.amountPaid) || 0), 0);
@@ -402,7 +445,29 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
     });
   }, [orderableProducts, catalogCategory, catalogSearch]);
 
-  // Calculate order items and total with precise size specifications
+  const getItemSupplyFormat = (itemKey: string): SupplyFormatOption => {
+    return itemSupplyFormats[itemKey] || defaultSupplyFormat;
+  };
+
+  const handleSetItemSupplyFormat = (itemKey: string, format: SupplyFormatOption) => {
+    setItemSupplyFormats((prev) => ({ ...prev, [itemKey]: format }));
+  };
+
+  const handleSwitchDefaultSupplyFormat = (format: SupplyFormatOption) => {
+    setDefaultSupplyFormat(format);
+    setItemSupplyFormats((prev) => {
+      const next: Record<string, SupplyFormatOption> = {};
+      Object.keys(prev).forEach((k) => {
+        next[k] = format;
+      });
+      return next;
+    });
+    if (format === 'Frozen (Retail Distribution)') {
+      setColdChainRequired(true);
+    }
+  };
+
+  // Calculate order items and total with precise size specifications & supply format
   const selectedOrderItems: MerchantOrderItem[] = useMemo(() => {
     const list: MerchantOrderItem[] = [];
     Object.entries(orderQuantities).forEach(([itemKey, qty]) => {
@@ -414,6 +479,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
           const size = sizes.find((s) => s.id === sizeId) || sizes.find((s) => s.isDefault) || sizes[0];
           const unitPrice = size ? size.price : (Number(prod.unitPrice) || 0);
           const packSize = size ? `${size.shortName || size.name}${size.packSpec && size.packSpec !== size.shortName ? ` [${size.packSpec}]` : ''}` : (prod.packSize || 'Commercial Pack');
+          const supplyFormat: SupplyFormatOption = itemSupplyFormats[itemKey] || defaultSupplyFormat;
           list.push({
             productId: prod.id,
             productName: prod.name,
@@ -421,13 +487,27 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
             quantity: qty,
             unitPrice,
             lineTotal: qty * unitPrice,
-            notes: size?.dimensions ? `Size: ${size.dimensions}` : undefined,
+            supplyFormat,
+            notes: [
+              size?.dimensions ? `Size: ${size.dimensions}` : '',
+              supplyFormat === 'Frozen (Retail Distribution)' ? 'Frozen for Retail Distribution (-18°C)' : '',
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined,
           });
         }
       }
     });
     return list;
-  }, [orderQuantities, orderableProducts]);
+  }, [orderQuantities, orderableProducts, itemSupplyFormats, defaultSupplyFormat]);
+
+  const orderDistributionMode = useMemo<'Fresh' | 'Frozen (Retail Distribution)' | 'Mixed'>(() => {
+    if (selectedOrderItems.length === 0) return defaultSupplyFormat;
+    const hasFrozen = selectedOrderItems.some((it) => it.supplyFormat === 'Frozen (Retail Distribution)');
+    const hasFresh = selectedOrderItems.some((it) => it.supplyFormat !== 'Frozen (Retail Distribution)');
+    if (hasFrozen && hasFresh) return 'Mixed';
+    return hasFrozen ? 'Frozen (Retail Distribution)' : 'Fresh';
+  }, [selectedOrderItems, defaultSupplyFormat]);
 
   const orderSubtotal = selectedOrderItems.reduce((acc, it) => acc + it.lineTotal, 0);
   const orderTotal = orderSubtotal; // Zero-rated / staple food exemption default
@@ -491,6 +571,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
   const handleRepeatPreviousOrder = (order: MerchantOrder) => {
     if (!order || !order.items || order.items.length === 0) return;
     const newQuantities: Record<string, number> = {};
+    const newFormats: Record<string, SupplyFormatOption> = {};
     order.items.forEach((item) => {
       const prod = orderableProducts.find(
         (p) => p.id === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
@@ -505,11 +586,18 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
           ) || sizes[0];
         const key = `${prod.id}___${matchedSize.id}`;
         newQuantities[key] = (newQuantities[key] || 0) + item.quantity;
+        if (item.supplyFormat) {
+          newFormats[key] = item.supplyFormat;
+        }
       }
     });
     setOrderQuantities(newQuantities);
+    setItemSupplyFormats(newFormats);
+    if (order.distributionMode === 'Frozen (Retail Distribution)') {
+      setDefaultSupplyFormat('Frozen (Retail Distribution)');
+    }
     setOrderNotice(
-      `⚡ Pre-filled ${Object.keys(newQuantities).length} item lines from Order #${order.orderNumber}. Adjust quantities as needed.`
+      `⚡ Pre-filled ${Object.keys(newQuantities).length} item lines from Order #${order.orderNumber}. Adjust quantities or Fresh/Frozen format as needed.`
     );
     setTimeout(() => setOrderNotice(null), 6000);
   };
@@ -556,6 +644,9 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
 
     setIsSubmittingOrder(true);
     try {
+      const hasFrozenItems = selectedOrderItems.some(
+        (it) => it.supplyFormat === 'Frozen (Retail Distribution)'
+      );
       const created = await createMerchantOrder({
         merchantId: currentUser?.id,
         merchantName: currentUser?.name || 'Commercial Merchant',
@@ -565,12 +656,16 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
         branch: selectedBranch,
         deliveryAddress: deliveryAddress.trim() || 'Store Direct Delivery',
         requestedDeliveryDate,
+        distributionMode: orderDistributionMode,
         items: selectedOrderItems,
         subtotal: orderSubtotal,
         vat: 0,
         total: orderTotal,
         specialInstructions: [
           orderNotes.trim(),
+          hasFrozenItems
+            ? `Supply Format: ${orderDistributionMode} — Retail Distribution Frozen Packs (-18°C)`
+            : '',
           coldChainRequired ? 'Cold-Chain Refrigerated Transit Requested (-18°C / +4°C)' : '',
         ]
           .filter(Boolean)
@@ -578,10 +673,11 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
       });
 
       setOrderQuantities({});
+      setItemSupplyFormats({});
       setOrderNotes('');
       setConfirmedOrder(created);
       setOrderSuccessBanner(
-        `🎉 Order #${created.orderNumber} successfully received! Live oven dispatch ticket generated.`
+        `🎉 Order #${created.orderNumber} successfully received! Live dispatch ticket generated.`
       );
       setTimeout(() => setOrderSuccessBanner(null), 8000);
     } catch (err: any) {
@@ -590,6 +686,121 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
     } finally {
       setIsSubmittingOrder(false);
     }
+  };
+
+  // Hidden-iframe printable Credit Note generator (no popup/window.open needed)
+  const handlePrintCreditNoteDoc = (cn: CreditNote) => {
+    const esc = (v: string) =>
+      String(v || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (!doc) return;
+
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Credit Note ${esc(cn.creditNoteNumber)}</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 36px; color: #1E0F07; }
+          .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2B150A; padding-bottom: 16px; margin-bottom: 20px; }
+          .brand { font-size: 22px; font-weight: 800; letter-spacing: 0.04em; color: #2B150A; }
+          .sub { font-size: 12px; color: #66483B; margin-top: 4px; }
+          .doc-title { text-align: right; }
+          .doc-title h1 { margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 0.08em; color: #9F1239; }
+          .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 22px; font-size: 12px; background: #FBF7F1; padding: 14px; border: 1px solid #E8D9CD; border-radius: 8px; }
+          .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #8D5037; font-weight: 700; }
+          table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+          th { background: #2B150A; color: #fff; text-align: left; padding: 9px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+          td { border-bottom: 1px solid #E8D9CD; padding: 9px 10px; }
+          .num { text-align: right; font-variant-numeric: tabular-nums; }
+          .totals { margin-top: 18px; width: 280px; margin-left: auto; font-size: 13px; }
+          .totals-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #E8D9CD; }
+          .totals-grand { font-weight: 800; font-size: 15px; color: #9F1239; border-bottom: 2px solid #2B150A; padding-top: 8px; }
+          .footer-note { margin-top: 28px; font-size: 11px; color: #66483B; border-top: 1px solid #E8D9CD; padding-top: 12px; }
+        </style>
+      </head>
+      <body>
+        <div class="top">
+          <div>
+            <div class="brand">${esc(company?.tradingName || company?.companyName || 'Savouré Artisanal Bakery')}</div>
+            <div class="sub">${esc(company?.address || '')}</div>
+            ${company?.vatNumber ? `<div class="sub">VAT Reg: ${esc(company.vatNumber)}</div>` : ''}
+          </div>
+          <div class="doc-title">
+            <h1>${cn.type === 'REFUND' ? 'Refund Note' : 'Credit Note'}</h1>
+            <div class="sub"><strong>${esc(cn.creditNoteNumber)}</strong></div>
+            <div class="sub">Issued: ${esc(cn.issueDate)} · Status: ${esc(cn.status)}</div>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div>
+            <div class="label">Issued To</div>
+            <div style="font-weight:700;margin-top:4px;">${esc(cn.customerName)}</div>
+            ${cn.branchName ? `<div>Branch: ${esc(cn.branchName)}</div>` : ''}
+            ${cn.customerVat ? `<div>VAT: ${esc(cn.customerVat)}</div>` : ''}
+          </div>
+          <div>
+            <div class="label">Credit Reference &amp; Settlement</div>
+            <div style="margin-top:4px;"><strong>Reference:</strong> ${esc(cn.invoiceNumber || cn.merchantOrderNumber || 'Account Credit')}</div>
+            <div><strong>Reason:</strong> ${esc(cn.reason)}</div>
+            <div><strong>Settlement:</strong> ${esc(cn.settlementMethod)}</div>
+            ${cn.refundReference ? `<div><strong>Refund Ref:</strong> ${esc(cn.refundReference)}</div>` : ''}
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th>Pack Spec</th>
+              <th class="num">Qty</th>
+              <th class="num">Unit Price</th>
+              <th class="num">Total (${esc(currencySymbol)})</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(cn.items || [])
+              .map(
+                (it) => `
+              <tr>
+                <td><strong>${esc(it.description)}</strong>${it.sku ? ` <span style="color:#8D5037;font-size:11px;">(${esc(it.sku)})</span>` : ''}</td>
+                <td>${esc(it.packSize || 'Standard')}</td>
+                <td class="num">${Number(it.quantity) || 0}</td>
+                <td class="num">${esc(currencySymbol)} ${(Number(it.unitPrice) || 0).toFixed(2)}</td>
+                <td class="num"><strong>-${esc(currencySymbol)} ${(Number(it.total) || 0).toFixed(2)}</strong></td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+        <div class="totals">
+          <div class="totals-row"><span>Subtotal</span><span>-${esc(currencySymbol)} ${(Number(cn.subtotal) || 0).toFixed(2)}</span></div>
+          <div class="totals-row"><span>VAT</span><span>-${esc(currencySymbol)} ${(Number(cn.vatTotal) || 0).toFixed(2)}</span></div>
+          <div class="totals-row totals-grand"><span>Total Credited</span><span>-${esc(currencySymbol)} ${(Number(cn.grandTotal) || 0).toFixed(2)}</span></div>
+        </div>
+        ${cn.notes ? `<div class="footer-note"><strong>Notes:</strong> ${esc(cn.notes)}</div>` : ''}
+      </body>
+      </html>
+    `);
+    doc.close();
+    iframe.contentWindow?.focus();
+    setTimeout(() => {
+      iframe.contentWindow?.print();
+      document.body.removeChild(iframe);
+    }, 350);
   };
 
   // Digital Signature Canvas Handlers
@@ -748,6 +959,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
               { id: 'my-orders', label: 'My Orders', icon: Package, badge: myOrdersList.length ? String(myOrdersList.length) : undefined },
               { id: 'reports', label: 'Reports & Statements', icon: BarChart3, badge: merchantReports.length ? String(merchantReports.length) : 'New' },
               { id: 'invoices', label: 'Invoices & Statements', icon: FileText, badge: merchantInvoices.length ? String(merchantInvoices.length) : undefined },
+              { id: 'credit-notes', label: 'Credit Notes', icon: RotateCcw, badge: merchantCreditNotes.length ? String(merchantCreditNotes.length) : undefined },
               { id: 'delivery-notes', label: 'Delivery Notes & PODs', icon: Truck, badge: merchantDeliveryNotes.length ? String(merchantDeliveryNotes.length) : undefined },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -979,6 +1191,64 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                         <span>Express Matrix</span>
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                {/* Supply Format Mode Bar: Fresh Chilled vs Frozen for Retail Distribution */}
+                <div className="p-3.5 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      defaultSupplyFormat === 'Frozen (Retail Distribution)'
+                        ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    }`}>
+                      {defaultSupplyFormat === 'Frozen (Retail Distribution)' ? (
+                        <Snowflake className="w-4 h-4" />
+                      ) : (
+                        <Leaf className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[#2B150A] flex items-center gap-2 flex-wrap">
+                        <span>Supply Format: {defaultSupplyFormat === 'Frozen (Retail Distribution)' ? 'Frozen Options for Retail Distribution (-18°C)' : 'Fresh Chilled Supply (+4°C)'}</span>
+                        {orderDistributionMode === 'Mixed' && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-semibold">
+                            Mixed Order (Fresh &amp; Frozen)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#66483B] mt-0.5">
+                        {defaultSupplyFormat === 'Frozen (Retail Distribution)'
+                          ? 'Retail-ready frozen packs sealed for supermarket freezers, retail chains & regional cold-chain distribution. You can also toggle individual items below.'
+                          : 'Freshly crafted chilled packs for immediate kitchen prep and counter display. Switch to Frozen anytime for retail distribution.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center bg-white p-1 rounded-xl border border-[#BD896E]/30 shrink-0 self-start md:self-center">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDefaultSupplyFormat('Fresh')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        defaultSupplyFormat === 'Fresh'
+                          ? 'bg-[#2B150A] text-white shadow-2xs'
+                          : 'text-[#66483B] hover:text-[#1E0F07]'
+                      }`}
+                    >
+                      <Leaf className="w-3.5 h-3.5" />
+                      <span>Fresh Chilled</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDefaultSupplyFormat('Frozen (Retail Distribution)')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        defaultSupplyFormat === 'Frozen (Retail Distribution)'
+                          ? 'bg-sky-700 text-white shadow-2xs'
+                          : 'text-sky-900 hover:bg-sky-50'
+                      }`}
+                    >
+                      <Snowflake className="w-3.5 h-3.5" />
+                      <span>Frozen (Retail Dist.)</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1271,9 +1541,36 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
 
                             {/* Active Size Stepper & Quick-Case Adds */}
                             <div className="pt-3 border-t border-[#BD896E]/20 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl">
-                              <div className="space-y-0.5">
-                                <div className="text-xs text-[#1E0F07]">
-                                  Unit Spec: <strong className="font-bold text-[#8D5037]">{activeSize.shortName || activeSize.name}</strong>
+                              <div className="space-y-1">
+                                <div className="text-xs text-[#1E0F07] flex items-center gap-2 flex-wrap">
+                                  <span>
+                                    Unit Spec: <strong className="font-bold text-[#8D5037]">{activeSize.shortName || activeSize.name}</strong>
+                                  </span>
+                                  {(() => {
+                                    const activeItemKey = `${prod.id}___${activeSize.id}`;
+                                    const fmt = getItemSupplyFormat(activeItemKey);
+                                    const isFrozen = fmt === 'Frozen (Retail Distribution)';
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleSetItemSupplyFormat(
+                                            activeItemKey,
+                                            isFrozen ? 'Fresh' : 'Frozen (Retail Distribution)'
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-colors ${
+                                          isFrozen
+                                            ? 'bg-sky-50 text-sky-900 border-sky-300 hover:bg-sky-100'
+                                            : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                                        }`}
+                                        title="Toggle between Fresh Chilled and Frozen for Retail Distribution"
+                                      >
+                                        {isFrozen ? <Snowflake className="w-3 h-3" /> : <Leaf className="w-3 h-3" />}
+                                        <span>{isFrozen ? 'Frozen (Retail Dist.)' : 'Fresh Chilled'}</span>
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                                 <div className="text-[11px] text-[#7A6458]">
                                   {activeSize.dimensions} · {activeSize.packSpec} · <span className="font-mono font-bold text-emerald-800">{currencySymbol} {activeSize.price.toFixed(2)} / unit</span>
@@ -1412,7 +1709,30 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                   <div className="text-[10px] text-[#8D5037]">{size.dimensions}</div>
                                 </td>
                                 <td className="py-3 px-3 text-[#66483B] text-[11px]">
-                                  {size.packSpec}
+                                  <div>{size.packSpec}</div>
+                                  {(() => {
+                                    const fmt = getItemSupplyFormat(itemKey);
+                                    const isFrozen = fmt === 'Frozen (Retail Distribution)';
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleSetItemSupplyFormat(
+                                            itemKey,
+                                            isFrozen ? 'Fresh' : 'Frozen (Retail Distribution)'
+                                          )
+                                        }
+                                        className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                          isFrozen
+                                            ? 'bg-sky-50 text-sky-900 border-sky-300'
+                                            : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                        }`}
+                                      >
+                                        {isFrozen ? <Snowflake className="w-2.5 h-2.5" /> : <Leaf className="w-2.5 h-2.5" />}
+                                        <span>{isFrozen ? 'Frozen Retail' : 'Fresh'}</span>
+                                      </button>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono font-semibold text-[#1E0F07]">
                                   {currencySymbol} {size.price.toFixed(2)}
@@ -1521,8 +1841,33 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                           <div className="text-[11px] text-[#8D5037] font-medium font-mono truncate">
                             {size?.shortName || size?.name} ({size?.dimensions})
                           </div>
-                          <div className="text-[10px] text-[#7A6458]">
-                            {qty} × R {unitPrice.toFixed(2)} / pack
+                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                            <span className="text-[10px] text-[#7A6458]">
+                              {qty} × R {unitPrice.toFixed(2)} / pack
+                            </span>
+                            {(() => {
+                              const fmt = getItemSupplyFormat(itemKey);
+                              const isFrozen = fmt === 'Frozen (Retail Distribution)';
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetItemSupplyFormat(
+                                      itemKey,
+                                      isFrozen ? 'Fresh' : 'Frozen (Retail Distribution)'
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-bold border cursor-pointer ${
+                                    isFrozen
+                                      ? 'bg-sky-50 text-sky-900 border-sky-300'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  }`}
+                                >
+                                  {isFrozen ? <Snowflake className="w-2.5 h-2.5" /> : <Leaf className="w-2.5 h-2.5" />}
+                                  <span>{isFrozen ? 'Frozen Retail' : 'Fresh'}</span>
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
 
@@ -1947,7 +2292,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E8D9CD]/60">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-mono text-sm font-bold text-[#2B150A]">
                               {ord.orderNumber}
                             </span>
@@ -1958,6 +2303,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                             >
                               {ord.status}
                             </span>
+                            {ord.distributionMode && ord.distributionMode !== 'Fresh' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300">
+                                <Snowflake className="w-3 h-3" />
+                                <span>{ord.distributionMode}</span>
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-[#66483B] flex items-center gap-2">
                             <span>Placed: {new Date(ord.createdAt).toLocaleDateString()}</span>
@@ -1979,9 +2330,17 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                         {ord.items.map((it, idx) => (
                           <div
                             key={idx}
-                            className="p-2.5 rounded-xl bg-white border border-[#E8D9CD]/70 text-xs space-y-0.5"
+                            className="p-2.5 rounded-xl bg-white border border-[#E8D9CD]/70 text-xs space-y-1"
                           >
-                            <div className="font-semibold text-[#2B150A] truncate">{it.productName}</div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="font-semibold text-[#2B150A] truncate">{it.productName}</div>
+                              {it.supplyFormat === 'Frozen (Retail Distribution)' && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-bold shrink-0">
+                                  <Snowflake className="w-2.5 h-2.5" />
+                                  Frozen
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11px] text-[#7A6458] flex justify-between">
                               <span>Qty: {it.quantity} ({it.packSize})</span>
                               <span className="font-mono font-bold">R {it.lineTotal.toFixed(2)}</span>
@@ -2087,7 +2446,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                             R {inv.grandTotal.toFixed(2)}
                           </td>
                           <td className="py-3.5 px-4 font-mono font-bold text-[#8D5037]">
-                            R {inv.balanceDue.toFixed(2)}
+                            <div>R {inv.balanceDue.toFixed(2)}</div>
+                            {(Number(inv.creditApplied) || 0) > 0 && (
+                              <div className="text-[10px] font-normal text-rose-700">
+                                Credit: -R {(Number(inv.creditApplied) || 0).toFixed(2)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3.5 px-4">
                             <span
@@ -2106,6 +2470,168 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                             <button
                               type="button"
                               onClick={() => setSelectedInvoiceForPrint(inv)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FBF7F1] hover:bg-[#EAD8C6] text-[#2B150A] border border-[#BD896E]/30 font-semibold text-xs cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>View / Print</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Quick Link Banner to Dedicated Credit Notes & Refunds Tab */}
+            {merchantCreditNotes.length > 0 && (
+              <div className="pt-5 border-t border-[#E8D9CD] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-[#2B150A]">
+                    Credit Notes &amp; Refunds ({merchantCreditNotes.length})
+                  </h3>
+                  <p className="text-xs text-[#66483B]">
+                    Total credited to your merchant account: <strong className="font-mono text-rose-700">-R {totalCreditedValue.toFixed(2)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('credit-notes')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2B150A] hover:bg-[#3A1E10] text-white text-xs font-bold cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#DE9E74]" />
+                  <span>Open Credit Notes Tab</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ---------------------------------------------------- */}
+        {/* TAB 3B: DEDICATED CREDIT NOTES & REFUNDS             */}
+        {/* ---------------------------------------------------- */}
+        {activeTab === 'credit-notes' && (
+          <div className="bg-white rounded-3xl border border-[#E8D9CD] p-6 shadow-sm space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E8D9CD]">
+              <div>
+                <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#2B150A]">
+                  Credit Notes &amp; Refunds
+                </h2>
+                <p className="text-xs text-[#66483B]">
+                  View, download, and print all official credit notes and refunds linked to your invoices and wholesale orders.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1 bg-[#FBF7F1] p-1 rounded-xl border border-[#E8D9CD]">
+                {(['ALL', 'Applied', 'Refunded', 'Issued'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCreditNoteStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      creditNoteStatusFilter === st
+                        ? 'bg-[#CC8468] text-white shadow-2xs'
+                        : 'text-[#66483B] hover:text-[#2B150A]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Credit Note KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-4 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD]">
+                <div className="text-[10px] uppercase font-bold tracking-wider text-[#8D5037]">Total Credit Notes</div>
+                <div className="text-2xl font-serif font-bold text-[#2B150A] mt-1">{merchantCreditNotes.length}</div>
+                <div className="text-[11px] text-[#7A6458]">Issued to your account</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD]">
+                <div className="text-[10px] uppercase font-bold tracking-wider text-rose-700">Total Credited Value</div>
+                <div className="text-2xl font-serif font-bold text-rose-700 mt-1 font-mono">
+                  -{currencySymbol} {totalCreditedValue.toFixed(2)}
+                </div>
+                <div className="text-[11px] text-[#7A6458]">Cumulative credit adjustments</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD]">
+                <div className="text-[10px] uppercase font-bold tracking-wider text-emerald-700">Applied to Invoices</div>
+                <div className="text-2xl font-serif font-bold text-emerald-800 mt-1">
+                  {merchantCreditNotes.filter((c) => c.status === 'Applied').length}
+                </div>
+                <div className="text-[11px] text-[#7A6458]">Offset against open balance</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD]">
+                <div className="text-[10px] uppercase font-bold tracking-wider text-indigo-700">Direct Refunds</div>
+                <div className="text-2xl font-serif font-bold text-indigo-800 mt-1">
+                  {merchantCreditNotes.filter((c) => c.status === 'Refunded' || c.type === 'REFUND').length}
+                </div>
+                <div className="text-[11px] text-[#7A6458]">EFT / Cash / Card settlements</div>
+              </div>
+            </div>
+
+            {merchantCreditNotes.length === 0 ? (
+              <div className="py-12 text-center text-xs text-[#7A6458] space-y-2 bg-[#FBF7F1]/60 rounded-2xl border border-dashed border-[#BD896E]/40">
+                <RotateCcw className="w-10 h-10 text-[#CC8468]/60 mx-auto" />
+                <div className="font-serif text-base font-bold text-[#2B150A]">No Credit Notes Issued Yet</div>
+                <p className="max-w-md mx-auto">
+                  When Savouré processes a credit note, short-delivery adjustment, or refund on your account, it will appear here automatically for instant viewing and printing.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FBF7F1] text-[#8D5037] uppercase text-[10px] tracking-wider border-b border-[#E8D9CD]">
+                    <tr>
+                      <th className="py-3 px-4 font-bold">Credit Note #</th>
+                      <th className="py-3 px-4 font-bold">Issue Date</th>
+                      <th className="py-3 px-4 font-bold">Linked Reference</th>
+                      <th className="py-3 px-4 font-bold">Reason &amp; Settlement</th>
+                      <th className="py-3 px-4 font-bold text-right">Amount ({currencySymbol})</th>
+                      <th className="py-3 px-4 font-bold">Status</th>
+                      <th className="py-3 px-4 font-bold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E8D9CD]/50">
+                    {merchantCreditNotes
+                      .filter((cn) => creditNoteStatusFilter === 'ALL' || cn.status === creditNoteStatusFilter)
+                      .map((cn) => (
+                        <tr key={cn.id} className="hover:bg-[#FBF7F1]/60 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="font-mono font-bold text-[#2B150A]">{cn.creditNoteNumber}</div>
+                            <div className="text-[10px] text-[#8D5037] uppercase font-semibold">
+                              {cn.type === 'REFUND' ? 'Refund' : 'Credit Note'}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[#66483B]">{cn.issueDate}</td>
+                          <td className="py-3.5 px-4 font-mono text-[#66483B]">
+                            {cn.invoiceNumber || cn.merchantOrderNumber || 'Account Credit'}
+                          </td>
+                          <td className="py-3.5 px-4 text-[#66483B]">
+                            <div className="font-semibold text-[#2B150A]">{cn.reason}</div>
+                            <div className="text-[11px] text-[#7A6458]">{cn.settlementMethod}</div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono font-bold text-rose-700">
+                            -{currencySymbol} {(Number(cn.grandTotal) || 0).toFixed(2)}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                cn.status === 'Applied'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : cn.status === 'Refunded'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {cn.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCreditNoteForPrint(cn)}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FBF7F1] hover:bg-[#EAD8C6] text-[#2B150A] border border-[#BD896E]/30 font-semibold text-xs cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" />
@@ -2371,7 +2897,15 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                     {confirmedOrder.items?.map((item, idx) => (
                       <tr key={idx} className="hover:bg-[#FBF7F1]/30">
                         <td className="py-2.5 px-3">
-                          <div className="font-semibold text-[#2B150A]">{item.productName}</div>
+                          <div className="font-semibold text-[#2B150A] flex items-center gap-1.5 flex-wrap">
+                            <span>{item.productName}</span>
+                            {item.supplyFormat === 'Frozen (Retail Distribution)' && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-bold">
+                                <Snowflake className="w-2.5 h-2.5" />
+                                Frozen (Retail Dist.)
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-[#8D5037]">{item.packSize}</div>
                         </td>
                         <td className="py-2.5 px-3 text-center font-mono font-bold text-[#2B150A]">
@@ -2456,6 +2990,134 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
           invoice={selectedInvoiceForPrint}
           onClose={() => setSelectedInvoiceForPrint(null)}
         />
+      )}
+
+      {/* Credit Note View & Print Modal */}
+      {selectedCreditNoteForPrint && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 space-y-5 shadow-2xl border border-[#E8D9CD] max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between pb-4 border-b border-[#E8D9CD]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                    {selectedCreditNoteForPrint.type === 'REFUND' ? 'Official Refund Note' : 'Official Credit Note'}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-[#2B150A]">
+                    {selectedCreditNoteForPrint.creditNoteNumber}
+                  </span>
+                </div>
+                <h3 className="font-serif text-xl font-bold text-[#2B150A] mt-1">
+                  {selectedCreditNoteForPrint.customerName}
+                </h3>
+                <p className="text-xs text-[#66483B]">
+                  Issued {selectedCreditNoteForPrint.issueDate} · Reference:{' '}
+                  <strong className="font-mono">
+                    {selectedCreditNoteForPrint.invoiceNumber ||
+                      selectedCreditNoteForPrint.merchantOrderNumber ||
+                      'Account Credit'}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCreditNoteForPrint(null)}
+                className="w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 flex items-center justify-center text-stone-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#FBF7F1] p-4 rounded-2xl border border-[#E8D9CD] text-xs">
+              <div>
+                <div className="text-[10px] uppercase font-bold text-[#8D5037]">Reason</div>
+                <div className="font-semibold text-[#2B150A] mt-0.5">{selectedCreditNoteForPrint.reason}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold text-[#8D5037]">Settlement Method</div>
+                <div className="font-semibold text-[#2B150A] mt-0.5">{selectedCreditNoteForPrint.settlementMethod}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold text-[#8D5037]">Status</div>
+                <div className="font-semibold text-emerald-800 mt-0.5">{selectedCreditNoteForPrint.status}</div>
+              </div>
+            </div>
+
+            <div className="border border-[#E8D9CD] rounded-2xl overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FBF7F1] text-[10px] uppercase font-bold text-[#75412E] border-b border-[#E8D9CD]">
+                  <tr>
+                    <th className="py-2.5 px-3">Item Description</th>
+                    <th className="py-2.5 px-3 text-center">Qty</th>
+                    <th className="py-2.5 px-3 text-right">Unit Price</th>
+                    <th className="py-2.5 px-3 text-right">Credit Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8D9CD]/50">
+                  {(selectedCreditNoteForPrint.items || []).map((item, idx) => (
+                    <tr key={item.id || idx}>
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-[#2B150A]">{item.description}</div>
+                        <div className="text-[10px] text-[#8D5037]">{item.packSize || 'Standard Pack'}</div>
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-[#2B150A]">{item.quantity}</td>
+                      <td className="py-2.5 px-3 text-right font-mono text-[#66483B]">
+                        {currencySymbol} {(Number(item.unitPrice) || 0).toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700">
+                        -{currencySymbol} {(Number(item.total) || 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pt-2 border-t border-[#E8D9CD] space-y-1 text-xs">
+              <div className="flex justify-between text-[#66483B]">
+                <span>Subtotal</span>
+                <span className="font-mono font-semibold">
+                  -{currencySymbol} {(Number(selectedCreditNoteForPrint.subtotal) || 0).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between text-[#66483B]">
+                <span>VAT</span>
+                <span className="font-mono font-semibold">
+                  -{currencySymbol} {(Number(selectedCreditNoteForPrint.vatTotal) || 0).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between text-base font-serif font-bold text-rose-700 pt-2 border-t border-[#E8D9CD]">
+                <span>Total Credited ({currencySymbol})</span>
+                <span className="font-mono">
+                  -{currencySymbol} {(Number(selectedCreditNoteForPrint.grandTotal) || 0).toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            {selectedCreditNoteForPrint.notes && (
+              <div className="p-3 rounded-xl bg-[#FBF7F1] border border-[#E8D9CD] text-xs text-[#66483B]">
+                <strong>Notes:</strong> {selectedCreditNoteForPrint.notes}
+              </div>
+            )}
+
+            <div className="pt-2 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedCreditNoteForPrint(null)}
+                className="px-4 py-2.5 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintCreditNoteDoc(selectedCreditNoteForPrint)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2B150A] hover:bg-[#1E0F07] text-white text-xs font-bold uppercase tracking-wider cursor-pointer shadow-xs"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Credit Note</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

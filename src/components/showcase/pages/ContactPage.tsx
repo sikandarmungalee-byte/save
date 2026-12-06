@@ -8,7 +8,7 @@ interface ContactPageProps {
 }
 
 export const ContactPage: React.FC<ContactPageProps> = () => {
-  const { createLead, products, showcaseProducts } = useERP();
+  const { createLead, createEnquiry, products, showcaseProducts } = useERP();
   const productList = useMemo(
     () => buildLiveWebsiteProducts(products, showcaseProducts),
     [products, showcaseProducts]
@@ -58,6 +58,16 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
     const whatsappUrl = `https://wa.me/${SHOWCASE_CONTACT.whatsappNumber}?text=${encodeURIComponent(text)}`;
 
     try {
+      await createEnquiry({
+        source: 'Website Contact',
+        customerName: name.trim() || 'Contact Page Visitor',
+        companyName: businessName.trim(),
+        customerType: enquiryType === 'Retail Shelving' ? 'Retailer' : enquiryType === 'Event Catering' ? 'Business' : 'Restaurant',
+        email: email.trim(),
+        phone: phone.trim(),
+        preferredSupplyFormat: enquiryType === 'Retail Shelving' ? 'Frozen (Retail Distribution)' : 'Fresh',
+        message: `${subject} (${enquiryType})${message.trim() ? ` — ${message.trim()}` : ''}`,
+      });
       await createLead({
         name: name.trim() || 'WhatsApp Contact Page Enquiry',
         companyName: businessName.trim() || 'Direct Client',
@@ -77,12 +87,21 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() && !phone.trim() && !email.trim()) {
-      alert('Please provide your name and contact phone or email.');
       return;
     }
 
     setIsSubmitting(true);
     try {
+      await createEnquiry({
+        source: 'Website Contact',
+        customerName: name.trim() || 'Contact Page Visitor',
+        companyName: businessName.trim(),
+        customerType: enquiryType === 'Retail Shelving' ? 'Retailer' : enquiryType === 'Event Catering' ? 'Business' : 'Restaurant',
+        email: email.trim(),
+        phone: phone.trim(),
+        preferredSupplyFormat: enquiryType === 'Retail Shelving' ? 'Frozen (Retail Distribution)' : 'Fresh',
+        message: `${subject} (${enquiryType})${message.trim() ? ` — ${message.trim()}` : ''}`,
+      });
       await createLead({
         name: name.trim() || 'Direct Contact Form',
         companyName: businessName.trim() || 'Direct Client',

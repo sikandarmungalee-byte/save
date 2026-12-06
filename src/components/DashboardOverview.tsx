@@ -12,7 +12,8 @@ import {
   Clock,
   ArrowUpRight,
   ShieldCheck,
-  Package
+  Package,
+  RotateCcw
 } from 'lucide-react';
 
 interface DashboardOverviewProps {
@@ -25,6 +26,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
     deliveryNotes,
     quotations,
     payments,
+    creditNotes,
     customers,
     products,
     company,
@@ -32,6 +34,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   } = useERP();
 
   const grossInvoiced = invoices.reduce((acc, i) => acc + i.grandTotal, 0);
+  const activeCreditNotes = (creditNotes || []).filter((cn) => cn.status !== 'Voided');
+  const totalCredited = activeCreditNotes.reduce((acc, cn) => acc + (Number(cn.grandTotal) || 0), 0);
   const netPaid = invoices.reduce((acc, i) => acc + i.amountPaid, 0);
   const balanceDue = invoices.reduce((acc, i) => acc + i.balanceDue, 0);
   const inTransitCount = deliveryNotes.filter((d) => d.status === 'In Transit').length;
@@ -78,6 +82,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
               <FileSpreadsheet className="w-4 h-4 text-[#CC8468]" />
               <span>+ New Quotation</span>
             </button>
+            <button
+              onClick={() => onNavigate('credit-notes')}
+              className="px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-stone-200 hover:border-[#CC8468] text-[#391E0F] font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-2xs"
+            >
+              <RotateCcw className="w-4 h-4 text-rose-600" />
+              <span>Refunds & Credits</span>
+            </button>
           </div>
         </div>
       </div>
@@ -97,7 +108,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
             {company.currency} {grossInvoiced.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
           </div>
           <div className="text-[11px] text-stone-400 mt-1 font-mono">
-            {invoices.length} Tax Invoices issued
+            {invoices.length} Invoices
+            {totalCredited > 0 ? ` · Credits -${company.currency} ${totalCredited.toFixed(2)}` : ''}
           </div>
         </div>
 

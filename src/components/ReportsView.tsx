@@ -27,7 +27,7 @@ interface ReportsViewProps {
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ initialPeriod = 'weekly' }) => {
-  const { invoices, payments, customers, products, company, merchantOrders, stockPurchases, payrollPayouts } = useERP();
+  const { invoices, payments, creditNotes, customers, products, company, merchantOrders, stockPurchases, payrollPayouts } = useERP();
 
   const [period, setPeriod] = useState<'weekly' | 'monthly' | 'quarterly' | 'annual'>(initialPeriod);
   const [reportSection, setReportSection] = useState<'summary' | 'pnl' | 'customers' | 'products' | 'aging'>('summary');
@@ -40,7 +40,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialPeriod = 'weekl
   });
 
   // Key Financial Metrics (100% derived from live ERP records)
-  const grossInvoiced = invoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+  const activeCreditNotes = (creditNotes || []).filter((cn) => cn.status !== 'Voided');
+  const totalCreditsIssued = activeCreditNotes.reduce((acc, cn) => acc + (Number(cn.grandTotal) || 0), 0);
+  const grossInvoiced = Math.max(
+    0,
+    invoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0) - totalCreditsIssued
+  );
   const netPaid = invoices.reduce((acc, i) => acc + (Number(i.amountPaid) || 0), 0);
   const balanceDue = invoices.reduce((acc, i) => acc + (Number(i.balanceDue) || 0), 0);
   const collectionRate = grossInvoiced > 0 ? ((netPaid / grossInvoiced) * 100).toFixed(1) : '0.0';
@@ -55,7 +60,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialPeriod = 'weekl
   const customerBreakdown = useMemo(() => {
     return customers.map((c) => {
       const custInvoices = invoices.filter((i) => i.customerId === c.id);
-      const billed = custInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+      const custCredits = activeCreditNotes
+        .filter((cn) => cn.customerId === c.id || cn.customerName.toLowerCase() === c.registeredName.toLowerCase())
+        .reduce((acc, cn) => acc + (Number(cn.grandTotal) || 0), 0);
+      const billed = Math.max(
+        0,
+        custInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0) - custCredits
+      );
       const paid = custInvoices.reduce((acc, i) => acc + (Number(i.amountPaid) || 0), 0);
       const due = custInvoices.reduce((acc, i) => acc + (Number(i.balanceDue) || 0), 0);
       const share = grossInvoiced > 0 ? ((billed / grossInvoiced) * 100).toFixed(1) : '0';
@@ -70,7 +81,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialPeriod = 'weekl
         share,
       };
     }).sort((a, b) => b.billed - a.billed);
-  }, [customers, invoices, grossInvoiced]);
+  }, [customers, invoices, activeCreditNotes, grossInvoiced]);
 
   // Product Line Performance
   const productPerformance = useMemo(() => {

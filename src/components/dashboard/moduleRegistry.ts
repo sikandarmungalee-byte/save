@@ -57,7 +57,10 @@ import {
   Smartphone,
   Factory,
   Cpu,
-  SlidersHorizontal
+  SlidersHorizontal,
+  RotateCcw,
+  Inbox,
+  Snowflake
 } from 'lucide-react';
 import {
   Invoice,
@@ -79,7 +82,9 @@ import {
   POSSession,
   ProductionLine,
   ProductionBatch,
-  MerchantPortalSettings
+  MerchantPortalSettings,
+  CreditNote,
+  CustomerEnquiry
 } from '../../types/erp';
 import { checkMerchantPortalAccess } from '../../utils/merchantRules';
 
@@ -88,6 +93,8 @@ export interface ERPContextState {
   deliveryNotes: DeliveryNote[];
   quotations: Quotation[];
   payments: Payment[];
+  creditNotes?: CreditNote[];
+  enquiries?: CustomerEnquiry[];
   customers: Customer[];
   products: Product[];
   categories: string[];
@@ -289,10 +296,14 @@ export const ERP_MODULES: ERPModule[] = [
       },
       {
         id: 'credit-notes',
-        title: 'Credit Notes',
-        subtitle: 'Customer returns, discounts & adjustments',
-        icon: FileCheck,
-        actionType: 'filter',
+        title: 'Credit Notes & Refunds',
+        subtitle: 'Customer returns, discounts & linked refunds',
+        icon: RotateCcw,
+        actionType: 'view',
+        badge: (erp) => {
+          const c = (erp.creditNotes || []).filter((cn) => cn.status !== 'Voided').length;
+          return c > 0 ? `${c} issued` : undefined;
+        },
         targetConfig: { initialTab: 'credit-notes' }
       },
       {
@@ -1681,6 +1692,168 @@ export const ERP_MODULES: ERPModule[] = [
         actionType: 'tab',
         badge: (ctx) => `${(ctx.users || []).filter((u) => u.role === 'merchant').length} hubs`,
         targetConfig: { initialTab: 'merchants' }
+      }
+    ]
+  },
+
+  // 24. Refunds & Credit Notes
+  {
+    id: 'credit-notes',
+    number: 24,
+    title: 'Refunds & Credit Notes',
+    shortTitle: 'Refunds & Credits',
+    subtitle: 'Linked Returns, AR Credits & Payouts',
+    description: 'Issue SARS-compliant credit notes and direct refunds linked to Tax Invoices, Merchant Orders, POS Receipts, Inventory Stock, and General Ledger.',
+    icon: RotateCcw,
+    badge: (ctx) => {
+      const active = (ctx.creditNotes || []).filter((c) => c.status !== 'Voided');
+      return active.length > 0 ? `${active.length} active` : undefined;
+    },
+    subcategories: [
+      {
+        id: 'all-credit-notes',
+        title: 'All Credit Notes & Refunds',
+        subtitle: 'Full audit ledger of issued credits, refunds, and linked sources',
+        icon: RotateCcw,
+        actionType: 'view',
+        badge: (ctx) => {
+          const c = (ctx.creditNotes || []).filter((n) => n.status !== 'Voided').length;
+          return `${c}`;
+        },
+        targetConfig: { initialFilter: 'ALL' }
+      },
+      {
+        id: 'issue-credit-note',
+        title: 'Issue Credit Note / Refund',
+        subtitle: 'Create from Tax Invoice, Merchant Order, POS Receipt, or Customer Account',
+        icon: Plus,
+        actionType: 'modal',
+        targetConfig: { initialOpenCreate: true }
+      },
+      {
+        id: 'direct-refunds',
+        title: 'Cash, EFT & Card Refunds',
+        subtitle: 'Direct refund payouts synced with bank, petty cash, and GL',
+        icon: Wallet,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.creditNotes || []).filter((n) => n.type === 'REFUND' && n.status !== 'Voided').length;
+          return c > 0 ? `${c} paid` : undefined;
+        },
+        targetConfig: { initialFilter: 'REFUND' }
+      },
+      {
+        id: 'applied-credits',
+        title: 'Credits Applied to Invoices',
+        subtitle: 'Credit notes reducing Accounts Receivable invoice balances',
+        icon: FileText,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.creditNotes || []).filter((n) => n.status === 'Applied').length;
+          return c > 0 ? `${c} applied` : undefined;
+        },
+        targetConfig: { initialFilter: 'APPLIED' }
+      },
+      {
+        id: 'stock-returns',
+        title: 'Restocked Sales Returns',
+        subtitle: 'Returned bakery stock automatically credited back into inventory',
+        icon: Package,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.creditNotes || []).filter((n) => n.restocked && n.status !== 'Voided').length;
+          return c > 0 ? `${c} returns` : undefined;
+        },
+        targetConfig: { initialFilter: 'RESTOCKED' }
+      }
+    ]
+  },
+
+  // 25. Customer Enquiries (Zero-Price Website Cart & Trade Enquiries)
+  {
+    id: 'enquiries',
+    number: 25,
+    title: 'Customer Enquiries',
+    shortTitle: 'Enquiries',
+    subtitle: 'Website Cart & Trade Enquiries (No Prices)',
+    description: 'Review incoming product cart enquiries from Restaurants, Retailers, Home Businesses, Businesses, and Individuals with live ERP MOQ checks and Frozen Retail Distribution flags — strictly zero prices.',
+    icon: Inbox,
+    badge: (ctx) => {
+      const freshCount = (ctx.enquiries || []).filter((e) => e.status === 'NEW').length;
+      if (freshCount > 0) return `${freshCount} new`;
+      const total = (ctx.enquiries || []).length;
+      return total > 0 ? `${total} logged` : undefined;
+    },
+    subcategories: [
+      {
+        id: 'all-enquiries',
+        title: 'All Customer Enquiries',
+        subtitle: 'Complete inbox of website cart and trade product enquiries (zero prices)',
+        icon: Inbox,
+        actionType: 'view',
+        badge: (ctx) => `${(ctx.enquiries || []).length}`,
+        targetConfig: { initialFilter: 'ALL' }
+      },
+      {
+        id: 'new-enquiries',
+        title: 'New / Unread Enquiries',
+        subtitle: 'Fresh incoming enquiries awaiting sales team contact',
+        icon: Clock,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.enquiries || []).filter((e) => e.status === 'NEW').length;
+          return c > 0 ? `${c} new` : undefined;
+        },
+        targetConfig: { initialFilter: 'NEW' }
+      },
+      {
+        id: 'wholesale-moq-enquiries',
+        title: 'Wholesale MOQ Met',
+        subtitle: 'Enquiries meeting your live ERP wholesale MOQ thresholds',
+        icon: CheckCircle2,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.enquiries || []).filter((e) => e.moqStatus === 'WHOLESALE_MOQ_MET').length;
+          return c > 0 ? `${c}` : undefined;
+        },
+        targetConfig: { initialFilter: 'WHOLESALE_MOQ' }
+      },
+      {
+        id: 'below-moq-retail-enquiries',
+        title: 'Below MOQ (Standard Retail Pricing)',
+        subtitle: 'Smaller-quantity enquiries applicable to standard retail pricing',
+        icon: AlertTriangle,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.enquiries || []).filter((e) => e.moqStatus === 'BELOW_MOQ_RETAIL_PRICING').length;
+          return c > 0 ? `${c}` : undefined;
+        },
+        targetConfig: { initialFilter: 'RETAIL_BELOW_MOQ' }
+      },
+      {
+        id: 'frozen-retail-enquiries',
+        title: 'Frozen Retail Distribution Enquiries',
+        subtitle: 'Retailers and distributors requesting frozen barcoded cold-chain stock',
+        icon: Snowflake,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const c = (ctx.enquiries || []).filter(
+            (e) =>
+              e.preferredSupplyFormat === 'Frozen (Retail Distribution)' ||
+              e.preferredSupplyFormat === 'Both / Mixed' ||
+              e.items.some((i) => i.supplyFormat === 'Frozen (Retail Distribution)')
+          ).length;
+          return c > 0 ? `${c}` : undefined;
+        },
+        targetConfig: { initialFilter: 'FROZEN_RETAIL' }
+      },
+      {
+        id: 'log-manual-enquiry',
+        title: 'Log Manual Enquiry',
+        subtitle: 'Capture a phone, email, or walk-in enquiry without pricing',
+        icon: Plus,
+        actionType: 'modal',
+        targetConfig: { initialOpenCreate: true }
       }
     ]
   }

@@ -48,6 +48,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({ initialTab = 'ov
     customers,
     products,
     payments,
+    creditNotes,
     stockPurchases,
     stockItemStatuses,
     staff,
@@ -149,16 +150,28 @@ export const AccountingView: React.FC<AccountingViewProps> = ({ initialTab = 'ov
   );
 
   // Posted General Journal adjustments per account code
+  // Note: For Credit Notes applied directly to an invoice balance, invoice.balanceDue
+  // already reflects the AR reduction, so we avoid double-deducting account 1030.
+  const appliedCreditNoteJeIds = useMemo(() => {
+    return new Set(
+      (creditNotes || [])
+        .filter((cn) => cn.status === 'Applied' && cn.journalEntryId)
+        .map((cn) => cn.journalEntryId as string)
+    );
+  }, [creditNotes]);
+
   const journalNetsByCode = useMemo(() => {
     const map = new Map<string, number>();
     (journalEntries || []).forEach((je) => {
+      const isAppliedCnJe = appliedCreditNoteJeIds.has(je.id);
       (je.lines || []).forEach((line) => {
+        if (isAppliedCnJe && line.accountCode === '1030') return;
         const current = map.get(line.accountCode) || 0;
         map.set(line.accountCode, current + (Number(line.debit) || 0) - (Number(line.credit) || 0));
       });
     });
     return map;
-  }, [journalEntries]);
+  }, [journalEntries, appliedCreditNoteJeIds]);
 
   const getJournalDelta = (code: string, normalBalance: 'Debit' | 'Credit') => {
     const netDr = journalNetsByCode.get(code) || 0;

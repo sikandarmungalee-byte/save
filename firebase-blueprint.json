@@ -97,6 +97,50 @@
       },
       "required": ["id", "paymentNumber", "invoiceId", "amount"]
     },
+    "CreditNote": {
+      "title": "CreditNote",
+      "description": "Linked customer credit notes, sales returns, and refunds",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "creditNoteNumber": { "type": "string" },
+        "type": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "merchantOrderId": { "type": "string" },
+        "posTransactionId": { "type": "string" },
+        "grandTotal": { "type": "number" },
+        "settlementMethod": { "type": "string" },
+        "status": { "type": "string" },
+        "issueDate": { "type": "string" }
+      },
+      "required": ["id", "creditNoteNumber", "customerName", "grandTotal", "status"]
+    },
+    "CustomerEnquiry": {
+      "title": "CustomerEnquiry",
+      "description": "Zero-price website cart and trade product enquiries",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "enquiryNumber": { "type": "string" },
+        "source": { "type": "string" },
+        "customerName": { "type": "string" },
+        "companyName": { "type": "string" },
+        "customerType": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "deliveryArea": { "type": "string" },
+        "preferredSupplyFormat": { "type": "string" },
+        "items": { "type": "array" },
+        "totalPacks": { "type": "number" },
+        "moqStatus": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "enquiryNumber", "customerName", "customerType", "status"]
+    },
     "Lead": {
       "title": "Lead",
       "description": "CRM Sales leads",
@@ -146,6 +190,8 @@
         "deliveryNotes": { "type": "array" },
         "quotations": { "type": "array" },
         "payments": { "type": "array" },
+        "creditNotes": { "type": "array" },
+        "enquiries": { "type": "array" },
         "merchantOrders": { "type": "array" },
         "merchantReports": { "type": "array" },
         "showcaseProducts": { "type": "array" },

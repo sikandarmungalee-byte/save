@@ -26,7 +26,7 @@ interface CustomersViewProps {
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate = false }) => {
-  const { customers, company, createCustomer, updateCustomer, deleteCustomer, invoices, users, createUser } = useERP();
+  const { customers, company, createCustomer, updateCustomer, deleteCustomer, invoices, creditNotes, users, createUser } = useERP();
 
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -489,6 +489,72 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                   <div className="text-neutral-400 text-[11px]">From statement issue</div>
                 </div>
               </div>
+
+              {/* Linked Account Balance, Invoices & Credit Notes Summary */}
+              {(() => {
+                const custInvoices = (invoices || []).filter(
+                  (inv) =>
+                    inv.customerId === selectedCustomer.id ||
+                    inv.customerName.toLowerCase() === selectedCustomer.registeredName.toLowerCase()
+                );
+                const custCredits = (creditNotes || []).filter(
+                  (cn) =>
+                    cn.status !== 'Voided' &&
+                    (cn.customerId === selectedCustomer.id ||
+                      cn.customerName.toLowerCase() === selectedCustomer.registeredName.toLowerCase())
+                );
+                const totalBilled = custInvoices.reduce((acc, i) => acc + (Number(i.grandTotal) || 0), 0);
+                const totalCredited = custCredits.reduce((acc, c) => acc + (Number(c.grandTotal) || 0), 0);
+                const totalBalance = custInvoices.reduce((acc, i) => acc + (Number(i.balanceDue) || 0), 0);
+
+                return (
+                  <div className="p-4 bg-neutral-950/60 rounded-lg border border-neutral-800 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <span className="text-neutral-500 block text-[10px] uppercase font-mono">Total Billed ({custInvoices.length})</span>
+                        <span className="text-white font-bold font-mono text-sm tabular-nums">
+                          {company.currency} {totalBilled.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block text-[10px] uppercase font-mono">Credits & Refunds ({custCredits.length})</span>
+                        <span className="text-rose-400 font-bold font-mono text-sm tabular-nums">
+                          -{company.currency} {totalCredited.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500 block text-[10px] uppercase font-mono">Net Balance Due</span>
+                        <span className="text-[#DE9E74] font-bold font-mono text-sm tabular-nums">
+                          {company.currency} {totalBalance.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {custCredits.length > 0 && (
+                      <div className="pt-2.5 border-t border-neutral-800 space-y-1.5">
+                        <div className="text-[10px] uppercase font-mono text-neutral-400">
+                          Recent Linked Credit Notes & Refunds
+                        </div>
+                        {custCredits.slice(0, 4).map((cn) => (
+                          <div key={cn.id} className="flex items-center justify-between text-[11px] bg-neutral-900/70 px-2.5 py-1.5 rounded border border-neutral-800">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-[#DE9E74]">{cn.creditNoteNumber}</span>
+                              <span className="text-neutral-400">{cn.issueDate}</span>
+                              <span className="text-neutral-500">· {cn.reason}</span>
+                              {cn.invoiceNumber && (
+                                <span className="font-mono text-neutral-400">({cn.invoiceNumber})</span>
+                              )}
+                            </div>
+                            <span className="font-mono font-bold text-rose-400 tabular-nums">
+                              -{company.currency} {cn.grandTotal.toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Multi-Branch Hierarchy */}
               <div>

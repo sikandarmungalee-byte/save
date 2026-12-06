@@ -75,6 +75,7 @@ const JUMP_MODULE_OPTIONS: Array<{
   { label: 'Production Lines & Batches', moduleId: 'production-line', subcategoryId: 'production-batches' },
   { label: 'Merchant Ordering Hours & MOQ', moduleId: 'merchant-controls', subcategoryId: 'merchant-hours-schedule' },
   { label: 'Payments & Receipts', moduleId: 'payments', subcategoryId: 'all-payments' },
+  { label: 'Refunds & Credit Notes', moduleId: 'credit-notes', subcategoryId: 'all-credit-notes' },
 ];
 
 const formatSouthAfricaTime = (date: Date): string => {
@@ -180,6 +181,7 @@ export const AdminLiveNewsFooter: React.FC<AdminLiveNewsFooterProps> = ({
     products,
     productionBatches,
     payments,
+    creditNotes,
     quotations,
     merchantSettings,
     liveNews,
@@ -369,6 +371,22 @@ export const AdminLiveNewsFooter: React.FC<AdminLiveNewsFooterProps> = ({
       });
     }
 
+    const activeCredits = (creditNotes || []).filter((cn) => cn.status !== 'Voided');
+    if (activeCredits.length > 0) {
+      const latestCN = activeCredits[0];
+      const totalCredited = activeCredits.reduce((acc, cn) => acc + (Number(cn.grandTotal) || 0), 0);
+      erpAndBulletins.push({
+        id: `finance-credits-${activeCredits.length}`,
+        tag: 'FINANCE',
+        priority: 'normal',
+        title: `${activeCredits.length} Credit Note${activeCredits.length > 1 ? 's' : ''} / Refund${activeCredits.length > 1 ? 's' : ''} Issued`,
+        detail: `Latest: ${latestCN.creditNoteNumber} for ${latestCN.customerName} (-${currency}${latestCN.grandTotal.toFixed(2)}) · Total -${currency}${totalCredited.toLocaleString('en-ZA')}`,
+        timestampIso: latestCN.createdAt,
+        targetModuleId: 'credit-notes',
+        targetSubcategoryId: 'all-credit-notes',
+      });
+    }
+
     // 5. Deliveries in Transit
     const inTransit = (deliveryNotes || []).filter((d) => d.status === 'In Transit');
     if (inTransit.length > 0) {
@@ -488,6 +506,7 @@ export const AdminLiveNewsFooter: React.FC<AdminLiveNewsFooterProps> = ({
     products,
     productionBatches,
     payments,
+    creditNotes,
     quotations,
     news24Articles,
     currency,

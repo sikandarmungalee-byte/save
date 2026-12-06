@@ -23,7 +23,9 @@ import {
   MapPin,
   Calendar,
   Send,
-  Download
+  Download,
+  RotateCcw,
+  Snowflake
 } from 'lucide-react';
 import {
   requestPushNotificationPermission,
@@ -33,13 +35,16 @@ import {
 
 interface MerchantOrdersViewProps {
   initialStatusFilter?: string;
+  onIssueCreditNote?: (merchantOrderId: string) => void;
 }
 
 export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
   initialStatusFilter = 'ALL',
+  onIssueCreditNote,
 }) => {
   const {
     merchantOrders,
+    creditNotes,
     updateMerchantOrderStatus,
     deleteMerchantOrder,
     convertOrderToInvoice,
@@ -407,16 +412,36 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-base font-bold text-[#2B150A]">
                           {ord.orderNumber}
                         </span>
                         {statusBadge(ord.status)}
+                        {ord.distributionMode && ord.distributionMode !== 'Fresh' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300">
+                            <Snowflake className="w-3 h-3" />
+                            <span>{ord.distributionMode}</span>
+                          </span>
+                        )}
                         {ord.invoiceId && (
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300">
                             Invoice Linked
                           </span>
                         )}
+                        {(() => {
+                          const linkedCNs = (creditNotes || []).filter(
+                            (cn) =>
+                              cn.status !== 'Voided' &&
+                              (cn.merchantOrderId === ord.id || (ord.invoiceId && cn.invoiceId === ord.invoiceId))
+                          );
+                          if (linkedCNs.length === 0) return null;
+                          const cnSum = linkedCNs.reduce((acc, c) => acc + c.grandTotal, 0);
+                          return (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
+                              Credited -R {cnSum.toFixed(2)}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="text-xs text-[#66483B] flex flex-wrap items-center gap-2">
@@ -449,7 +474,15 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
                         key={idx}
                         className="p-2.5 rounded-xl bg-[#FBF7F1] border border-[#E8D9CD]/70 text-xs space-y-0.5"
                       >
-                        <div className="font-semibold text-[#2B150A] truncate">{it.productName}</div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="font-semibold text-[#2B150A] truncate">{it.productName}</div>
+                          {it.supplyFormat === 'Frozen (Retail Distribution)' && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-sky-100 text-sky-900 border border-sky-200 text-[9px] font-bold shrink-0">
+                              <Snowflake className="w-2.5 h-2.5" />
+                              Frozen Retail
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-[#7A6458] flex justify-between">
                           <span>{it.quantity} packs ({it.packSize})</span>
                           <span className="font-mono font-bold">R {it.lineTotal.toFixed(2)}</span>
@@ -538,6 +571,18 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
                         <Printer className="w-3.5 h-3.5 text-[#8D5037]" />
                         <span>Packing Slip</span>
                       </button>
+
+                      {onIssueCreditNote && (
+                        <button
+                          type="button"
+                          onClick={() => onIssueCreditNote(ord.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold text-[11px] cursor-pointer"
+                          title="Issue Credit Note or Refund for this Order"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-rose-700" />
+                          <span>Credit / Refund</span>
+                        </button>
+                      )}
 
                       <a
                         href={`https://wa.me/${ord.merchantPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(

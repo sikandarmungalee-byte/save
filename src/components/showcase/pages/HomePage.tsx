@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Sparkles, Check, Package } from 'lucide-react';
-import { buildLiveWebsiteProducts } from '../showcaseData';
+import { ArrowRight, ChevronLeft, ChevronRight, Package, ShoppingBag, Snowflake } from 'lucide-react';
+import { buildLiveWebsiteProducts, getEffectiveWebsiteProductMoq, ShowcaseProductItem } from '../showcaseData';
 import { useERP } from '../../../context/ERPContext';
+import { SupplyFormatOption } from '../../../types/erp';
 
 interface HomePageProps {
   onNavigate: (page: string) => void;
   onOpenEnquiryModal: (productId?: string) => void;
+  onAddToCart?: (product: ShowcaseProductItem, quantity: number, supplyFormat: SupplyFormatOption) => void;
 }
 
-export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryModal }) => {
-  const { products, showcaseProducts } = useERP();
+export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryModal, onAddToCart }) => {
+  const { products, showcaseProducts, merchantSettings } = useERP();
   const productList = useMemo(
     () => buildLiveWebsiteProducts(products, showcaseProducts),
     [products, showcaseProducts]
@@ -84,6 +86,8 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryMod
               <span>Vegan friendly</span>
               <span className="text-[#bd896e]">·</span>
               <span>Halal certified</span>
+              <span className="text-[#bd896e]">·</span>
+              <span>Fresh & Frozen Retail Distribution</span>
               <span className="text-[#bd896e]">·</span>
               <span>Nationwide Delivery</span>
             </div>
@@ -166,8 +170,13 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryMod
             <p className="text-xs text-[#66483b]">Recipes crafted with generational heritage, hand-stretched daily.</p>
           </div>
           <div className="space-y-1">
-            <h4 className="font-serif text-lg font-normal text-[#3d2117]">Thoughtfully sourced</h4>
-            <p className="text-xs text-[#66483b]">100% Halal certified, non-GMO, and nationwide cold-chain delivery.</p>
+            <h4 className="font-serif text-lg font-normal text-[#3d2117] inline-flex items-center justify-center gap-1.5">
+              <Snowflake className="w-4 h-4 text-[#a95d3f]" />
+              <span>Fresh & Frozen Retail Distribution</span>
+            </h4>
+            <p className="text-xs text-[#66483b]">
+              100% Halal certified, fresh daily dispatches & blast-frozen packs for retail distribution.
+            </p>
           </div>
         </div>
       </div>
@@ -332,23 +341,37 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryMod
                   ))}
                 </div>
 
-                {/* Primary Action Button: ENQUIRE NOW (NO PRICES!) */}
+                {/* Primary Action Buttons: ADD TO ENQUIRY CART & ENQUIRE NOW (NO PRICES!) */}
                 <div className="pt-2 flex flex-wrap items-center gap-4">
+                  {onAddToCart && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const moq = getEffectiveWebsiteProductMoq(currentProduct, merchantSettings);
+                        onAddToCart(currentProduct, moq > 0 ? moq : 1, 'Fresh');
+                      }}
+                      className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-[#b86643] hover:bg-[#a55635] text-[#fff8f0] text-[10px] font-bold uppercase tracking-[0.16em] transition-all hover:-translate-y-0.5 cursor-pointer shadow-sm"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>Add to Enquiry Cart</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onOpenEnquiryModal(currentProduct.id)}
-                    className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-[#b86643] hover:bg-[#a55635] text-[#fff8f0] text-[10px] font-bold uppercase tracking-[0.16em] transition-all hover:-translate-y-0.5 cursor-pointer shadow-sm"
+                    className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-white hover:bg-[#ead8c6] border border-[#bd896e]/40 text-[#3d2117] text-[10px] font-bold uppercase tracking-[0.16em] transition-all cursor-pointer"
                   >
-                    <span>Enquire now</span>
+                    <span>Quick Enquire</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => onNavigate('contact')}
+                    onClick={() => onNavigate('who-we-supply')}
                     className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#75412e] hover:text-[#3d2117] border-b border-[#c79176] py-1 transition-colors cursor-pointer"
                   >
-                    <span>Wholesale & catering desk</span>
+                    <span>Who do we supply</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -387,13 +410,21 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenEnquiryMod
             Some things are more than food. They are memories, shared tables, and the comforting feeling of home. Savouré began with a family recipe and a simple belief: everyday food should still feel special.
           </p>
 
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-6">
             <button
               type="button"
               onClick={() => onNavigate('about')}
               className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-[#75412e] hover:text-[#3d2117] border-b border-[#c79176] py-1 transition-colors cursor-pointer"
             >
               <span>Read our story</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('who-we-supply')}
+              className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-[#a95d3f] hover:text-[#3d2117] border-b border-[#c79176] py-1 transition-colors cursor-pointer"
+            >
+              <span>Who do we supply</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

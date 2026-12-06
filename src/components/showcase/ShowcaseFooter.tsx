@@ -94,6 +94,15 @@ export const ShowcaseFooter: React.FC<ShowcaseFooterProps> = ({
               <li>
                 <button
                   type="button"
+                  onClick={() => onNavigate('who-we-supply')}
+                  className="hover:text-white transition-colors cursor-pointer text-left pl-3 border-l border-[#d89368]/40 text-[#f3d2bf]"
+                >
+                  Who do we supply
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={() => onNavigate('wholesale')}
                   className="hover:text-white transition-colors cursor-pointer text-left"
                 >
@@ -126,7 +135,9 @@ export const ShowcaseFooter: React.FC<ShowcaseFooterProps> = ({
               </div>
               <div>
                 <span className="text-stone-400 block text-[10px]">Distribution:</span>
-                <span className="text-white font-medium">Nationwide Delivery Across South Africa</span>
+                <span className="text-white font-medium">
+                  Nationwide Delivery · Fresh Chilled & Frozen Retail Distribution
+                </span>
               </div>
               <div>
                 <span className="text-stone-400 block text-[10px]">Dispatch Hours:</span>

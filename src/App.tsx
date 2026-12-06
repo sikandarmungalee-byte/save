@@ -25,6 +25,8 @@ import { BarcodeScannerModuleView } from './components/BarcodeScannerModuleView'
 import { POSModuleView } from './components/POSModuleView';
 import { ProductionLineModuleView } from './components/ProductionLineModuleView';
 import { MerchantControlsView } from './components/MerchantControlsView';
+import { CreditNotesView } from './components/CreditNotesView';
+import { EnquiriesView } from './components/EnquiriesView';
 import { ShowcaseApp } from './components/showcase/ShowcaseApp';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ShieldCheck } from 'lucide-react';
@@ -48,6 +50,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
   // Navigation State: null means home launcher with 18 square tiles
   const [currentModuleId, setCurrentModuleId] = useState<string | null>(null);
   const [currentSubcategoryId, setCurrentSubcategoryId] = useState<string | null>(null);
+  const [creditNotePreselect, setCreditNotePreselect] = useState<{
+    invoiceId?: string;
+    merchantOrderId?: string;
+  } | null>(null);
 
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 
@@ -67,16 +73,25 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
 
   // Navigation Handlers
   const handleSelectModule = (moduleId: string) => {
+    setCreditNotePreselect(null);
     setCurrentModuleId(moduleId);
     setCurrentSubcategoryId(null); // Open module's subcategories grid by default
   };
 
   const handleSelectSubcategory = (moduleId: string, subcategoryId: string) => {
+    setCreditNotePreselect(null);
     setCurrentModuleId(moduleId);
     setCurrentSubcategoryId(subcategoryId);
   };
 
+  const handleLaunchCreditNoteFromSource = (source: { invoiceId?: string; merchantOrderId?: string }) => {
+    setCreditNotePreselect(source);
+    setCurrentModuleId('credit-notes');
+    setCurrentSubcategoryId('issue-credit-note');
+  };
+
   const handleBackToDashboard = () => {
+    setCreditNotePreselect(null);
     setCurrentModuleId(null);
     setCurrentSubcategoryId(null);
   };
@@ -98,6 +113,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
       case 'invoices':
       case 'invoice-studio':
         return Boolean(perms.invoices);
+      case 'credit-notes':
+        return Boolean(perms.creditNotes ?? perms.invoices ?? perms.payments);
       case 'delivery-notes':
         return Boolean(perms.deliveryNotes);
       case 'quotations':
@@ -124,6 +141,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
         return Boolean(perms.reports);
       case 'crm':
         return Boolean(perms.crmLeads);
+      case 'enquiries':
+        return Boolean(perms.enquiries ?? perms.crmLeads ?? perms.websiteShowcase ?? (currentUser.role === 'sales'));
       case 'users':
         return Boolean(perms.manageUsers);
       case 'merchants':
@@ -175,14 +194,39 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
         return <DashboardOverview onNavigate={(tab) => handleSelectModule(tab)} />;
 
       case 'invoices':
+        if (currentSubcategoryId === 'credit-notes' || targetConfig.initialTab === 'credit-notes') {
+          return (
+            <CreditNotesView
+              key="invoices-credit-notes"
+              onNavigateToModule={(modId, subId) =>
+                subId ? handleSelectSubcategory(modId, subId) : handleSelectModule(modId)
+              }
+            />
+          );
+        }
         return (
           <InvoicesView
             key={currentSubcategoryId || 'all-invoices'}
             onNavigateToDeliveryNotes={() => handleSelectModule('delivery-notes')}
             onNavigateToPayments={() => handleSelectModule('payments')}
+            onIssueCreditNote={(invoiceId) => handleLaunchCreditNoteFromSource({ invoiceId })}
             initialStatusFilter={targetConfig.initialStatusFilter || 'ALL'}
             initialOpenCreate={Boolean(targetConfig.initialOpenCreate)}
             initialTab={targetConfig.initialTab}
+          />
+        );
+
+      case 'credit-notes':
+        return (
+          <CreditNotesView
+            key={`${currentSubcategoryId || 'all-credit-notes'}-${creditNotePreselect?.invoiceId || creditNotePreselect?.merchantOrderId || 'none'}`}
+            initialFilter={targetConfig.initialFilter || 'ALL'}
+            initialOpenCreate={Boolean(targetConfig.initialOpenCreate || creditNotePreselect)}
+            initialInvoiceId={creditNotePreselect?.invoiceId}
+            initialMerchantOrderId={creditNotePreselect?.merchantOrderId}
+            onNavigateToModule={(modId, subId) =>
+              subId ? handleSelectSubcategory(modId, subId) : handleSelectModule(modId)
+            }
           />
         );
 
@@ -329,6 +373,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
           <MerchantOrdersView
             key={currentSubcategoryId || 'merchant-orders'}
             initialStatusFilter={targetConfig.initialStatusFilter || 'ALL'}
+            onIssueCreditNote={(merchantOrderId) => handleLaunchCreditNoteFromSource({ merchantOrderId })}
           />
         );
 
@@ -361,6 +406,15 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
             key={currentSubcategoryId || 'merchant-controls'}
             initialTab={targetConfig.initialTab || 'hours'}
             onNavigateModule={handleSelectModule}
+          />
+        );
+
+      case 'enquiries':
+        return (
+          <EnquiriesView
+            key={currentSubcategoryId || 'enquiries'}
+            initialFilter={targetConfig.initialFilter || 'ALL'}
+            initialOpenCreate={Boolean(targetConfig.initialOpenCreate)}
           />
         );
 
