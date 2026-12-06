@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Search, X, Menu, ChevronDown, ShoppingBag } from 'lucide-react';
+import { ArrowRight, Search, X, Menu, ShoppingBag } from 'lucide-react';
 
 interface ShowcaseHeaderProps {
   currentPage: string;
@@ -28,16 +28,21 @@ export const ShowcaseHeader: React.FC<ShowcaseHeaderProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isAboutMenuOpen, setIsAboutMenuOpen] = useState(false);
 
   const handleNavClick = (pageId: string) => {
     onNavigate(pageId);
     setIsMobileMenuOpen(false);
-    setIsAboutMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const isAboutBranchActive = currentPage === 'about' || currentPage === 'who-we-supply';
+  const navTabs = [
+    { id: 'home', label: 'Home' },
+    { id: 'products', label: 'Our products' },
+    { id: 'about', label: 'About us' },
+    { id: 'who-we-supply', label: 'Who we supply' },
+    { id: 'wholesale', label: 'Wholesale' },
+    { id: 'contact', label: 'Contact' },
+  ];
 
   return (
     <header className="sticky top-0 z-50 bg-[#f5eee5]/95 backdrop-blur-md border-b border-[#bd896e]/20 transition-all">
@@ -60,111 +65,25 @@ export const ShowcaseHeader: React.FC<ShowcaseHeaderProps> = ({
         </button>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-8 text-[11px] font-bold uppercase tracking-[0.18em] text-[#66483b]">
-          <button
-            onClick={() => handleNavClick('home')}
-            className={`py-2 relative transition-colors cursor-pointer ${
-              currentPage === 'home' ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
-            }`}
-          >
-            <span>Home</span>
-            {currentPage === 'home' && (
-              <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
-            )}
-          </button>
-
-          <button
-            onClick={() => handleNavClick('products')}
-            className={`py-2 relative transition-colors cursor-pointer ${
-              currentPage === 'products' ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
-            }`}
-          >
-            <span>Our products</span>
-            {currentPage === 'products' && (
-              <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
-            )}
-          </button>
-
-          {/* About us with "Who do we supply" directly underneath */}
-          <div
-            className="relative"
-            onMouseEnter={() => setIsAboutMenuOpen(true)}
-            onMouseLeave={() => setIsAboutMenuOpen(false)}
-          >
-            <button
-              type="button"
-              onClick={() => handleNavClick('about')}
-              className={`py-2 relative inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                isAboutBranchActive ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
-              }`}
-            >
-              <span>About us</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${
-                  isAboutMenuOpen ? 'rotate-180' : ''
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-[11px] font-bold uppercase tracking-[0.16em] text-[#66483b]">
+          {navTabs.map((tab) => {
+            const isActive = currentPage === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleNavClick(tab.id)}
+                className={`py-2 relative whitespace-nowrap transition-colors cursor-pointer ${
+                  isActive ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
                 }`}
-              />
-              {isAboutBranchActive && (
-                <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
-              )}
-            </button>
-
-            {isAboutMenuOpen && (
-              <div className="absolute top-full left-0 pt-2 w-60 z-50">
-                <div className="bg-white rounded-2xl border border-[#bd896e]/35 shadow-lg p-2 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => handleNavClick('about')}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-[0.16em] transition-colors cursor-pointer ${
-                      currentPage === 'about'
-                        ? 'bg-[#f5eee5] text-[#b86643]'
-                        : 'text-[#3d2117] hover:bg-[#faf6f1]'
-                    }`}
-                  >
-                    Our Story
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleNavClick('who-we-supply')}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-[0.16em] transition-colors cursor-pointer block ${
-                      currentPage === 'who-we-supply'
-                        ? 'bg-[#f5eee5] text-[#b86643]'
-                        : 'text-[#3d2117] hover:bg-[#faf6f1]'
-                    }`}
-                  >
-                    <span>Who Do We Supply</span>
-                    <span className="block text-[9px] font-normal normal-case tracking-normal text-[#75412e] mt-0.5">
-                      Restaurants, Retailers, Home Businesses, Businesses & Individuals
-                    </span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={() => handleNavClick('wholesale')}
-            className={`py-2 relative transition-colors cursor-pointer ${
-              currentPage === 'wholesale' ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
-            }`}
-          >
-            <span>Wholesale</span>
-            {currentPage === 'wholesale' && (
-              <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
-            )}
-          </button>
-
-          <button
-            onClick={() => handleNavClick('contact')}
-            className={`py-2 relative transition-colors cursor-pointer ${
-              currentPage === 'contact' ? 'text-[#3d2117]' : 'hover:text-[#3d2117]'
-            }`}
-          >
-            <span>Contact</span>
-            {currentPage === 'contact' && (
-              <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
-            )}
-          </button>
+              >
+                <span>{tab.label}</span>
+                {isActive && (
+                  <span className="absolute bottom-0 left-0 right-0 h-px bg-[#b86643]" />
+                )}
+              </button>
+            );
+          })}
         </nav>
 
         {/* Actions Zone */}
@@ -265,46 +184,18 @@ export const ShowcaseHeader: React.FC<ShowcaseHeaderProps> = ({
       {isMobileMenuOpen && (
         <div className="lg:hidden bg-[#f5eee5] border-b border-[#bd896e]/30 px-6 py-6 space-y-4">
           <div className="flex flex-col space-y-2 text-xs font-bold uppercase tracking-[0.18em] text-[#66483b]">
+            {navTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleNavClick(tab.id)}
+                className={`text-left py-2 ${currentPage === tab.id ? 'text-[#b86643]' : ''}`}
+              >
+                {tab.label}
+              </button>
+            ))}
             <button
-              onClick={() => handleNavClick('home')}
-              className={`text-left py-2 ${currentPage === 'home' ? 'text-[#b86643]' : ''}`}
-            >
-              Home
-            </button>
-            <button
-              onClick={() => handleNavClick('products')}
-              className={`text-left py-2 ${currentPage === 'products' ? 'text-[#b86643]' : ''}`}
-            >
-              Our products
-            </button>
-            <button
-              onClick={() => handleNavClick('about')}
-              className={`text-left py-2 ${currentPage === 'about' ? 'text-[#b86643]' : ''}`}
-            >
-              About us
-            </button>
-            {/* Directly underneath About us */}
-            <button
-              onClick={() => handleNavClick('who-we-supply')}
-              className={`text-left py-2 pl-4 border-l-2 border-[#bd896e]/50 ${
-                currentPage === 'who-we-supply' ? 'text-[#b86643]' : 'text-[#8d5037]'
-              }`}
-            >
-              Who Do We Supply
-            </button>
-            <button
-              onClick={() => handleNavClick('wholesale')}
-              className={`text-left py-2 ${currentPage === 'wholesale' ? 'text-[#b86643]' : ''}`}
-            >
-              Wholesale
-            </button>
-            <button
-              onClick={() => handleNavClick('contact')}
-              className={`text-left py-2 ${currentPage === 'contact' ? 'text-[#b86643]' : ''}`}
-            >
-              Contact
-            </button>
-            <button
+              type="button"
               onClick={() => {
                 if (isMerchantLoggedIn && onOpenMerchantPortal) {
                   onOpenMerchantPortal();

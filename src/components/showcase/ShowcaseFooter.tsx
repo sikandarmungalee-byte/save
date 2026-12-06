@@ -149,6 +149,9 @@ export const ShowcaseFooter: React.FC<ShowcaseFooterProps> = ({
                   <ShieldCheck className="w-3.5 h-3.5 text-[#d89368]" />
                   <span>SANHA Halal Certified</span>
                 </span>
+                <span className="block text-[11px] text-[#dfc4ae] font-mono mt-0.5">
+                  Code: S2295
+                </span>
               </div>
             </div>
           </div>
