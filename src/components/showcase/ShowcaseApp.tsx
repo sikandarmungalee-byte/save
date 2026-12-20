@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ShowcaseHeader } from './ShowcaseHeader';
 import { ShowcaseFooter } from './ShowcaseFooter';
 import { HomePage } from './pages/HomePage';
@@ -13,7 +13,11 @@ import { WhatsAppEnquiryModal } from './WhatsAppEnquiryModal';
 import { EnquiryCartDrawer, WebsiteEnquiryCartItem } from './EnquiryCartDrawer';
 import { MerchantPortal } from '../merchant/MerchantPortal';
 import { useERP } from '../../context/ERPContext';
-import { ShowcaseProductItem } from './showcaseData';
+import {
+  buildLiveWebsiteProducts,
+  buildProductCollections,
+  ShowcaseProductItem,
+} from './showcaseData';
 import { SupplyFormatOption } from '../../types/erp';
 
 const CART_STORAGE_KEY = 'savoure_website_enquiry_cart_v1';
@@ -23,11 +27,35 @@ interface ShowcaseAppProps {
 }
 
 export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
-  const { currentUser } = useERP();
+  const { currentUser, products, showcaseProducts, categories } = useERP();
   const [currentPage, setCurrentPage] = useState<string>('home');
+  const [selectedCollection, setSelectedCollection] = useState<string>('ALL');
+  const [productSearchQuery, setProductSearchQuery] = useState<string>('');
   const [isEnquiryModalOpen, setIsEnquiryModalOpen] = useState(false);
   const [selectedEnquiryProduct, setSelectedEnquiryProduct] = useState<string | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
+
+  const liveWebsiteProducts = useMemo(
+    () => buildLiveWebsiteProducts(products, showcaseProducts),
+    [products, showcaseProducts]
+  );
+
+  const productCollections = useMemo(
+    () => buildProductCollections(liveWebsiteProducts, categories),
+    [liveWebsiteProducts, categories]
+  );
+
+  // If the currently selected collection disappears (e.g. products hidden), reset to ALL
+  useEffect(() => {
+    if (
+      selectedCollection !== 'ALL' &&
+      !productCollections.some(
+        (c) => c.name.toLowerCase() === selectedCollection.toLowerCase()
+      )
+    ) {
+      setSelectedCollection('ALL');
+    }
+  }, [productCollections, selectedCollection]);
 
   const [enquiryCart, setEnquiryCart] = useState<WebsiteEnquiryCartItem[]>(() => {
     try {
@@ -67,7 +95,23 @@ export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
   };
 
   const handleNavigate = (page: string) => {
+    if (page === 'products' && currentPage !== 'products') {
+      setSelectedCollection('ALL');
+    }
     setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectCollection = (collectionName: string) => {
+    setSelectedCollection(collectionName || 'ALL');
+    setCurrentPage('products');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleHeaderSearch = (query: string) => {
+    setProductSearchQuery(query);
+    setSelectedCollection('ALL');
+    setCurrentPage('products');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -153,6 +197,10 @@ export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
             cartItems={enquiryCart}
             onAddToCart={handleAddToEnquiryCart}
             onOpenCart={() => setIsCartOpen(true)}
+            selectedCollection={selectedCollection}
+            onSelectCollection={handleSelectCollection}
+            searchQuery={productSearchQuery}
+            onSearchQueryChange={setProductSearchQuery}
           />
         );
       case 'about':
@@ -190,7 +238,7 @@ export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
 
   return (
     <div className="min-h-screen bg-[#f5eee5] text-[#3d2117] flex flex-col font-sans selection:bg-[#b86643] selection:text-white">
-      {/* Header with Savouré Wordmark, Page Tabs (Who Do We Supply under About Us), Enquiry Cart & Merchant Portal */}
+      {/* Header with Savouré Wordmark, Page Tabs, Product Collections Subtab, Enquiry Cart & Merchant Portal */}
       <ShowcaseHeader
         currentPage={currentPage}
         onNavigate={handleNavigate}
@@ -208,6 +256,11 @@ export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
         cartItemCount={totalCartItems}
         cartLineCount={enquiryCart.length}
         onOpenCart={() => setIsCartOpen(true)}
+        collections={productCollections}
+        totalLiveProducts={liveWebsiteProducts.length}
+        selectedCollection={selectedCollection}
+        onSelectCollection={handleSelectCollection}
+        onSearchSubmit={handleHeaderSearch}
       />
 
       {/* Main Viewport */}

@@ -8,6 +8,10 @@ interface InvoiceTotalsProps {
   vatTotal: number;
   vatRate?: number;
   grandTotal: number;
+  creditApplied?: number;
+  amountPaid?: number;
+  balanceDue?: number;
+  isUpdatedVariant?: boolean;
   business: BusinessSettings;
 }
 
@@ -18,11 +22,21 @@ export const InvoiceTotals: React.FC<InvoiceTotalsProps> = ({
   vatTotal,
   vatRate = 15,
   grandTotal,
+  creditApplied = 0,
+  amountPaid = 0,
+  balanceDue,
+  isUpdatedVariant = false,
   business,
 }) => {
   const currency = business.currency || 'R';
 
   const hasVat = Boolean(business.vatNumber && business.vatNumber.trim() !== '' && vatRate > 0 && vatTotal > 0);
+  const safeCredit = Math.max(0, Number(creditApplied) || 0);
+  const safePaid = Math.max(0, Number(amountPaid) || 0);
+  const netAfterCredit = Math.max(0, grandTotal - safeCredit);
+  const resolvedBalanceDue =
+    balanceDue !== undefined ? Math.max(0, Number(balanceDue) || 0) : Math.max(0, grandTotal - safeCredit - safePaid);
+  const showAdjustments = safeCredit > 0 || safePaid > 0 || isUpdatedVariant;
 
   return (
     <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6 my-6 pt-2">
@@ -81,18 +95,70 @@ export const InvoiceTotals: React.FC<InvoiceTotalsProps> = ({
           </div>
         )}
 
-        {/* Grand Total: Prominent Luxury Espresso & Copper Styling */}
+        {showAdjustments && (
+          <>
+            <div className="flex items-center justify-between py-1 px-3 text-[#3E2C22] border-b border-[#C98A5B]/20 font-semibold">
+              <span className="font-serif uppercase tracking-wider text-[11px] text-[#8C5329]">
+                Original Invoice Total:
+              </span>
+              <span className="font-mono text-sm text-[#23170F] tabular-nums">
+                {currency} {grandTotal.toFixed(2)}
+              </span>
+            </div>
+
+            {safeCredit > 0 && (
+              <div className="flex items-center justify-between py-1 px-3 text-rose-800 bg-rose-50/70 rounded border-b border-rose-200 font-semibold">
+                <span className="font-serif uppercase tracking-wider text-[11px]">
+                  Less Credit Note(s):
+                </span>
+                <span className="font-mono text-sm tabular-nums">
+                  -{currency} {safeCredit.toFixed(2)}
+                </span>
+              </div>
+            )}
+
+            {safeCredit > 0 && safePaid > 0 && (
+              <div className="flex items-center justify-between py-1 px-3 text-[#3E2C22] border-b border-[#C98A5B]/20">
+                <span className="font-serif uppercase tracking-wider text-[11px] text-[#8C5329]">
+                  Revised Net Total:
+                </span>
+                <span className="font-mono text-sm text-[#23170F] tabular-nums">
+                  {currency} {netAfterCredit.toFixed(2)}
+                </span>
+              </div>
+            )}
+
+            {safePaid > 0 && (
+              <div className="flex items-center justify-between py-1 px-3 text-emerald-800 border-b border-[#C98A5B]/20">
+                <span className="font-serif uppercase tracking-wider text-[11px]">
+                  Less Payments Received:
+                </span>
+                <span className="font-mono text-sm tabular-nums">
+                  -{currency} {safePaid.toFixed(2)}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Grand Total / Updated Balance Due: Prominent Luxury Espresso & Copper Styling */}
         <div className="mt-3 p-3.5 sm:p-4 rounded-xl bg-gradient-to-r from-[#23170F] via-[#2C1E16] to-[#1E140E] text-[#FAF6F0] border-2 border-[#C98A5B] shadow-md flex items-center justify-between gap-4">
           <div>
             <div className="font-serif text-[10px] sm:text-xs uppercase tracking-widest text-[#DE9E74] font-bold">
-              Grand Total
+              {showAdjustments ? 'Updated Balance Due' : 'Grand Total'}
             </div>
             <div className="text-[10px] text-[#A69385] font-sans">
-              {hasVat ? 'VAT Inclusive' : 'Total Amount Due'}
+              {showAdjustments
+                ? safeCredit > 0
+                  ? 'After Credit Note Adjustment'
+                  : 'Net Remaining Balance'
+                : hasVat
+                ? 'VAT Inclusive'
+                : 'Total Amount Due'}
             </div>
           </div>
           <div className="font-mono font-bold text-xl sm:text-2xl text-white tabular-nums tracking-tight">
-            {currency} {grandTotal.toFixed(2)}
+            {currency} {(showAdjustments ? resolvedBalanceDue : grandTotal).toFixed(2)}
           </div>
         </div>
       </div>

@@ -248,6 +248,7 @@ export interface Invoice {
   grandTotal: number;
   amountPaid: number;
   creditApplied?: number;
+  creditNoteNumbers?: string[];
   balanceDue: number;
   status: InvoiceStatus;
   notes: string;
@@ -409,6 +410,8 @@ export interface CreditNote {
   stockMovementIds?: string[];
   status: CreditNoteStatus;
   notes?: string;
+  originalInvoiceSnapshot?: Invoice;
+  updatedInvoiceSnapshot?: Invoice;
   createdBy: string;
   createdAt: string;
   voidedAt?: string;

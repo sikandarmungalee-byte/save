@@ -6,7 +6,9 @@ import {
   CreditNoteReason,
   CreditNoteSettlementMethod,
   CreditNoteSourceType,
+  Invoice,
 } from '../types/erp';
+import { Invoice as LuxuryInvoice } from './invoice/Invoice';
 import {
   RotateCcw,
   Plus,
@@ -98,10 +100,85 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
     Boolean(initialOpenCreate || initialInvoiceId || initialMerchantOrderId)
   );
   const [selectedForPrint, setSelectedForPrint] = useState<CreditNote | null>(null);
+  const [printDocTab, setPrintDocTab] = useState<
+    'credit-note' | 'original-invoice' | 'updated-invoice' | 'full-pack'
+  >('credit-note');
   const [voidTarget, setVoidTarget] = useState<CreditNote | null>(null);
   const [voidReasonInput, setVoidReasonInput] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CreditNote | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resolveCreditNoteInvoices = (
+    cn: CreditNote
+  ): { originalInvoice: Invoice | null; updatedInvoice: Invoice | null } => {
+    const liveInv =
+      (cn.invoiceId ? invoices.find((i) => i.id === cn.invoiceId) : undefined) ||
+      (cn.invoiceNumber ? invoices.find((i) => i.invoiceNumber === cn.invoiceNumber) : undefined);
+
+    if (cn.originalInvoiceSnapshot || cn.updatedInvoiceSnapshot) {
+      const orig = cn.originalInvoiceSnapshot || liveInv || null;
+      const upd =
+        cn.updatedInvoiceSnapshot ||
+        (liveInv
+          ? {
+              ...liveInv,
+              creditApplied: Math.max(Number(liveInv.creditApplied) || 0, Number(cn.grandTotal) || 0),
+              balanceDue: Math.max(
+                0,
+                liveInv.grandTotal -
+                  (Number(liveInv.amountPaid) || 0) -
+                  Math.max(Number(liveInv.creditApplied) || 0, Number(cn.grandTotal) || 0)
+              ),
+            }
+          : null);
+      return { originalInvoice: orig, updatedInvoice: upd };
+    }
+
+    if (!liveInv) {
+      return { originalInvoice: null, updatedInvoice: null };
+    }
+
+    const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+    const prevCredit = Math.max(0, round2((Number(liveInv.creditApplied) || 0) - (Number(cn.grandTotal) || 0)));
+    const origBalance = Math.max(0, round2(liveInv.grandTotal - (Number(liveInv.amountPaid) || 0) - prevCredit));
+    const originalInvoice: Invoice = {
+      ...liveInv,
+      creditApplied: prevCredit,
+      balanceDue: origBalance,
+      status:
+        origBalance <= 0.01
+          ? 'Paid'
+          : (Number(liveInv.amountPaid) || 0) + prevCredit > 0
+          ? 'Partial'
+          : 'Sent',
+    };
+
+    const updatedCredit = Math.max(Number(liveInv.creditApplied) || 0, round2(prevCredit + (Number(cn.grandTotal) || 0)));
+    const updatedBalance = Math.max(0, round2(liveInv.grandTotal - (Number(liveInv.amountPaid) || 0) - updatedCredit));
+    const updatedInvoice: Invoice = {
+      ...liveInv,
+      creditApplied: updatedCredit,
+      creditNoteNumbers: Array.from(new Set([...(liveInv.creditNoteNumbers || []), cn.creditNoteNumber])),
+      balanceDue: updatedBalance,
+      status:
+        updatedBalance <= 0.01
+          ? 'Paid'
+          : (Number(liveInv.amountPaid) || 0) + updatedCredit > 0
+          ? 'Partial'
+          : liveInv.status,
+      notes: `${liveInv.notes ? `${liveInv.notes} | ` : ''}Updated by ${cn.creditNoteNumber} (-${currency} ${cn.grandTotal.toFixed(2)})`,
+    };
+
+    return { originalInvoice, updatedInvoice };
+  };
+
+  const openDocumentViewer = (
+    cn: CreditNote,
+    tab: 'credit-note' | 'original-invoice' | 'updated-invoice' | 'full-pack' = 'credit-note'
+  ) => {
+    setSelectedForPrint(cn);
+    setPrintDocTab(tab);
+  };
 
   // Creation Form State
   const [sourceType, setSourceType] = useState<CreditNoteSourceType>(
@@ -439,10 +516,10 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
       });
 
       setIsCreateOpen(false);
-      setSelectedForPrint(created);
+      openDocumentViewer(created, 'credit-note');
       setStatusBanner({
         type: 'success',
-        text: `${created.creditNoteNumber} (${currency} ${created.grandTotal.toFixed(2)}) issued and synced across Invoices, Stock, and General Ledger.`,
+        text: `${created.creditNoteNumber} (${currency} ${created.grandTotal.toFixed(2)}) issued. Credit Note, Original Invoice, and Updated Invoice are ready to view or print.`,
       });
       setTimeout(() => setStatusBanner(null), 6500);
     } catch (err: any) {
@@ -850,11 +927,31 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {(cn.invoiceId || cn.invoiceNumber || cn.originalInvoiceSnapshot || cn.updatedInvoiceSnapshot) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openDocumentViewer(cn, 'original-invoice')}
+                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="View / Print Original Invoice (Pre-Credit)"
+                              >
+                                Original Inv
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDocumentViewer(cn, 'updated-invoice')}
+                                className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="View / Print Updated Invoice (Post-Credit)"
+                              >
+                                Updated Inv
+                              </button>
+                            </>
+                          )}
                           <button
-                            onClick={() => setSelectedForPrint(cn)}
+                            onClick={() => openDocumentViewer(cn, 'credit-note')}
                             className="p-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 transition-colors cursor-pointer"
-                            title="View / Print Credit Note Voucher"
+                            title="View / Print Credit Note & Linked Invoices"
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
@@ -1288,6 +1385,59 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
                 </div>
               </label>
 
+              {/* Side-by-Side Original vs Updated Invoice Preview when linked to an Invoice */}
+              {linkedInvoiceObj && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-3.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                        Original Invoice (Before Credit)
+                      </span>
+                      <span className="font-mono font-bold text-[#2B150A]">{linkedInvoiceObj.invoiceNumber}</span>
+                    </div>
+                    <div className="flex justify-between text-stone-600">
+                      <span>Original Invoice Total:</span>
+                      <span className="font-mono font-semibold text-[#2B150A]">
+                        {currency} {linkedInvoiceObj.grandTotal.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-stone-600">
+                      <span>Previous Balance Due:</span>
+                      <span className="font-mono font-bold text-amber-900">
+                        {currency} {linkedInvoiceObj.balanceDue.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                        Updated Invoice (After Credit)
+                      </span>
+                      <span className="font-mono font-bold text-emerald-900">{linkedInvoiceObj.invoiceNumber}</span>
+                    </div>
+                    <div className="flex justify-between text-rose-700">
+                      <span>Less This Credit / Refund:</span>
+                      <span className="font-mono font-semibold">
+                        -{currency} {formTotals.grandTotal.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-emerald-900 font-bold">
+                      <span>Updated Balance Due:</span>
+                      <span className="font-mono">
+                        {currency}{' '}
+                        {Math.max(
+                          0,
+                          linkedInvoiceObj.grandTotal -
+                            (Number(linkedInvoiceObj.amountPaid) || 0) -
+                            ((Number(linkedInvoiceObj.creditApplied) || 0) + formTotals.grandTotal)
+                        ).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Cross-ERP Impact Summary */}
               <div className="bg-[#FAF7F3] border border-[#E5D7C8] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1 text-xs text-[#593E2F]">
@@ -1305,13 +1455,11 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
                       : '1030 Accounts Receivable'}{' '}
                     ({currency} {formTotals.grandTotal.toFixed(2)})
                   </div>
-                  {linkedInvoiceObj && settlementMethod === 'Apply to Invoice Balance' && (
+                  {linkedInvoiceObj && (
                     <div>
-                      · <strong>Tax Invoice {linkedInvoiceObj.invoiceNumber}:</strong> Balance due reduces from{' '}
-                      <span className="font-mono">{currency} {linkedInvoiceObj.balanceDue.toFixed(2)}</span> to{' '}
-                      <span className="font-mono font-bold text-emerald-700">
-                        {currency} {Math.max(0, linkedInvoiceObj.balanceDue - formTotals.grandTotal).toFixed(2)}
-                      </span>
+                      · <strong>Invoice Pack Generated:</strong> Saves both the{' '}
+                      <strong>Original Invoice ({linkedInvoiceObj.invoiceNumber})</strong> and the{' '}
+                      <strong>Updated Invoice</strong> right alongside this Credit Note for instant viewing &amp; printing.
                     </div>
                   )}
                   <div>
@@ -1357,179 +1505,338 @@ export const CreditNotesView: React.FC<CreditNotesViewProps> = ({
         </div>
       )}
 
-      {/* PRINTABLE CREDIT NOTE / REFUND VOUCHER MODAL */}
-      {selectedForPrint && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[94vh] overflow-y-auto shadow-2xl">
-            <div className="sticky top-0 z-10 bg-stone-100 border-b border-stone-200 px-5 py-3 flex items-center justify-between no-print">
-              <div className="text-xs font-bold text-[#2B150A] font-mono">
-                {selectedForPrint.creditNoteNumber} · Printable Voucher
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => window.print()}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2B150A] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#391E0F] cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print / Save PDF</span>
-                </button>
-                <button
-                  onClick={() => setSelectedForPrint(null)}
-                  className="p-1.5 rounded-lg hover:bg-stone-200 text-stone-600 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Printable Document Body */}
-            <div className="p-8 space-y-6 text-[#2B150A]">
-              <div className="flex items-start justify-between border-b-2 border-[#2B150A] pb-5">
-                <div className="space-y-1">
-                  <div className="text-2xl font-serif font-bold tracking-tight">
-                    {company.companyName || 'Savouré (Pty) Ltd'}
-                  </div>
-                  {company.tradingName && (
-                    <div className="text-xs text-stone-600">{company.tradingName}</div>
-                  )}
-                  {company.address && <div className="text-xs text-stone-500 max-w-xs">{company.address}</div>}
-                  <div className="text-[11px] text-stone-500 font-mono">
-                    {company.email}
-                    {company.vatNumber ? ` · VAT: ${company.vatNumber}` : ''}
-                    {company.registrationNumber ? ` · Reg: ${company.registrationNumber}` : ''}
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <div className="text-xs font-bold uppercase tracking-widest text-[#8C4B2E]">
-                    {selectedForPrint.type === 'REFUND' ? 'Official Refund Voucher' : 'Tax Credit Note'}
-                  </div>
-                  <div className="text-2xl font-mono font-bold mt-0.5">
+      {/* PRINTABLE CREDIT NOTE + ORIGINAL INVOICE + UPDATED INVOICE PACK MODAL */}
+      {selectedForPrint && (() => {
+        const { originalInvoice, updatedInvoice } = resolveCreditNoteInvoices(selectedForPrint);
+        const hasLinkedInvoices = Boolean(originalInvoice || updatedInvoice);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl w-full max-w-4xl max-h-[94vh] overflow-y-auto shadow-2xl">
+              <div className="sticky top-0 z-20 bg-[#171311] text-white border-b border-[#2C211B] px-5 py-3 flex flex-wrap items-center justify-between gap-3 no-print">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-[#DE9E74] font-mono mr-1">
                     {selectedForPrint.creditNoteNumber}
+                  </span>
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#120F0D] border border-[#2C211B]">
+                    <button
+                      type="button"
+                      onClick={() => setPrintDocTab('credit-note')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        printDocTab === 'credit-note'
+                          ? 'bg-[#C98A5B] text-[#120F0D]'
+                          : 'text-[#A69385] hover:text-white'
+                      }`}
+                    >
+                      Credit Note
+                    </button>
+                    {originalInvoice && (
+                      <button
+                        type="button"
+                        onClick={() => setPrintDocTab('original-invoice')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          printDocTab === 'original-invoice'
+                            ? 'bg-amber-500 text-[#120F0D]'
+                            : 'text-[#A69385] hover:text-white'
+                        }`}
+                      >
+                        Original Invoice
+                      </button>
+                    )}
+                    {updatedInvoice && (
+                      <button
+                        type="button"
+                        onClick={() => setPrintDocTab('updated-invoice')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          printDocTab === 'updated-invoice'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-[#A69385] hover:text-white'
+                        }`}
+                      >
+                        Updated Invoice
+                      </button>
+                    )}
+                    {hasLinkedInvoices && (
+                      <button
+                        type="button"
+                        onClick={() => setPrintDocTab('full-pack')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          printDocTab === 'full-pack'
+                            ? 'bg-white text-[#120F0D]'
+                            : 'text-[#A69385] hover:text-white'
+                        }`}
+                      >
+                        All 3 Docs
+                      </button>
+                    )}
                   </div>
-                  <div className="text-xs text-stone-500 font-mono mt-1">
-                    Issue Date: {selectedForPrint.issueDate}
-                  </div>
-                  <div className="text-xs font-bold uppercase mt-1 text-stone-700">
-                    Status: {selectedForPrint.status}
-                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>
+                      {printDocTab === 'full-pack'
+                        ? 'Print All 3 Docs'
+                        : printDocTab === 'original-invoice'
+                        ? 'Print Original Invoice'
+                        : printDocTab === 'updated-invoice'
+                        ? 'Print Updated Invoice'
+                        : 'Print Credit Note'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedForPrint(null)}
+                    className="p-1.5 rounded-lg hover:bg-white/10 text-[#A69385] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
 
-              {/* Client & Reference Block */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-stone-50 border border-stone-200 rounded-xl p-4 text-xs">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
-                    Credited To
+              {/* 1. CREDIT NOTE VOUCHER */}
+              {(printDocTab === 'credit-note' || printDocTab === 'full-pack') && (
+                <div className="p-8 space-y-6 text-[#2B150A]">
+                  <div className="flex items-start justify-between border-b-2 border-[#2B150A] pb-5">
+                    <div className="space-y-1">
+                      <div className="text-2xl font-serif font-bold tracking-tight">
+                        {company.companyName || 'Savouré (Pty) Ltd'}
+                      </div>
+                      {company.tradingName && (
+                        <div className="text-xs text-stone-600">{company.tradingName}</div>
+                      )}
+                      {company.address && <div className="text-xs text-stone-500 max-w-xs">{company.address}</div>}
+                      <div className="text-[11px] text-stone-500 font-mono">
+                        {company.email}
+                        {company.vatNumber ? ` · VAT: ${company.vatNumber}` : ''}
+                        {company.registrationNumber ? ` · Reg: ${company.registrationNumber}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-xs font-bold uppercase tracking-widest text-[#8C4B2E]">
+                        {selectedForPrint.type === 'REFUND' ? 'Official Refund Voucher' : 'Tax Credit Note'}
+                      </div>
+                      <div className="text-2xl font-mono font-bold mt-0.5">
+                        {selectedForPrint.creditNoteNumber}
+                      </div>
+                      <div className="text-xs text-stone-500 font-mono mt-1">
+                        Issue Date: {selectedForPrint.issueDate}
+                      </div>
+                      <div className="text-xs font-bold uppercase mt-1 text-stone-700">
+                        Status: {selectedForPrint.status}
+                      </div>
+                    </div>
                   </div>
-                  <div className="font-bold text-sm">{selectedForPrint.customerName}</div>
-                  {selectedForPrint.branchName && (
-                    <div className="text-stone-600">Branch: {selectedForPrint.branchName}</div>
-                  )}
-                  {selectedForPrint.customerVat && (
-                    <div className="text-stone-500 font-mono">Customer VAT: {selectedForPrint.customerVat}</div>
-                  )}
-                </div>
 
-                <div className="sm:text-right space-y-0.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
-                    Linked ERP References
+                  {/* Client & Reference Block */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-stone-50 border border-stone-200 rounded-xl p-4 text-xs">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
+                        Credited To
+                      </div>
+                      <div className="font-bold text-sm">{selectedForPrint.customerName}</div>
+                      {selectedForPrint.branchName && (
+                        <div className="text-stone-600">Branch: {selectedForPrint.branchName}</div>
+                      )}
+                      {selectedForPrint.customerVat && (
+                        <div className="text-stone-500 font-mono">Customer VAT: {selectedForPrint.customerVat}</div>
+                      )}
+                    </div>
+
+                    <div className="sm:text-right space-y-0.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
+                        Linked ERP References
+                      </div>
+                      {selectedForPrint.invoiceNumber && (
+                        <div className="font-mono">Tax Invoice: <strong>{selectedForPrint.invoiceNumber}</strong></div>
+                      )}
+                      {selectedForPrint.merchantOrderNumber && (
+                        <div className="font-mono">Merchant Order: <strong>{selectedForPrint.merchantOrderNumber}</strong></div>
+                      )}
+                      {selectedForPrint.posReceiptNumber && (
+                        <div className="font-mono">POS Receipt: <strong>{selectedForPrint.posReceiptNumber}</strong></div>
+                      )}
+                      <div>Settlement: <strong>{selectedForPrint.settlementMethod}</strong></div>
+                      <div>Reason: <strong>{selectedForPrint.reason}</strong></div>
+                      {selectedForPrint.refundReference && (
+                        <div className="font-mono text-stone-600">Ref: {selectedForPrint.refundReference}</div>
+                      )}
+                    </div>
                   </div>
-                  {selectedForPrint.invoiceNumber && (
-                    <div className="font-mono">Tax Invoice: <strong>{selectedForPrint.invoiceNumber}</strong></div>
-                  )}
-                  {selectedForPrint.merchantOrderNumber && (
-                    <div className="font-mono">Merchant Order: <strong>{selectedForPrint.merchantOrderNumber}</strong></div>
-                  )}
-                  {selectedForPrint.posReceiptNumber && (
-                    <div className="font-mono">POS Receipt: <strong>{selectedForPrint.posReceiptNumber}</strong></div>
-                  )}
-                  <div>Settlement: <strong>{selectedForPrint.settlementMethod}</strong></div>
-                  <div>Reason: <strong>{selectedForPrint.reason}</strong></div>
-                  {selectedForPrint.refundReference && (
-                    <div className="font-mono text-stone-600">Ref: {selectedForPrint.refundReference}</div>
-                  )}
-                </div>
-              </div>
 
-              {/* Items Table */}
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="border-b-2 border-stone-300 text-[10px] uppercase tracking-wider text-stone-500">
-                    <th className="py-2 text-left">SKU</th>
-                    <th className="py-2 text-left">Item Description</th>
-                    <th className="py-2 text-right">Qty</th>
-                    <th className="py-2 text-right">Unit Price</th>
-                    <th className="py-2 text-right">VAT</th>
-                    <th className="py-2 text-right">Credit Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-200">
-                  {selectedForPrint.items.map((it) => (
-                    <tr key={it.id}>
-                      <td className="py-2.5 font-mono text-stone-500">{it.sku}</td>
-                      <td className="py-2.5 font-medium">
-                        {it.description}
-                        {it.packSize ? <span className="text-stone-400 ml-1">({it.packSize})</span> : null}
-                      </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums">{it.quantity}</td>
-                      <td className="py-2.5 text-right font-mono tabular-nums">
-                        {currency} {it.unitPrice.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums">
-                        {currency} {it.vatAmount.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-bold tabular-nums">
-                        -{currency} {it.total.toFixed(2)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  {/* Original vs Updated Invoice Reconciliation Strip */}
+                  {originalInvoice && updatedInvoice && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                            Original Invoice ({originalInvoice.invoiceNumber})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPrintDocTab('original-invoice')}
+                            className="text-[10px] font-bold underline text-amber-900 cursor-pointer no-print"
+                          >
+                            Open Full Invoice →
+                          </button>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-stone-600">Original Total:</span>
+                          <span className="font-mono font-bold">
+                            {currency} {originalInvoice.grandTotal.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-stone-600">Balance Before Credit:</span>
+                          <span className="font-mono font-bold text-amber-900">
+                            {currency} {originalInvoice.balanceDue.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
 
-              {/* Totals */}
-              <div className="flex justify-end">
-                <div className="w-64 space-y-1.5 text-xs border-t border-stone-200 pt-3">
-                  <div className="flex justify-between">
-                    <span className="text-stone-500">Subtotal (Excl. VAT)</span>
-                    <span className="font-mono tabular-nums">
-                      -{currency} {selectedForPrint.subtotal.toFixed(2)}
+                      <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                            Updated Invoice ({updatedInvoice.invoiceNumber})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPrintDocTab('updated-invoice')}
+                            className="text-[10px] font-bold underline text-emerald-900 cursor-pointer no-print"
+                          >
+                            Open Full Invoice →
+                          </button>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-stone-600">Total Credits Applied:</span>
+                          <span className="font-mono font-bold text-rose-700">
+                            -{currency} {(Number(updatedInvoice.creditApplied) || selectedForPrint.grandTotal).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-stone-600">Updated Balance Due:</span>
+                          <span className="font-mono font-bold text-emerald-800">
+                            {currency} {updatedInvoice.balanceDue.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Items Table */}
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b-2 border-stone-300 text-[10px] uppercase tracking-wider text-stone-500">
+                        <th className="py-2 text-left">SKU</th>
+                        <th className="py-2 text-left">Item Description</th>
+                        <th className="py-2 text-right">Qty</th>
+                        <th className="py-2 text-right">Unit Price</th>
+                        <th className="py-2 text-right">VAT</th>
+                        <th className="py-2 text-right">Credit Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-200">
+                      {selectedForPrint.items.map((it) => (
+                        <tr key={it.id}>
+                          <td className="py-2.5 font-mono text-stone-500">{it.sku}</td>
+                          <td className="py-2.5 font-medium">
+                            {it.description}
+                            {it.packSize ? <span className="text-stone-400 ml-1">({it.packSize})</span> : null}
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">{it.quantity}</td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {currency} {it.unitPrice.toFixed(2)}
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {currency} {it.vatAmount.toFixed(2)}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-bold tabular-nums">
+                            -{currency} {it.total.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  {/* Totals */}
+                  <div className="flex justify-end">
+                    <div className="w-64 space-y-1.5 text-xs border-t border-stone-200 pt-3">
+                      <div className="flex justify-between">
+                        <span className="text-stone-500">Subtotal (Excl. VAT)</span>
+                        <span className="font-mono tabular-nums">
+                          -{currency} {selectedForPrint.subtotal.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-stone-500">VAT Adjustment</span>
+                        <span className="font-mono tabular-nums">
+                          -{currency} {selectedForPrint.vatTotal.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-base font-bold border-t-2 border-[#2B150A] pt-2">
+                        <span>Total {selectedForPrint.type === 'REFUND' ? 'Refund' : 'Credit'}</span>
+                        <span className="font-mono tabular-nums text-rose-700">
+                          -{currency} {selectedForPrint.grandTotal.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedForPrint.notes && (
+                    <div className="text-xs text-stone-600 bg-stone-50 p-3 rounded-lg border border-stone-200">
+                      <strong>Notes:</strong> {selectedForPrint.notes}
+                    </div>
+                  )}
+
+                  <div className="pt-4 border-t border-stone-200 text-[10px] text-stone-500 flex flex-wrap justify-between gap-2 font-mono">
+                    <span>Issued by: {selectedForPrint.createdBy}</span>
+                    <span>
+                      Inventory: {selectedForPrint.restocked ? 'Returned Goods Restocked' : 'No Stock Adjustment'}
+                    </span>
+                    <span>
+                      GL Journal: {selectedForPrint.journalEntryId ? `JE-${selectedForPrint.creditNoteNumber}` : 'N/A'}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-500">VAT Adjustment</span>
-                    <span className="font-mono tabular-nums">
-                      -{currency} {selectedForPrint.vatTotal.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-base font-bold border-t-2 border-[#2B150A] pt-2">
-                    <span>Total {selectedForPrint.type === 'REFUND' ? 'Refund' : 'Credit'}</span>
-                    <span className="font-mono tabular-nums text-rose-700">
-                      -{currency} {selectedForPrint.grandTotal.toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {selectedForPrint.notes && (
-                <div className="text-xs text-stone-600 bg-stone-50 p-3 rounded-lg border border-stone-200">
-                  <strong>Notes:</strong> {selectedForPrint.notes}
                 </div>
               )}
 
-              <div className="pt-4 border-t border-stone-200 text-[10px] text-stone-500 flex flex-wrap justify-between gap-2 font-mono">
-                <span>Issued by: {selectedForPrint.createdBy}</span>
-                <span>
-                  Inventory: {selectedForPrint.restocked ? 'Returned Goods Restocked' : 'No Stock Adjustment'}
-                </span>
-                <span>
-                  GL Journal: {selectedForPrint.journalEntryId ? `JE-${selectedForPrint.creditNoteNumber}` : 'N/A'}
-                </span>
-              </div>
+              {/* 2. ORIGINAL INVOICE (PRE-CREDIT) */}
+              {(printDocTab === 'original-invoice' || printDocTab === 'full-pack') && originalInvoice && (
+                <div
+                  className={`p-4 sm:p-8 bg-[#120F0D] ${
+                    printDocTab === 'full-pack' ? 'border-t-4 border-[#C98A5B] break-before-page' : ''
+                  }`}
+                >
+                  <LuxuryInvoice
+                    invoice={originalInvoice}
+                    documentLabel="ORIGINAL INVOICE"
+                  />
+                </div>
+              )}
+
+              {/* 3. UPDATED INVOICE (POST-CREDIT) */}
+              {(printDocTab === 'updated-invoice' || printDocTab === 'full-pack') && updatedInvoice && (
+                <div
+                  className={`p-4 sm:p-8 bg-[#120F0D] ${
+                    printDocTab === 'full-pack' ? 'border-t-4 border-emerald-600 break-before-page' : ''
+                  }`}
+                >
+                  <LuxuryInvoice
+                    invoice={updatedInvoice}
+                    documentLabel="UPDATED INVOICE"
+                    creditNoteReference={selectedForPrint.creditNoteNumber}
+                  />
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* INLINE VOID CONFIRMATION MODAL */}
       {voidTarget && (

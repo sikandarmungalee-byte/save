@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useERP } from '../context/ERPContext';
 import { ERPDatabase } from '../types/erp';
+import { db } from '../lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 import {
   Database,
   Download,
@@ -14,7 +16,9 @@ import {
   FileCode,
   HardDrive,
   Cloud,
-  Server
+  Server,
+  RotateCcw,
+  ShieldCheck
 } from 'lucide-react';
 
 interface DatabaseExplorerViewProps {
@@ -50,6 +54,7 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
     lastSynced,
     purgeMockData,
     restoreBackup,
+    updateCompany,
     refreshData,
   } = useERP();
 
@@ -57,7 +62,83 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
   const [searchTerm, setSearchTerm] = useState('');
   const [inspectDoc, setInspectDoc] = useState<any | null>(null);
   const [isPurging, setIsPurging] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [vaultSnapshot, setVaultSnapshot] = useState<ERPDatabase | null>(null);
+  const [cloudSnapshot, setCloudSnapshot] = useState<(ERPDatabase & { backupSavedAt?: string; sourceLabel?: string }) | null>(null);
+  const [serverCompanyAvailable, setServerCompanyAvailable] = useState<ERPDatabase['company'] | null>(null);
+
+  const scanRecoverySources = useCallback(async () => {
+    try {
+      const vaultRaw = localStorage.getItem('apex_erp_recovery_vault');
+      if (vaultRaw) {
+        const parsed = JSON.parse(vaultRaw) as ERPDatabase;
+        setVaultSnapshot(parsed);
+      } else {
+        setVaultSnapshot(null);
+      }
+    } catch {
+      setVaultSnapshot(null);
+    }
+
+    try {
+      const [latestSnap, prePurgeSnap] = await Promise.all([
+        getDoc(doc(db, 'erp_backups', 'latest_nonempty')).catch(() => null),
+        getDoc(doc(db, 'erp_backups', 'pre_purge_snapshot')).catch(() => null),
+      ]);
+      if (latestSnap?.exists()) {
+        setCloudSnapshot({ ...(latestSnap.data() as ERPDatabase), sourceLabel: 'Auto Cloud Safety Snapshot' });
+      } else if (prePurgeSnap?.exists()) {
+        setCloudSnapshot({ ...(prePurgeSnap.data() as ERPDatabase), sourceLabel: 'Pre-Purge Cloud Snapshot' });
+      } else {
+        setCloudSnapshot(null);
+      }
+    } catch {
+      setCloudSnapshot(null);
+    }
+
+    try {
+      const res = await fetch('/api/sync');
+      if (res.ok) {
+        const srv = (await res.json()) as ERPDatabase;
+        if (srv?.company && srv.company.accountNumber && srv.company.accountNumber !== '62983104821') {
+          setServerCompanyAvailable(srv.company);
+        }
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    scanRecoverySources();
+  }, [scanRecoverySources]);
+
+  const handleRestoreSnapshot = async (snapshot: ERPDatabase, label: string) => {
+    setIsRecovering(true);
+    try {
+      await restoreBackup(snapshot);
+      setStatusMsg(`Successfully recovered data from ${label} and synced to Cloud Firestore.`);
+      setTimeout(() => setStatusMsg(null), 6000);
+    } catch (err: any) {
+      setStatusMsg(`Recovery failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsRecovering(false);
+    }
+  };
+
+  const handleRestoreServerCompany = async () => {
+    if (!serverCompanyAvailable) return;
+    setIsRecovering(true);
+    try {
+      await updateCompany(serverCompanyAvailable);
+      setStatusMsg('Restored your Savouré company profile, Capitec banking details, address, PIN, and logo to Cloud Firestore.');
+      setTimeout(() => setStatusMsg(null), 6000);
+    } catch (err: any) {
+      setStatusMsg(`Company restore failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsRecovering(false);
+    }
+  };
 
   const collections = [
     { id: 'invoices', label: 'Invoices', data: invoices, count: invoices.length },
@@ -136,33 +217,36 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
       try {
         const parsed = JSON.parse(event.target?.result as string);
         if (!parsed.company || !Array.isArray(parsed.users)) {
-          alert('Invalid ERP JSON backup file schema.');
+          setStatusMsg('Invalid ERP JSON backup file schema.');
           return;
         }
-        if (confirm('Are you sure you want to restore the entire database from this backup? Existing state will be updated.')) {
-          await restoreBackup(parsed);
-          setStatusMsg('Database successfully restored from backup file.');
-          setTimeout(() => setStatusMsg(null), 4000);
-        }
+        await restoreBackup(parsed);
+        setStatusMsg('Database successfully restored from backup file and synced to Cloud Firestore.');
+        setTimeout(() => setStatusMsg(null), 5000);
       } catch (err: any) {
-        alert('Failed to parse backup JSON: ' + err.message);
+        setStatusMsg('Failed to parse backup JSON: ' + err.message);
       }
     };
     reader.readAsText(file);
   };
 
   const handlePurge = async () => {
-    if (confirm('Are you sure you want to clean and wipe all records (customers, products, invoices, delivery notes, quotes, payments, and leads)? Super Admin and Company settings will be preserved.')) {
-      setIsPurging(true);
-      try {
-        await purgeMockData();
-        setStatusMsg('All fake and test records wiped successfully. Clean database ready.');
-        setTimeout(() => setStatusMsg(null), 4000);
-      } catch (err: any) {
-        alert('Purge failed: ' + err.message);
-      } finally {
-        setIsPurging(false);
-      }
+    if (!confirmPurge) {
+      setConfirmPurge(true);
+      setTimeout(() => setConfirmPurge(false), 6000);
+      return;
+    }
+    setConfirmPurge(false);
+    setIsPurging(true);
+    try {
+      await purgeMockData();
+      setStatusMsg('Records cleared (a pre-purge safety snapshot was saved in Cloud Firestore).');
+      setTimeout(() => setStatusMsg(null), 5000);
+      scanRecoverySources();
+    } catch (err: any) {
+      setStatusMsg('Purge failed: ' + err.message);
+    } finally {
+      setIsPurging(false);
     }
   };
 
@@ -217,7 +301,7 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
               title="Wipe test invoices, delivery notes, and payments"
             >
               <Trash2 className="w-4 h-4" />
-              <span>{isPurging ? 'Purging...' : 'Purge Mock Data'}</span>
+              <span>{isPurging ? 'Purging...' : confirmPurge ? 'Click Again to Confirm Purge' : 'Purge Mock Data'}</span>
             </button>
           </div>
         </div>
@@ -229,6 +313,96 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
           </div>
         )}
       </div>
+
+      {/* Data Recovery & Safety Vault Panel */}
+      {(vaultSnapshot || cloudSnapshot || serverCompanyAvailable) && (
+        <div className="bg-[#171311] border border-[#C98A5B]/40 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-5 h-5 text-[#DE9E74] shrink-0" />
+              <div>
+                <h2 className="text-sm font-bold text-white">Data Recovery &amp; Safety Vault</h2>
+                <p className="text-xs text-[#C5B7AC]">
+                  Recoverable snapshots detected from this browser&apos;s protected vault, Cloud Firestore safety backups, or server company profile.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={scanRecoverySources}
+              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#DE9E74] border border-white/10 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-center"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Re-scan Sources</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {vaultSnapshot && (
+              <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-700/50 space-y-2">
+                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                  <HardDrive className="w-4 h-4" />
+                  <span>Browser Recovery Vault Found</span>
+                </div>
+                <p className="text-[11px] text-emerald-100/80">
+                  Products: <strong>{vaultSnapshot.products?.length || 0}</strong> · Customers: <strong>{vaultSnapshot.customers?.length || 0}</strong> · Invoices: <strong>{vaultSnapshot.invoices?.length || 0}</strong> · Users: <strong>{vaultSnapshot.users?.length || 0}</strong>
+                </p>
+                <button
+                  type="button"
+                  disabled={isRecovering}
+                  onClick={() => handleRestoreSnapshot(vaultSnapshot, 'Browser Recovery Vault')}
+                  className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isRecovering ? 'Restoring...' : 'Restore Vault to Cloud'}</span>
+                </button>
+              </div>
+            )}
+
+            {cloudSnapshot && (
+              <div className="p-4 rounded-xl bg-sky-950/40 border border-sky-700/50 space-y-2">
+                <div className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                  <Cloud className="w-4 h-4" />
+                  <span>{cloudSnapshot.sourceLabel || 'Cloud Safety Snapshot'}</span>
+                </div>
+                <p className="text-[11px] text-sky-100/80">
+                  Products: <strong>{cloudSnapshot.products?.length || 0}</strong> · Customers: <strong>{cloudSnapshot.customers?.length || 0}</strong> · Invoices: <strong>{cloudSnapshot.invoices?.length || 0}</strong>
+                </p>
+                <button
+                  type="button"
+                  disabled={isRecovering}
+                  onClick={() => handleRestoreSnapshot(cloudSnapshot, cloudSnapshot.sourceLabel || 'Cloud Snapshot')}
+                  className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isRecovering ? 'Restoring...' : 'Restore Cloud Snapshot'}</span>
+                </button>
+              </div>
+            )}
+
+            {serverCompanyAvailable && (
+              <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-700/50 space-y-2">
+                <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Server className="w-4 h-4" />
+                  <span>Intact Savouré Company Profile</span>
+                </div>
+                <p className="text-[11px] text-amber-100/80">
+                  {serverCompanyAvailable.companyName} · {serverCompanyAvailable.bankName} ({serverCompanyAvailable.accountNumber}) · Prefix {serverCompanyAvailable.invoicePrefix} · Logo intact
+                </p>
+                <button
+                  type="button"
+                  disabled={isRecovering}
+                  onClick={handleRestoreServerCompany}
+                  className="w-full py-2 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isRecovering ? 'Restoring...' : 'Restore Company & Logo'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Google Cloud Firestore Live Status Panel */}
       <div className="bg-[#1C1714] border border-[#3A2D25] rounded-xl p-4 sm:p-5 shadow-xs">

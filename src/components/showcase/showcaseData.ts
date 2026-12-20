@@ -29,8 +29,26 @@ export interface ShowcaseProductItem {
   tags: string[];
   highlights: string[];
   moq?: number;
+  packagingType?: 'dozen' | 'pack' | 'carton';
   frozenAvailable?: boolean;
   sourceType?: 'erp' | 'custom';
+}
+
+export interface ProductCollectionGroup {
+  name: string;
+  slug: string;
+  count: number;
+  items: ShowcaseProductItem[];
+  coverImage: string;
+  tone: ShowcaseProductItem['tone'];
+}
+
+export function slugifyCollectionName(name: string): string {
+  return (name || 'collection')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'collection';
 }
 
 export function getEffectiveWebsiteProductMoq(
@@ -95,7 +113,7 @@ export function mapERPProductToShowcase(product: Product): ShowcaseProductItem {
     detail,
     tone,
     mark: (product.category || product.name || 'SAVOURÉ').toUpperCase().slice(0, 14),
-    category: product.category || 'Bakery Specialty',
+    category: (product.category || '').trim() || 'Bakery Specialties',
     tagline: product.badge ? `${product.badge} · ${product.category || 'Artisanal Range'}` : (product.category || 'Artisanal Range'),
     description:
       product.description?.trim() ||
@@ -106,6 +124,7 @@ export function mapERPProductToShowcase(product: Product): ShowcaseProductItem {
     tags: Array.from(new Set(tags)),
     highlights,
     moq: product.moq && Number(product.moq) > 0 ? Number(product.moq) : undefined,
+    packagingType: product.packagingType,
     frozenAvailable: true,
     sourceType: 'erp',
   };
@@ -131,9 +150,71 @@ export function buildLiveWebsiteProducts(
       seenNames.add(normName);
       return true;
     })
-    .map((item) => ({ ...item, sourceType: 'custom' as const }));
+    .map((item) => ({
+      ...item,
+      category: (item.category || '').trim() || 'Bakery Specialties',
+      sourceType: 'custom' as const,
+    }));
 
   return [...erpItems, ...customItems];
+}
+
+export function buildProductCollections(
+  items: ShowcaseProductItem[] = [],
+  erpCategories: string[] = []
+): ProductCollectionGroup[] {
+  const buckets = new Map<string, { displayName: string; items: ShowcaseProductItem[] }>();
+
+  for (const item of items) {
+    const displayName = (item.category || '').trim() || 'Bakery Specialties';
+    const key = displayName.toLowerCase();
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      buckets.set(key, { displayName, items: [item] });
+    }
+  }
+
+  const orderedGroups: ProductCollectionGroup[] = [];
+  const consumedKeys = new Set<string>();
+
+  // Preserve ERP category order first
+  for (const rawCat of erpCategories || []) {
+    const clean = (rawCat || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    const bucket = buckets.get(key);
+    if (bucket && !consumedKeys.has(key)) {
+      consumedKeys.add(key);
+      orderedGroups.push({
+        name: clean,
+        slug: slugifyCollectionName(clean),
+        count: bucket.items.length,
+        items: bucket.items,
+        coverImage: bucket.items[0]?.image || '/showcase/savoure-logo.png',
+        tone: bucket.items[0]?.tone || 'roti',
+      });
+    }
+  }
+
+  // Append any additional categories found on products, sorted alphabetically
+  const remaining = Array.from(buckets.entries())
+    .filter(([key]) => !consumedKeys.has(key))
+    .sort(([, a], [, b]) => a.displayName.localeCompare(b.displayName));
+
+  for (const [, bucket] of remaining) {
+    orderedGroups.push({
+      name: bucket.displayName,
+      slug: slugifyCollectionName(bucket.displayName),
+      count: bucket.items.length,
+      items: bucket.items,
+      coverImage: bucket.items[0]?.image || '/showcase/savoure-logo.png',
+      tone: bucket.items[0]?.tone || 'roti',
+    });
+  }
+
+  return orderedGroups;
 }
 
 export const SHOWCASE_COLLECTION: ShowcaseProductItem[] = [

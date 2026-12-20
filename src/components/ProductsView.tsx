@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useERP } from '../context/ERPContext';
 import { Product } from '../types/erp';
 import { BarcodeScanner } from './BarcodeScanner';
+import { SHOWCASE_COLLECTION } from './showcase/showcaseData';
 import {
   Package,
   Plus,
@@ -22,8 +23,156 @@ import {
   Globe,
   Eye,
   EyeOff,
-  ExternalLink
+  ExternalLink,
+  Upload,
+  FileSpreadsheet,
+  ClipboardPaste
 } from 'lucide-react';
+
+interface BulkProductDraft {
+  key: string;
+  sku: string;
+  name: string;
+  category: string;
+  packSize: string;
+  physicalSize: string;
+  unitPrice: string;
+  costPrice: string;
+  moq: string;
+  barcode: string;
+  showcase: boolean;
+  description: string;
+  packagingType: 'dozen' | 'pack' | 'carton';
+}
+
+function parsePriceNumber(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw.replace(/[^0-9.,-]/g, '').replace(',', '.');
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) && num >= 0 ? String(num) : '';
+}
+
+function splitDelimitedLine(line: string, delimiter: string): string[] {
+  if (delimiter !== ',') {
+    return line.split(delimiter).map((c) => c.trim().replace(/^["']|["']$/g, ''));
+  }
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function parseBulkProductText(text: string, startingIndex: number): BulkProductDraft[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const drafts: BulkProductDraft[] = [];
+  let seq = startingIndex;
+
+  for (const rawLine of lines) {
+    let cols: string[] = [];
+    if (rawLine.includes('\t')) {
+      cols = splitDelimitedLine(rawLine, '\t');
+    } else if (rawLine.includes('|')) {
+      cols = splitDelimitedLine(rawLine, '|');
+    } else if (rawLine.includes(';')) {
+      cols = splitDelimitedLine(rawLine, ';');
+    } else if (rawLine.includes(',')) {
+      cols = splitDelimitedLine(rawLine, ',');
+    } else {
+      // Support WhatsApp price-list format e.g. "Classic Roti - R45" or "Classic Roti: 45"
+      const priceMatch = rawLine.match(/^(.+?)(?:\s*[-–—:]\s*|\s+R\s*)R?\s*(\d+(?:[.,]\d{1,2})?)\s*$/i);
+      if (priceMatch) {
+        cols = [priceMatch[1].trim(), '', '', priceMatch[2].trim()];
+      } else {
+        cols = [rawLine];
+      }
+    }
+
+    const firstLower = (cols[0] || '').toLowerCase();
+    if (
+      ['name', 'product', 'product name', 'title', 'item', 'sku'].includes(firstLower) &&
+      cols.length >= 2
+    ) {
+      continue; // Skip header row
+    }
+
+    const name = (cols[0] || '').trim();
+    if (!name) continue;
+
+    // Smart 2-column detection: "Name, Price" vs "Name, Category"
+    let category = 'Bakery Specialties';
+    let packSize = 'Pack of 12 (1 Dozen)';
+    let unitPrice = '';
+    let costPrice = '';
+    let moq = '';
+    let sku = `SKU-${String(seq).padStart(3, '0')}`;
+    let barcode = '';
+
+    if (cols.length === 2) {
+      const maybePrice = parsePriceNumber(cols[1]);
+      if (maybePrice !== '' && /^[\sR$£€\d.,-]+$/i.test(cols[1])) {
+        unitPrice = maybePrice;
+      } else {
+        category = cols[1] || category;
+      }
+    } else if (cols.length === 3) {
+      const col2Price = parsePriceNumber(cols[2]);
+      if (col2Price !== '' && /^[\sR$£€\d.,-]+$/i.test(cols[2])) {
+        category = cols[1] || category;
+        unitPrice = col2Price;
+      } else {
+        category = cols[1] || category;
+        packSize = cols[2] || packSize;
+      }
+    } else if (cols.length >= 4) {
+      category = cols[1] || category;
+      packSize = cols[2] || packSize;
+      unitPrice = parsePriceNumber(cols[3]);
+      if (cols[4]) costPrice = parsePriceNumber(cols[4]);
+      if (cols[5]) moq = parsePriceNumber(cols[5]);
+      if (cols[6]) sku = cols[6].trim() || sku;
+      if (cols[7]) barcode = cols[7].trim();
+    }
+
+    drafts.push({
+      key: `draft_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 5)}`,
+      sku,
+      name,
+      category,
+      packSize,
+      physicalSize: 'Standard',
+      unitPrice,
+      costPrice,
+      moq,
+      barcode,
+      showcase: true,
+      description: '',
+      packagingType: packSize.toLowerCase().includes('carton')
+        ? 'carton'
+        : packSize.toLowerCase().includes('dozen')
+          ? 'dozen'
+          : 'pack',
+    });
+    seq += 1;
+  }
+
+  return drafts;
+}
 
 interface ProductsViewProps {
   initialTab?: 'catalog' | 'categories';
@@ -45,6 +194,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     deleteCategory,
     company,
     createProduct,
+    bulkCreateProducts,
     updateProduct,
     deleteProduct,
     toggleProductShowcase,
@@ -64,6 +214,15 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(initialOpenCreate);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isBarcodeScanOpen, setIsBarcodeScanOpen] = useState(false);
+
+  // Bulk Paste / CSV Importer Modal State
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [bulkRawText, setBulkRawText] = useState('');
+  const [bulkDrafts, setBulkDrafts] = useState<BulkProductDraft[]>([]);
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const [catalogStatusMsg, setCatalogStatusMsg] = useState<string | null>(null);
+  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
+  const [confirmDeleteCategory, setConfirmDeleteCategory] = useState<string | null>(null);
 
   // Dedicated Category Creator State
   const [categoryInput, setCategoryInput] = useState('');
@@ -158,16 +317,157 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   };
 
   const handleDeleteCategory = async (catToDelete: string) => {
-    const productsCount = products.filter((p) => p.category === catToDelete).length;
-    const confirmText = productsCount > 0
-      ? `Delete category "${catToDelete}"? Note: ${productsCount} products are currently assigned to it.`
-      : `Delete category "${catToDelete}"?`;
+    if (confirmDeleteCategory !== catToDelete) {
+      setConfirmDeleteCategory(catToDelete);
+      setTimeout(() => {
+        setConfirmDeleteCategory((prev) => (prev === catToDelete ? null : prev));
+      }, 5000);
+      return;
+    }
+    setConfirmDeleteCategory(null);
+    await deleteCategory(catToDelete);
+    if (categoryFilter === catToDelete) {
+      setCategoryFilter('ALL');
+    }
+  };
 
-    if (confirm(confirmText)) {
-      await deleteCategory(catToDelete);
-      if (categoryFilter === catToDelete) {
-        setCategoryFilter('ALL');
+  const buildStarterSavoureDrafts = (): BulkProductDraft[] => {
+    const startSeq = products.length + 1;
+    return SHOWCASE_COLLECTION.map((item, idx) => ({
+      key: `starter_${item.id}_${Date.now()}_${idx}`,
+      sku: `SAV-${String(startSeq + idx).padStart(3, '0')}`,
+      name: item.name,
+      category: item.category,
+      packSize: item.packSpec || item.detail || 'Pack of 12',
+      physicalSize: item.sizeSpec || 'Standard',
+      unitPrice: '',
+      costPrice: '',
+      moq: '',
+      barcode: '',
+      showcase: true,
+      description: item.description,
+      packagingType: item.packSpec.toLowerCase().includes('dozen') ? 'dozen' : 'pack',
+    }));
+  };
+
+  const openBulkImportModal = (preloadStarters = false) => {
+    setBulkRawText('');
+    if (preloadStarters) {
+      setBulkDrafts(buildStarterSavoureDrafts());
+    } else if (bulkDrafts.length === 0) {
+      setBulkDrafts([
+        {
+          key: `blank_${Date.now()}`,
+          sku: `SKU-${String(products.length + 1).padStart(3, '0')}`,
+          name: '',
+          category: categories[0] || 'Bakery Specialties',
+          packSize: 'Pack of 12 (1 Dozen)',
+          physicalSize: 'Standard',
+          unitPrice: '',
+          costPrice: '',
+          moq: '',
+          barcode: '',
+          showcase: true,
+          description: '',
+          packagingType: 'dozen',
+        },
+      ]);
+    }
+    setIsBulkOpen(true);
+  };
+
+  const handleParseBulkText = () => {
+    if (!bulkRawText.trim()) return;
+    const parsed = parseBulkProductText(bulkRawText, products.length + bulkDrafts.filter((d) => d.name.trim()).length + 1);
+    if (parsed.length === 0) return;
+    setBulkDrafts((prev) => {
+      const nonEmpty = prev.filter((d) => d.name.trim());
+      return [...nonEmpty, ...parsed];
+    });
+    setBulkRawText('');
+  };
+
+  const handleBulkCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = String(ev.target?.result || '');
+      const parsed = parseBulkProductText(text, products.length + bulkDrafts.filter((d) => d.name.trim()).length + 1);
+      if (parsed.length > 0) {
+        setBulkDrafts((prev) => {
+          const nonEmpty = prev.filter((d) => d.name.trim());
+          return [...nonEmpty, ...parsed];
+        });
       }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const addBlankBulkRow = () => {
+    const seq = products.length + bulkDrafts.length + 1;
+    setBulkDrafts((prev) => [
+      ...prev,
+      {
+        key: `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sku: `SKU-${String(seq).padStart(3, '0')}`,
+        name: '',
+        category: prev[prev.length - 1]?.category || categories[0] || 'Bakery Specialties',
+        packSize: prev[prev.length - 1]?.packSize || 'Pack of 12 (1 Dozen)',
+        physicalSize: 'Standard',
+        unitPrice: '',
+        costPrice: '',
+        moq: '',
+        barcode: '',
+        showcase: true,
+        description: '',
+        packagingType: 'dozen',
+      },
+    ]);
+  };
+
+  const updateBulkDraft = (key: string, patch: Partial<BulkProductDraft>) => {
+    setBulkDrafts((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+
+  const removeBulkDraft = (key: string) => {
+    setBulkDrafts((prev) => prev.filter((row) => row.key !== key));
+  };
+
+  const handleCommitBulkImport = async () => {
+    const valid = bulkDrafts.filter((d) => d.name.trim());
+    if (valid.length === 0) return;
+    setIsBulkSaving(true);
+    try {
+      const created = await bulkCreateProducts(
+        valid.map((d) => ({
+          sku: d.sku.trim(),
+          name: d.name.trim(),
+          category: d.category.trim() || 'General',
+          packSize: d.packSize.trim() || 'Pack of 12 (1 Dozen)',
+          physicalSize: d.physicalSize.trim() || 'Standard',
+          unitPrice: parseFloat(d.unitPrice) || 0,
+          costPrice: parseFloat(d.costPrice) || 0,
+          moq: parseInt(d.moq, 10) || 0,
+          barcode: d.barcode.trim() || undefined,
+          showcase: d.showcase,
+          description: d.description.trim(),
+          packagingType: d.packagingType,
+          vatApplicable: true,
+          stockOnHand: 0,
+        }))
+      );
+      const anyMoq = valid.some((d) => (parseInt(d.moq, 10) || 0) > 0);
+      if (anyMoq && !merchantSettings?.enforceMoq) {
+        await updateMerchantSettings({ enforceMoq: true });
+      }
+      setIsBulkOpen(false);
+      setBulkDrafts([]);
+      setCatalogStatusMsg(`Added ${created.length} product${created.length === 1 ? '' : 's'} and synced to Cloud Firestore.`);
+      setTimeout(() => setCatalogStatusMsg(null), 6000);
+    } finally {
+      setIsBulkSaving(false);
     }
   };
 
@@ -275,11 +575,20 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               Products & Category Control
             </h1>
             <p className="text-xs text-[#C5B7AC] mt-1 max-w-2xl leading-relaxed">
-              Your own personalized space to define your custom product categories and catalog items from scratch.
+              Your own personalized space to define custom product categories (collections) and catalog items. Each category automatically becomes a Product Collection &amp; subtab on your public website.
             </p>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => openBulkImportModal(false)}
+              className="px-3.5 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] border border-[#C98A5B]/40 text-[#F3D2BF] text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#DE9E74]" />
+              <span>Bulk Paste / CSV Import</span>
+            </button>
+
             <button
               onClick={() => setActiveTab('categories')}
               className={`px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs ${
@@ -301,6 +610,18 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             </button>
           </div>
         </div>
+
+        {catalogStatusMsg && (
+          <div className="mt-4 p-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50 text-xs text-emerald-300 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{catalogStatusMsg}</span>
+            </div>
+            <button type="button" onClick={() => setCatalogStatusMsg(null)} className="text-emerald-200 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* View Switcher Tabs */}
         <div className="flex items-center gap-2 mt-6 pt-4 border-t border-[#2C211B]">
@@ -425,10 +746,15 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteCategory(cat)}
-                            className="p-1.5 rounded-lg text-[#8A776B] hover:text-rose-400 hover:bg-rose-950/40 transition-colors opacity-80 group-hover:opacity-100"
+                            className={`px-2 py-1 rounded-lg transition-colors text-[11px] font-semibold flex items-center gap-1 ${
+                              confirmDeleteCategory === cat
+                                ? 'bg-rose-600 text-white'
+                                : 'text-[#8A776B] hover:text-rose-400 hover:bg-rose-950/40 opacity-80 group-hover:opacity-100'
+                            }`}
                             title="Delete category"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {confirmDeleteCategory === cat && <span>Confirm?</span>}
                           </button>
                         </div>
 
@@ -712,23 +1038,32 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                       <td colSpan={9} className="py-16 text-center text-[#8A776B]">
                         <Package className="w-12 h-12 mx-auto mb-3 opacity-30 text-[#DE9E74]" />
                         <p className="font-serif text-lg text-white font-bold">Catalog is Empty</p>
-                        <p className="text-xs text-[#A69385] mt-1 max-w-md mx-auto">
-                          You haven't added any products yet. Use the Quick Add bar above or click "+ Add New Product" to start building your catalog.
+                        <p className="text-xs text-[#A69385] mt-1 max-w-lg mx-auto">
+                          Rebuild your catalog fast: load Savouré&apos;s 4 core products to fill in your prices, paste your product list from Excel/WhatsApp/CSV, or add products one by one.
                         </p>
-                        <div className="mt-4 flex items-center justify-center gap-3">
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                           <button
                             type="button"
-                            onClick={() => openCreateModal()}
-                            className="px-4 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] font-bold text-xs transition-colors shadow-sm"
+                            onClick={() => openBulkImportModal(true)}
+                            className="px-4 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] font-bold text-xs transition-colors shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            + Add First Product
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Load Savouré Core Products</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => setActiveTab('categories')}
-                            className="px-4 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] text-white text-xs font-semibold"
+                            onClick={() => openBulkImportModal(false)}
+                            className="px-4 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] border border-[#C98A5B]/40 text-[#F3D2BF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            Create Categories First
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-[#DE9E74]" />
+                            <span>Bulk Paste / CSV Import</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openCreateModal()}
+                            className="px-4 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            + Add Single Product
                           </button>
                         </div>
                       </td>
@@ -841,15 +1176,27 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               <button
+                                type="button"
                                 onClick={() => {
-                                  if (confirm(`Delete catalog item ${p.name}?`)) {
-                                    deleteProduct(p.id);
+                                  if (confirmDeleteProductId !== p.id) {
+                                    setConfirmDeleteProductId(p.id);
+                                    setTimeout(() => {
+                                      setConfirmDeleteProductId((prev) => (prev === p.id ? null : prev));
+                                    }, 5000);
+                                    return;
                                   }
+                                  setConfirmDeleteProductId(null);
+                                  deleteProduct(p.id);
                                 }}
-                                className="p-1.5 rounded-lg bg-[#221B17] hover:bg-rose-950/80 text-[#8A776B] hover:text-rose-300 transition-colors"
+                                className={`px-2 py-1.5 rounded-lg transition-colors text-[11px] font-semibold inline-flex items-center gap-1 ${
+                                  confirmDeleteProductId === p.id
+                                    ? 'bg-rose-600 text-white'
+                                    : 'bg-[#221B17] hover:bg-rose-950/80 text-[#8A776B] hover:text-rose-300'
+                                }`}
                                 title="Delete"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
+                                {confirmDeleteProductId === p.id && <span>Confirm</span>}
                               </button>
                             </div>
                           </td>
@@ -948,7 +1295,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-medium text-[#EDE6DE]">Category</label>
+                    <label className="block text-xs font-medium text-[#EDE6DE]">Category / Website Collection</label>
                     <button
                       type="button"
                       onClick={() => {
@@ -957,7 +1304,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                       }}
                       className="text-[10px] text-[#DE9E74] hover:underline"
                     >
-                      + Manage Categories
+                      + Manage Collections
                     </button>
                   </div>
                   <select
@@ -1166,6 +1513,241 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Paste / CSV Product Importer & Fast Rebuild Modal */}
+      {isBulkOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="w-full max-w-5xl bg-[#171311] border border-[#2C211B] rounded-2xl p-5 sm:p-6 shadow-2xl my-auto max-h-[92vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2C211B]">
+              <div>
+                <h3 className="text-base sm:text-lg font-serif font-bold text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-[#DE9E74]" />
+                  <span>Bulk Product Importer &amp; Fast Catalog Rebuild</span>
+                </h3>
+                <p className="text-xs text-[#A69385] mt-0.5">
+                  Paste rows from Excel, Google Sheets, or a WhatsApp price list, upload a CSV, or edit the grid directly and sync all products to Cloud Firestore in one click.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkOpen(false)}
+                className="p-1.5 rounded-lg text-[#8A776B] hover:text-white hover:bg-[#221B17]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4 overflow-y-auto flex-1 pr-1">
+              {/* Quick Paste / CSV Upload Box */}
+              <div className="p-4 rounded-xl bg-[#120F0D] border border-[#2C211B] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#F3D2BF]">
+                    <ClipboardPaste className="w-4 h-4 text-[#DE9E74]" />
+                    <span>Paste Price List or Upload CSV</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const starters = buildStarterSavoureDrafts();
+                        setBulkDrafts((prev) => {
+                          const existingNames = new Set(prev.map((r) => r.name.trim().toLowerCase()));
+                          const nonEmpty = prev.filter((r) => r.name.trim());
+                          const uniqueStarters = starters.filter((s) => !existingNames.has(s.name.toLowerCase()));
+                          return [...nonEmpty, ...uniqueStarters];
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#2C211B] hover:bg-[#3A2D25] border border-[#C98A5B]/40 text-[#DE9E74] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Load Savouré 4 Starter Products</span>
+                    </button>
+                    <label className="px-3 py-1.5 rounded-lg bg-[#221B17] hover:bg-[#2C211B] border border-[#3A2D25] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#DE9E74]" />
+                      <span>Upload .CSV</span>
+                      <input type="file" accept=".csv,.txt" onChange={handleBulkCsvUpload} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={bulkRawText}
+                  onChange={(e) => setBulkRawText(e.target.value)}
+                  placeholder={`Paste lines here (any format works):\nClassic Roti, Traditional Flatbreads, Pack of 12, 45.00, 24.00, 10\nTriangle Samosa Pastry - R38\nSpring Roll Pastry, 42`}
+                  className="w-full px-3 py-2 text-xs font-mono bg-[#171311] border border-[#2C211B] rounded-lg text-white placeholder-[#6E5B4F] focus:outline-hidden focus:border-[#C98A5B]"
+                />
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#8A776B]">
+                    Columns supported: <span className="font-mono text-[#C5B7AC]">Name, Category, Pack Size, Price, Cost, MOQ, SKU, Barcode</span> (or just <span className="font-mono text-[#C5B7AC]">Name - RPrice</span>)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!bulkRawText.trim()}
+                    onClick={handleParseBulkText}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] disabled:opacity-40 text-[#120F0D] font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    Add Pasted Lines to Grid ↓
+                  </button>
+                </div>
+              </div>
+
+              {/* Editable Spreadsheet Grid */}
+              <div className="border border-[#2C211B] rounded-xl overflow-hidden bg-[#120F0D]">
+                <div className="px-4 py-2.5 bg-[#1C1613] border-b border-[#2C211B] flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">
+                    Products Ready to Import ({bulkDrafts.filter((d) => d.name.trim()).length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addBlankBulkRow}
+                    className="px-2.5 py-1 rounded-md bg-[#2C211B] hover:bg-[#3A2D25] text-[#DE9E74] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Row</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#171311] text-[10px] uppercase tracking-wider text-[#8A776B] border-b border-[#2C211B]">
+                      <tr>
+                        <th className="py-2 px-2.5">SKU</th>
+                        <th className="py-2 px-2.5 min-w-[180px]">Product Name *</th>
+                        <th className="py-2 px-2.5 min-w-[130px]">Category</th>
+                        <th className="py-2 px-2.5 min-w-[130px]">Pack Size</th>
+                        <th className="py-2 px-2.5 w-24">Price ({company.currency})</th>
+                        <th className="py-2 px-2.5 w-24">Cost ({company.currency})</th>
+                        <th className="py-2 px-2.5 w-20">MOQ</th>
+                        <th className="py-2 px-2.5 text-center">Web</th>
+                        <th className="py-2 px-2.5"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#221B17]">
+                      {bulkDrafts.map((row) => (
+                        <tr key={row.key} className="hover:bg-[#171311]/70">
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={row.sku}
+                              onChange={(e) => updateBulkDraft(row.key, { sku: e.target.value })}
+                              className="w-24 px-2 py-1.5 text-[11px] font-mono bg-[#171311] border border-[#2C211B] rounded text-[#DE9E74] focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={row.name}
+                              onChange={(e) => updateBulkDraft(row.key, { name: e.target.value })}
+                              placeholder="Product name..."
+                              className="w-full px-2 py-1.5 text-xs bg-[#171311] border border-[#2C211B] rounded text-white focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={row.category}
+                              onChange={(e) => updateBulkDraft(row.key, { category: e.target.value })}
+                              placeholder="Category"
+                              className="w-full px-2 py-1.5 text-xs bg-[#171311] border border-[#2C211B] rounded text-[#EDE6DE] focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="text"
+                              value={row.packSize}
+                              onChange={(e) => updateBulkDraft(row.key, { packSize: e.target.value })}
+                              placeholder="Pack of 12"
+                              className="w-full px-2 py-1.5 text-xs bg-[#171311] border border-[#2C211B] rounded text-[#EDE6DE] focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={row.unitPrice}
+                              onChange={(e) => updateBulkDraft(row.key, { unitPrice: e.target.value })}
+                              placeholder="0.00"
+                              className="w-22 px-2 py-1.5 text-xs font-mono bg-[#171311] border border-[#2C211B] rounded text-white focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={row.costPrice}
+                              onChange={(e) => updateBulkDraft(row.key, { costPrice: e.target.value })}
+                              placeholder="0.00"
+                              className="w-22 px-2 py-1.5 text-xs font-mono bg-[#171311] border border-[#2C211B] rounded text-[#A69385] focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              value={row.moq}
+                              onChange={(e) => updateBulkDraft(row.key, { moq: e.target.value })}
+                              placeholder="0"
+                              className="w-16 px-2 py-1.5 text-xs font-mono bg-[#171311] border border-[#2C211B] rounded text-[#DE9E74] focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={row.showcase}
+                              onChange={(e) => updateBulkDraft(row.key, { showcase: e.target.checked })}
+                              className="w-4 h-4 rounded border-[#2C211B] accent-emerald-500 cursor-pointer"
+                              title="Show on public website"
+                            />
+                          </td>
+                          <td className="p-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeBulkDraft(row.key)}
+                              className="p-1 rounded text-[#8A776B] hover:text-rose-400 hover:bg-rose-950/40"
+                              title="Remove row"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 mt-4 border-t border-[#2C211B] flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[11px] text-[#A69385]">
+                Every imported product automatically saves to Cloud Firestore and your protected recovery vault.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsBulkOpen(false)}
+                  className="px-4 py-2 text-xs font-medium text-[#A69385] hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkSaving || bulkDrafts.filter((d) => d.name.trim()).length === 0}
+                  onClick={handleCommitBulkImport}
+                  className="px-5 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] disabled:opacity-40 text-[#120F0D] font-bold text-xs transition-colors shadow-sm cursor-pointer"
+                >
+                  {isBulkSaving
+                    ? 'Syncing to Cloud...'
+                    : `Import & Sync ${bulkDrafts.filter((d) => d.name.trim()).length} Product${bulkDrafts.filter((d) => d.name.trim()).length === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

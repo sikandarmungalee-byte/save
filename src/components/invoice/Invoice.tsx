@@ -14,6 +14,8 @@ interface InvoiceProps {
   businessSettings?: BusinessSettingsType;
   className?: string;
   isEditable?: boolean;
+  documentLabel?: 'ORIGINAL INVOICE' | 'UPDATED INVOICE';
+  creditNoteReference?: string;
   onUpdateItem?: (id: string, updated: any) => void;
   onRemoveItem?: (id: string) => void;
 }
@@ -23,6 +25,8 @@ export const Invoice: React.FC<InvoiceProps> = ({
   businessSettings,
   className = '',
   isEditable = false,
+  documentLabel,
+  creditNoteReference,
   onUpdateItem,
   onRemoveItem,
 }) => {
@@ -88,7 +92,12 @@ export const Invoice: React.FC<InvoiceProps> = ({
         {/* Header Block: Left (Logo & Brand) & Right (INVOICE & Meta) */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start pb-4">
           <InvoiceHeader business={business} />
-          <InvoiceMeta invoice={invoice} business={business} />
+          <InvoiceMeta
+            invoice={invoice}
+            business={business}
+            documentLabel={documentLabel}
+            creditNoteReference={creditNoteReference}
+          />
         </div>
 
         {/* Billing Section (BILL TO & FROM) */}
@@ -111,6 +120,14 @@ export const Invoice: React.FC<InvoiceProps> = ({
           vatTotal={vatTotal}
           vatRate={vatRate}
           grandTotal={grandTotal}
+          creditApplied={documentLabel === 'ORIGINAL INVOICE' ? 0 : (invoice.creditApplied || 0)}
+          amountPaid={invoice.amountPaid || 0}
+          balanceDue={
+            documentLabel === 'ORIGINAL INVOICE'
+              ? Math.max(0, grandTotal - (invoice.amountPaid || 0))
+              : invoice.balanceDue
+          }
+          isUpdatedVariant={documentLabel === 'UPDATED INVOICE'}
           business={business}
         />
 

@@ -349,6 +349,7 @@ interface ERPContextType {
   
   // Products
   createProduct: (data: Partial<Product>) => Promise<Product>;
+  bulkCreateProducts: (items: Partial<Product>[]) => Promise<Product[]>;
   updateProduct: (id: string, data: Partial<Product>) => Promise<Product>;
   deleteProduct: (id: string) => Promise<void>;
   toggleProductShowcase: (id: string) => Promise<boolean>;
@@ -524,7 +525,46 @@ interface ERPContextType {
 const ERPContext = createContext<ERPContextType | null>(null);
 
 const CACHE_KEY = 'apex_erp_cache';
+const RECOVERY_VAULT_KEY = 'apex_erp_recovery_vault';
 const USER_KEY = 'apex_erp_user';
+
+function countSnapshotRecords(data: Partial<ERPDatabase> | null | undefined): number {
+  if (!data || typeof data !== 'object') return 0;
+  return (
+    (data.products?.length || 0) +
+    (data.customers?.length || 0) +
+    (data.invoices?.length || 0) +
+    (data.merchantOrders?.length || 0) +
+    (data.quotations?.length || 0) +
+    (data.deliveryNotes?.length || 0) +
+    (data.payments?.length || 0) +
+    (data.creditNotes?.length || 0) +
+    (data.stockPurchases?.length || 0) +
+    (data.stockItemStatuses?.length || 0) +
+    (data.staff?.length || 0) +
+    (data.leads?.length || 0) +
+    (data.posTransactions?.length || 0) +
+    Math.max(0, (data.users?.length || 0) - 1)
+  );
+}
+
+function preserveCacheInRecoveryVaultIfRicher(candidateRaw: string | null) {
+  if (!candidateRaw) return;
+  try {
+    const parsed = JSON.parse(candidateRaw) as Partial<ERPDatabase>;
+    const candidateCount = countSnapshotRecords(parsed);
+    if (candidateCount <= 0) return;
+
+    const existingRaw = localStorage.getItem(RECOVERY_VAULT_KEY);
+    if (existingRaw) {
+      const existingParsed = JSON.parse(existingRaw) as Partial<ERPDatabase>;
+      if (countSnapshotRecords(existingParsed) >= candidateCount) {
+        return;
+      }
+    }
+    localStorage.setItem(RECOVERY_VAULT_KEY, candidateRaw);
+  } catch {}
+}
 
 export const normalizeProduct = (p: any, idx = 0): Product => ({
   id: p?.id || `prod_${Date.now()}_${idx}`,
@@ -674,6 +714,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastSyncedTimestampRef = useRef<number>(0);
   const hasCleanedCloudDemoRef = useRef<boolean>(false);
   const hasFirestoreSnapshotRef = useRef<boolean>(false);
+  const lastSafetyBackupTsRef = useRef<number>(0);
   const merchantSettingsRef = useRef<MerchantPortalSettings>(merchantSettings);
   useEffect(() => {
     merchantSettingsRef.current = merchantSettings;
@@ -951,7 +992,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
+      const existingCacheRaw = localStorage.getItem(CACHE_KEY);
+      if (existingCacheRaw) {
+        preserveCacheInRecoveryVaultIfRicher(existingCacheRaw);
+      }
       localStorage.setItem(CACHE_KEY, JSON.stringify(cleaned));
+      if (countSnapshotRecords(cleaned) > 0) {
+        preserveCacheInRecoveryVaultIfRicher(JSON.stringify(cleaned));
+      }
     } catch {}
 
     return { cleaned, stripped };
@@ -1006,11 +1054,12 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [applyDatabaseSnapshot]);
 
-  // Load from local storage initially (stripping any legacy demo records)
+  // Load from local storage initially (and immediately lock any pre-wipe data into the Recovery Vault)
   useEffect(() => {
     try {
       const cached = localStorage.getItem(CACHE_KEY);
       if (cached) {
+        preserveCacheInRecoveryVaultIfRicher(cached);
         const parsed: ERPDatabase = JSON.parse(cached);
         applyDatabaseSnapshot(parsed, { respectEmptyArrays: true });
       }
@@ -1079,45 +1128,36 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }).catch(() => {});
         }
 
+        // Periodic automatic cloud safety backup whenever live non-empty ERP data is present (max once per 15 min)
+        const hasRealBusinessData =
+          (cleaned.products?.length || 0) > 0 ||
+          (cleaned.customers?.length || 0) > 0 ||
+          (cleaned.invoices?.length || 0) > 0 ||
+          (cleaned.merchantOrders?.length || 0) > 0;
+        const nowMs = Date.now();
+        if (
+          hasRealBusinessData &&
+          !snapshot.metadata.fromCache &&
+          nowMs - lastSafetyBackupTsRef.current > 15 * 60 * 1000
+        ) {
+          lastSafetyBackupTsRef.current = nowMs;
+          const backupDoc = sanitizeForCloud({
+            ...cleaned,
+            backupSavedAt: new Date().toISOString(),
+          });
+          setDoc(doc(db, 'erp_backups', 'latest_nonempty'), backupDoc, { merge: false }).catch(() => {});
+        }
+
         setSyncStatus('synced');
         setLastSynced(new Date().toLocaleTimeString());
       } else {
-        // Initialize clean Cloud Firestore document without fake/demo records
-        const initialPayload = sanitizeForCloud({
-          users: [MASTER_ADMIN_USER],
-          company: INITIAL_COMPANY,
-          merchantSettings: DEFAULT_MERCHANT_PORTAL_SETTINGS,
-          products: [],
-          customers: [],
-          categories: [],
-          invoices: [],
-          deliveryNotes: [],
-          quotations: [],
-          payments: [],
-          creditNotes: [],
-          enquiries: [],
-          merchantOrders: [],
-          merchantReports: [],
-          showcaseProducts: [],
-          posTransactions: [],
-          posSessions: [],
-          productionLines: [],
-          productionBatches: [],
-          staff: [],
-          payrollPayouts: [],
-          stockPurchases: [],
-          stockItemStatuses: [],
-          stockMovements: [],
-          journalEntries: [],
-          leads: [],
-          communications: [],
-          loginLogs: [],
-          liveNews: [],
-          lastUpdated: new Date().toISOString(),
-        });
-        setDoc(doc(db, 'erp', 'main'), initialPayload).catch((err) => {
-          handleFirestoreError(err, OperationType.WRITE, 'erp/main');
-        });
+        // CRITICAL DATA PROTECTION: Never overwrite erp/main with empty arrays when !snapshot.exists().
+        // A transient offline/cache miss can emit !snapshot.exists() before the server responds;
+        // calling setDoc(initialPayload) here previously risked wiping the entire database.
+        if (snapshot.metadata.fromCache) {
+          return;
+        }
+        hasFirestoreSnapshotRef.current = true;
         setSyncStatus('synced');
         setLastSynced(new Date().toLocaleTimeString());
       }
@@ -1169,7 +1209,9 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLoginLogs((prev) => {
       const updated = [newLog, ...prev.slice(0, 99)];
       persistToLocal({ loginLogs: updated });
-      syncToCloud({ loginLogs: updated });
+      if (hasFirestoreSnapshotRef.current) {
+        syncToCloud({ loginLogs: updated });
+      }
       return updated;
     });
   }, [currentUser, persistToLocal, syncToCloud]);
@@ -1191,7 +1233,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setUsers((prev) => {
           const filtered = prev.filter((u) => u.email.toLowerCase() !== 'admin@savoure.co.za');
           const updated = [master, ...filtered];
-          syncToCloud({ users: updated });
+          // Only sync users list to cloud once Firestore has hydrated, so a fast login never wipes other accounts
+          if (hasFirestoreSnapshotRef.current) {
+            syncToCloud({ users: updated });
+          }
           return updated;
         });
         await recordLoginLog({
@@ -1701,6 +1746,54 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await syncToCloud({ products: nextProducts, categories: nextCats });
 
     return newProd;
+  };
+
+  const bulkCreateProducts = async (items: Partial<Product>[]): Promise<Product[]> => {
+    const validItems = (items || []).filter((item) => Boolean(item?.name?.trim()));
+    if (validItems.length === 0) return [];
+
+    const existingCount = productsRef.current.length;
+    const baseTime = Date.now();
+    const created: Product[] = validItems.map((data, idx) => {
+      const cleanCategory = (data.category || '').trim() || 'General';
+      const sku =
+        (data.sku || '').trim() ||
+        `SKU-${String(existingCount + idx + 1).padStart(3, '0')}`;
+      return {
+        id: `prod_${baseTime}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        sku,
+        name: (data.name || '').trim(),
+        category: cleanCategory,
+        packSize: (data.packSize || '').trim() || 'Pack of 12 (1 Dozen)',
+        physicalSize: (data.physicalSize || '').trim() || 'Standard',
+        unitPrice: Math.max(0, Number(data.unitPrice) || 0),
+        costPrice: Math.max(0, Number(data.costPrice) || 0),
+        vatApplicable: data.vatApplicable !== undefined ? data.vatApplicable : true,
+        stockOnHand: Math.max(0, Number(data.stockOnHand) || 0),
+        barcode: (data.barcode || '').trim() || undefined,
+        showcase: data.showcase !== undefined ? data.showcase : true,
+        description: (data.description || '').trim(),
+        badge: (data.badge || '').trim(),
+        packagingType: data.packagingType || 'dozen',
+        moq: data.moq !== undefined && Number(data.moq) > 0 ? Math.max(0, Number(data.moq)) : undefined,
+      };
+    });
+
+    const nextProducts = [...created, ...productsRef.current];
+    const nextCats = [...categories];
+    for (const prod of created) {
+      if (prod.category && !nextCats.some((c) => c.toLowerCase() === prod.category.toLowerCase())) {
+        nextCats.push(prod.category);
+      }
+    }
+
+    productsRef.current = nextProducts;
+    setProducts(nextProducts);
+    setCategories(nextCats);
+    persistToLocal({ products: nextProducts, categories: nextCats });
+    await syncToCloud({ products: nextProducts, categories: nextCats });
+
+    return created;
   };
 
   const updateProduct = async (id: string, data: Partial<Product>): Promise<Product> => {
@@ -2541,34 +2634,71 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     let invoiceApplied = false;
+    let originalInvoiceSnapshot: Invoice | undefined;
+    let updatedInvoiceSnapshot: Invoice | undefined;
+
     if (linkedInvId) {
       const invIdx = invoicesRef.current.findIndex((i) => i.id === linkedInvId);
       if (invIdx >= 0) {
         const inv = invoicesRef.current[invIdx];
         linkedInvNum = linkedInvNum || inv.invoiceNumber;
 
+        // Freeze clean copy of the ORIGINAL invoice before applying this Credit Note
+        originalInvoiceSnapshot = {
+          ...inv,
+          items: (inv.items || []).map((it) => ({ ...it })),
+          creditNoteNumbers: inv.creditNoteNumbers ? [...inv.creditNoteNumbers] : [],
+        };
+
+        const existingCnNumbers = Array.isArray(inv.creditNoteNumbers) ? inv.creditNoteNumbers : [];
+        const nextCnNumbers = existingCnNumbers.includes(creditNoteNumber)
+          ? existingCnNumbers
+          : [...existingCnNumbers, creditNoteNumber];
+
+        const prevCreditApplied = Number(inv.creditApplied) || 0;
+        const nextCreditApplied = round2(prevCreditApplied + grandTotal);
+        const nextBalanceDue = Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied));
+        let nextStatus = inv.status;
+        if (nextBalanceDue <= 0.01) {
+          nextStatus = 'Paid';
+        } else if (inv.amountPaid + nextCreditApplied > 0) {
+          nextStatus = 'Partial';
+        }
+
+        const revisedInvoice: Invoice = {
+          ...inv,
+          items: (inv.items || []).map((it) => ({ ...it })),
+          creditApplied:
+            data.settlementMethod === 'Apply to Invoice Balance'
+              ? nextCreditApplied
+              : prevCreditApplied,
+          creditNoteNumbers: nextCnNumbers,
+          balanceDue:
+            data.settlementMethod === 'Apply to Invoice Balance'
+              ? nextBalanceDue
+              : inv.balanceDue,
+          status:
+            data.settlementMethod === 'Apply to Invoice Balance'
+              ? nextStatus
+              : inv.status,
+        };
+
+        // Snapshot of the UPDATED invoice after credit/refund adjustment
+        updatedInvoiceSnapshot = {
+          ...revisedInvoice,
+          creditApplied: nextCreditApplied,
+          balanceDue: nextBalanceDue,
+          status: nextStatus,
+          notes: `${inv.notes ? `${inv.notes} | ` : ''}Updated by ${creditNoteNumber} (${data.settlementMethod}: -${company.currency || 'R'} ${grandTotal.toFixed(2)})`,
+        };
+
+        const updatedInvoices = invoicesRef.current.map((i) =>
+          i.id === inv.id ? revisedInvoice : i
+        );
+        invoicesRef.current = updatedInvoices;
+        setInvoices(updatedInvoices);
+        payload.invoices = updatedInvoices;
         if (data.settlementMethod === 'Apply to Invoice Balance') {
-          const nextCreditApplied = round2((Number(inv.creditApplied) || 0) + grandTotal);
-          const nextBalanceDue = Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied));
-          let nextStatus = inv.status;
-          if (nextBalanceDue <= 0.01) {
-            nextStatus = 'Paid';
-          } else if (inv.amountPaid + nextCreditApplied > 0) {
-            nextStatus = 'Partial';
-          }
-          const updatedInvoices = invoicesRef.current.map((i) =>
-            i.id === inv.id
-              ? {
-                  ...i,
-                  creditApplied: nextCreditApplied,
-                  balanceDue: nextBalanceDue,
-                  status: nextStatus,
-                }
-              : i
-          );
-          invoicesRef.current = updatedInvoices;
-          setInvoices(updatedInvoices);
-          payload.invoices = updatedInvoices;
           invoiceApplied = true;
         }
       }
@@ -2773,6 +2903,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       stockMovementIds,
       status: isDirectRefund ? 'Refunded' : invoiceApplied ? 'Applied' : 'Issued',
       notes: data.notes || '',
+      originalInvoiceSnapshot,
+      updatedInvoiceSnapshot,
       createdBy: currentUser?.name || 'Admin',
       createdAt: nowIso,
     };
@@ -2792,22 +2924,31 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const payload: Partial<ERPDatabase> = {};
     if (cn.status === 'Voided') return payload;
 
-    // 1. Reverse applied invoice credit
-    if (cn.invoiceId && cn.settlementMethod === 'Apply to Invoice Balance') {
+    // 1. Reverse applied invoice credit & credit note reference
+    if (cn.invoiceId) {
       const inv = invoicesRef.current.find((i) => i.id === cn.invoiceId);
       if (inv) {
-        const nextCreditApplied = Math.max(0, round2((Number(inv.creditApplied) || 0) - cn.grandTotal));
-        const nextBalanceDue = Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied));
+        const nextCnNumbers = (inv.creditNoteNumbers || []).filter((n) => n !== cn.creditNoteNumber);
+        const shouldReverseBalance = cn.settlementMethod === 'Apply to Invoice Balance';
+        const nextCreditApplied = shouldReverseBalance
+          ? Math.max(0, round2((Number(inv.creditApplied) || 0) - cn.grandTotal))
+          : Number(inv.creditApplied) || 0;
+        const nextBalanceDue = shouldReverseBalance
+          ? Math.max(0, round2(inv.grandTotal - inv.amountPaid - nextCreditApplied))
+          : inv.balanceDue;
         let nextStatus = inv.status;
-        if (nextBalanceDue <= 0.01) nextStatus = 'Paid';
-        else if (inv.amountPaid + nextCreditApplied > 0) nextStatus = 'Partial';
-        else nextStatus = 'Sent';
+        if (shouldReverseBalance) {
+          if (nextBalanceDue <= 0.01) nextStatus = 'Paid';
+          else if (inv.amountPaid + nextCreditApplied > 0) nextStatus = 'Partial';
+          else nextStatus = 'Sent';
+        }
 
         const nextInvoices = invoicesRef.current.map((i) =>
           i.id === inv.id
             ? {
                 ...i,
                 creditApplied: nextCreditApplied,
+                creditNoteNumbers: nextCnNumbers,
                 balanceDue: nextBalanceDue,
                 status: nextStatus,
               }
@@ -3128,6 +3269,43 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Database Tools
   const purgeMockData = async () => {
+    // Save an emergency pre-purge safety snapshot in Cloud Firestore before clearing
+    try {
+      const prePurgeSnapshot = sanitizeForCloud({
+        users,
+        company,
+        merchantSettings,
+        customers,
+        products,
+        categories,
+        invoices,
+        deliveryNotes,
+        quotations,
+        payments,
+        creditNotes,
+        enquiries,
+        merchantOrders,
+        merchantReports,
+        showcaseProducts,
+        posTransactions,
+        posSessions,
+        productionLines,
+        productionBatches,
+        leads,
+        communications,
+        staff,
+        payrollPayouts,
+        stockPurchases,
+        stockItemStatuses,
+        stockMovements,
+        journalEntries,
+        loginLogs,
+        liveNews,
+        backupSavedAt: new Date().toISOString(),
+      });
+      await setDoc(doc(db, 'erp_backups', 'pre_purge_snapshot'), prePurgeSnapshot, { merge: false });
+    } catch {}
+
     const cleanUsers = users.filter((u) => u.role === 'super_admin');
     const finalUsers = cleanUsers.length > 0 ? cleanUsers : [MASTER_ADMIN_USER];
 
@@ -3201,10 +3379,22 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const restoreBackup = async (importedDb: ERPDatabase) => {
     if (importedDb.company) setCompany(importedDb.company);
+    if (importedDb.merchantSettings) {
+      const normalized = normalizeMerchantSettings(importedDb.merchantSettings);
+      merchantSettingsRef.current = normalized;
+      setMerchantSettings(normalized);
+    }
     if (importedDb.customers) setCustomers(importedDb.customers);
-    if (importedDb.products) setProducts(importedDb.products);
+    if (importedDb.products) {
+      const normalizedProducts = importedDb.products.map((p, i) => normalizeProduct(p, i));
+      productsRef.current = normalizedProducts;
+      setProducts(normalizedProducts);
+    }
     if (importedDb.categories) setCategories(importedDb.categories);
-    if (importedDb.invoices) setInvoices(importedDb.invoices);
+    if (importedDb.invoices) {
+      invoicesRef.current = importedDb.invoices;
+      setInvoices(importedDb.invoices);
+    }
     if (importedDb.deliveryNotes) setDeliveryNotes(importedDb.deliveryNotes);
     if (importedDb.quotations) setQuotations(importedDb.quotations);
     if (importedDb.payments) setPayments(importedDb.payments);
@@ -3216,13 +3406,37 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       enquiriesRef.current = importedDb.enquiries;
       setEnquiries(importedDb.enquiries);
     }
+    if (importedDb.merchantOrders) setMerchantOrders(importedDb.merchantOrders);
+    if (importedDb.merchantReports) setMerchantReports(importedDb.merchantReports);
+    if (importedDb.showcaseProducts) setShowcaseProducts(importedDb.showcaseProducts);
+    if (importedDb.posTransactions) {
+      posTransactionsRef.current = importedDb.posTransactions;
+      setPosTransactions(importedDb.posTransactions);
+    }
+    if (importedDb.posSessions) setPosSessions(importedDb.posSessions);
+    if (importedDb.productionLines) setProductionLines(importedDb.productionLines);
+    if (importedDb.productionBatches) setProductionBatches(importedDb.productionBatches);
     if (importedDb.leads) setLeads(importedDb.leads);
     if (importedDb.communications) setCommunications(importedDb.communications);
-    if (importedDb.users) setUsers(importedDb.users);
+    if (importedDb.users) {
+      usersRef.current = importedDb.users;
+      setUsers(importedDb.users);
+    }
     if (importedDb.staff) setStaff(importedDb.staff);
     if (importedDb.payrollPayouts) setPayrollPayouts(importedDb.payrollPayouts);
     if (importedDb.stockPurchases) setStockPurchases(importedDb.stockPurchases);
-    if (importedDb.stockItemStatuses) setStockItemStatuses(importedDb.stockItemStatuses);
+    if (importedDb.stockItemStatuses) {
+      stockItemStatusesRef.current = importedDb.stockItemStatuses;
+      setStockItemStatuses(importedDb.stockItemStatuses);
+    }
+    if (importedDb.stockMovements) {
+      stockMovementsRef.current = importedDb.stockMovements;
+      setStockMovements(importedDb.stockMovements);
+    }
+    if (importedDb.journalEntries) {
+      journalEntriesRef.current = importedDb.journalEntries;
+      setJournalEntries(importedDb.journalEntries);
+    }
     if (importedDb.liveNews) {
       liveNewsRef.current = importedDb.liveNews;
       setLiveNews(importedDb.liveNews);
@@ -4499,6 +4713,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateCustomer,
         deleteCustomer,
         createProduct,
+        bulkCreateProducts,
         updateProduct,
         deleteProduct,
         toggleProductShowcase,
