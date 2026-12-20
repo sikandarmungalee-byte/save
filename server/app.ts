@@ -1,4 +1,5 @@
-import express, { type Request, type Response } from 'express';
+import crypto from 'crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { getDatabase, saveDatabase } from './db.js';
 import type {
   User,
@@ -16,14 +17,162 @@ import type {
 import { checkMerchantPortalAccess, normalizeMerchantSettings } from '../src/utils/merchantRules.js';
 
 const app = express();
+app.set('trust proxy', 1);
 
-// Enable CORS for custom domains like rotibros.co.za and external clients
+// ----------------------------------------------------
+// Security Primitives: Password Hashing & Signed Tokens
+// ----------------------------------------------------
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+function hashPassword(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function timingSafeCompareText(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function verifyPassword(plain: string, stored?: string): { valid: boolean; needsRehash: boolean } {
+  if (!plain || !stored) return { valid: false, needsRehash: false };
+  if (stored.startsWith('scrypt$')) {
+    const parts = stored.split('$');
+    if (parts.length !== 3) return { valid: false, needsRehash: false };
+    const [, salt, hashHex] = parts;
+    const derived = crypto.scryptSync(plain, salt, 64);
+    const storedBuf = Buffer.from(hashHex, 'hex');
+    if (derived.length !== storedBuf.length) return { valid: false, needsRehash: false };
+    return { valid: crypto.timingSafeEqual(derived, storedBuf), needsRehash: false };
+  }
+  // Legacy plaintext record support: exact timing-safe comparison and immediate rehash on match
+  const matched = timingSafeCompareText(plain, stored);
+  return { valid: matched, needsRehash: matched };
+}
+
+interface SessionPayload {
+  uid: string;
+  email: string;
+  role: User['role'];
+  exp: number;
+}
+
+function issueSessionToken(user: User): string {
+  const payload: SessionPayload = {
+    uid: user.id,
+    email: user.email,
+    role: user.role,
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string): SessionPayload | null {
+  if (!token || !token.includes('.')) return null;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  if (!timingSafeCompareText(sig, expected)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
+    if (!payload.uid || !payload.exp || Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function getAuthenticatedUser(req: Request): User | null {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const payload = verifySessionToken(token);
+  if (!payload) return null;
+  const db = getDatabase();
+  const user = db.users.find((u) => u.id === payload.uid && u.status !== 'inactive');
+  return user || null;
+}
+
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  (req as any).authUser = user;
+  next();
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  if (user.role !== 'super_admin' && !user.permissions?.manageUsers) {
+    return res.status(403).json({ error: 'Administrator privileges required.' });
+  }
+  (req as any).authUser = user;
+  next();
+}
+
+function stripSensitiveFromCompany(company: CompanySettings): CompanySettings {
+  const { pinCode: _pin, ...rest } = company || ({} as CompanySettings);
+  return { ...rest, pinCode: '' };
+}
+
+function stripSensitiveFromDb(db: ERPDatabase): ERPDatabase {
+  return {
+    ...db,
+    company: stripSensitiveFromCompany(db.company),
+    users: (db.users || []).map(({ password: _pw, ...u }) => u),
+  };
+}
+
+function isInitialSetupRequired(db: ERPDatabase): boolean {
+  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
+    return false;
+  }
+  const hasClaimedAdmin = (db.users || []).some(
+    (u) => u.role === 'super_admin' && u.status !== 'inactive' && Boolean(u.password && u.password.trim())
+  );
+  return !hasClaimedAdmin;
+}
+
+// Strict Origin-Checked CORS (never wildcard '*' on authenticated endpoints)
 app.use((req: Request, res: Response, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  const origin = req.headers.origin;
+  if (origin) {
+    const allowedFromEnv = (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    let isAllowed = allowedFromEnv.includes(origin);
+    if (!isAllowed && reqHost) {
+      try {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.host === reqHost) {
+          isAllowed = true;
+        }
+      } catch {}
+    }
+    if (isAllowed) {
+      res.header('Access-Control-Allow-Origin', origin);
+      res.header('Vary', 'Origin');
+      res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+    }
+  }
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
@@ -41,75 +190,62 @@ function generateSequentialCode(prefix: string, count: number): string {
 // ----------------------------------------------------
 // Authentication & User Management Routes
 // ----------------------------------------------------
-app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
-  const { name, email, password } = req.body;
-  if (!name || !email || !password) {
-    return res.status(400).json({ error: 'Name, email, and password are required.' });
-  }
-
+app.get('/api/auth/setup-status', (_req: Request, res: Response) => {
   const db = getDatabase();
-  // Check if a super admin already exists with this email
-  const existing = db.users.find((u) => u.email.toLowerCase() === email.toLowerCase().trim());
-  if (existing) {
-    return res.status(400).json({ error: 'An account with this email already exists.' });
-  }
-
-  const superAdmin: User = {
-    id: 'usr_' + Date.now(),
-    name: name.trim(),
-    email: email.trim().toLowerCase(),
-    password: password,
-    role: 'super_admin',
-    permissions: {
-      manageUsers: true,
-      invoices: true,
-      deliveryNotes: true,
-      quotations: true,
-      payments: true,
-      customers: true,
-      catalog: true,
-      reports: true,
-      crmLeads: true,
-      databaseExplorer: true,
-      companySettings: true,
-    },
-    status: 'active',
-    createdAt: new Date().toISOString(),
-    lastLogin: new Date().toISOString(),
-  };
-
-  db.users.push(superAdmin);
-  saveDatabase(db);
-
-  const { password: _, ...safeUser } = superAdmin;
-  return res.status(201).json({ success: true, user: safeUser, token: 'token_' + superAdmin.id });
+  const envPasscodeActive = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
+  return res.json({
+    requiresSetup: isInitialSetupRequired(db),
+    envPasscodeActive,
+  });
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
+app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
   const db = getDatabase();
-  const cleanEmail = (email || '').toLowerCase().trim();
-  const cleanPassword = (password || '').trim();
+  if (!isInitialSetupRequired(db)) {
+    return res.status(403).json({
+      error: 'Administrator account is already configured. Please sign in normally.',
+    });
+  }
 
-  let user = db.users.find(
-    (u) =>
-      u.email.toLowerCase() === cleanEmail ||
-      (u.username && u.username.toLowerCase() === cleanEmail) ||
-      (cleanEmail === 'admin' && u.email.toLowerCase() === 'admin@savoure.co.za')
+  const { name, email, password } = req.body || {};
+  const cleanPassword = String(password || '').trim();
+  const cleanEmail = String(email || 'admin@savoure.co.za').trim().toLowerCase();
+  const cleanName = String(name || 'Master Admin').trim();
+
+  if (!cleanPassword || cleanPassword.length < 8) {
+    return res.status(400).json({ error: 'Please choose an administrator password of at least 8 characters.' });
+  }
+
+  const passwordHash = hashPassword(cleanPassword);
+  const existingMasterIdx = db.users.findIndex(
+    (u) => u.email.toLowerCase() === 'admin@savoure.co.za' || u.role === 'super_admin'
   );
 
-  // If user is admin@savoure.co.za or admin, ensure the master super admin account is present
-  if (!user && (cleanEmail === 'admin@savoure.co.za' || cleanEmail === 'admin')) {
-    const masterAdmin: User = {
-      id: 'usr_master_savoure',
-      name: 'Master Admin',
-      email: 'admin@savoure.co.za',
+  let superAdmin: User;
+  if (existingMasterIdx >= 0) {
+    db.users[existingMasterIdx] = {
+      ...db.users[existingMasterIdx],
+      name: cleanName || db.users[existingMasterIdx].name,
+      email: cleanEmail || db.users[existingMasterIdx].email,
+      username: db.users[existingMasterIdx].username || 'admin',
+      password: passwordHash,
+      role: 'super_admin',
+      status: 'active',
+      lastLogin: new Date().toISOString(),
+    };
+    superAdmin = db.users[existingMasterIdx];
+  } else {
+    superAdmin = {
+      id: 'usr_' + Date.now(),
+      name: cleanName,
+      email: cleanEmail,
       username: 'admin',
-      password: 'Shazia',
+      password: passwordHash,
       role: 'super_admin',
       permissions: {
         manageUsers: true,
         invoices: true,
+        creditNotes: true,
         deliveryNotes: true,
         quotations: true,
         payments: true,
@@ -118,8 +254,11 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
         stock: true,
         payroll: true,
         accounting: true,
+        merchants: true,
+        merchantControls: true,
         reports: true,
         crmLeads: true,
+        enquiries: true,
         databaseExplorer: true,
         companySettings: true,
       },
@@ -127,17 +266,50 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       createdAt: new Date().toISOString(),
       lastLogin: new Date().toISOString(),
     };
-    db.users.unshift(masterAdmin);
-    saveDatabase(db);
-    user = masterAdmin;
+    db.users.unshift(superAdmin);
+  }
+
+  saveDatabase(db);
+  const { password: _, ...safeUser } = superAdmin;
+  return res.status(201).json({ success: true, user: safeUser, token: issueSessionToken(superAdmin) });
+});
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const { email, password } = req.body || {};
+  const db = getDatabase();
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  const cleanPassword = String(password || '').trim();
+
+  if (!cleanEmail || !cleanPassword) {
+    return res.status(400).json({ error: 'Username/email and password are required.' });
   }
 
   if (!db.loginLogs) {
     db.loginLogs = [];
   }
 
+  let user = db.users.find(
+    (u) =>
+      u.email.toLowerCase() === cleanEmail ||
+      (u.username && u.username.toLowerCase() === cleanEmail) ||
+      (cleanEmail === 'admin' && u.email.toLowerCase() === 'admin@savoure.co.za')
+  );
+
+  // Environment-configured ADMIN_PASSCODE overrides claimed fallback for the Master Admin
+  const envAdminPasscode = (process.env.ADMIN_PASSCODE || '').trim();
+  const isMasterLoginAttempt =
+    cleanEmail === 'admin@savoure.co.za' ||
+    cleanEmail === 'admin' ||
+    (user && user.role === 'super_admin' && user.id === 'usr_master_savoure');
+
+  if (isMasterLoginAttempt && !envAdminPasscode && (!user || !user.password)) {
+    return res.status(409).json({
+      requiresSetup: true,
+      error: 'Administrator password has not been claimed yet. Please complete first-time setup.',
+    });
+  }
+
   if (!user) {
-    // Record failed login attempt
     db.loginLogs.unshift({
       id: 'log_' + Date.now(),
       userId: 'unknown',
@@ -150,7 +322,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       details: 'Failed login: User account not found',
     });
     saveDatabase(db);
-    return res.status(401).json({ error: 'Invalid user credentials. Please check your username/email or contact your administrator.' });
+    return res.status(401).json({ error: 'Invalid username or password.' });
   }
 
   if (user.status === 'inactive') {
@@ -169,8 +341,18 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     return res.status(403).json({ error: 'This user account has been disabled by an administrator.' });
   }
 
-  // Validate password
-  if (user.password && cleanPassword !== user.password) {
+  let passwordValid = false;
+  if (isMasterLoginAttempt && envAdminPasscode) {
+    passwordValid = timingSafeCompareText(cleanPassword, envAdminPasscode);
+  } else {
+    const check = verifyPassword(cleanPassword, user.password);
+    passwordValid = check.valid;
+    if (check.valid && check.needsRehash) {
+      user.password = hashPassword(cleanPassword);
+    }
+  }
+
+  if (!passwordValid) {
     db.loginLogs.unshift({
       id: 'log_' + Date.now(),
       userId: user.id,
@@ -183,12 +365,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       details: 'Failed login: Incorrect password provided',
     });
     saveDatabase(db);
-    return res.status(401).json({ error: 'Incorrect password. Please verify your password and try again.' });
+    return res.status(401).json({ error: 'Invalid username or password.' });
   }
 
-  // Portal access is always open 24/7 for merchants (ordering window only governs order submissions)
-
-  // Update last login
   user.lastLogin = new Date().toISOString();
   db.loginLogs.unshift({
     id: 'log_' + Date.now(),
@@ -204,16 +383,16 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   saveDatabase(db);
 
   const { password: _, ...safeUser } = user;
-  return res.json({ success: true, user: safeUser, token: 'token_' + user.id });
+  return res.json({ success: true, user: safeUser, token: issueSessionToken(user) });
 });
 
-app.get('/api/users', (_req: Request, res: Response) => {
+app.get('/api/users', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   const safeUsers = db.users.map(({ password: _, ...rest }) => rest);
   res.json(safeUsers);
 });
 
-app.post('/api/users', (req: Request, res: Response) => {
+app.post('/api/users', requireAdmin, (req: Request, res: Response) => {
   const {
     name,
     email,
@@ -289,12 +468,16 @@ app.post('/api/users', (req: Request, res: Response) => {
     companySettings: false,
   };
 
+  if (!password || String(password).trim().length < 6) {
+    return res.status(400).json({ error: 'A password of at least 6 characters is required.' });
+  }
+
   const newUser: User = {
     id: 'usr_' + Date.now(),
     name,
     email: email.trim().toLowerCase(),
     username: username ? username.trim().toLowerCase() : undefined,
-    password: password || 'password123',
+    password: hashPassword(String(password).trim()),
     role: role || 'sales',
     permissions: permissions || defaultPerms,
     status: status || 'active',
@@ -316,7 +499,7 @@ app.post('/api/users', (req: Request, res: Response) => {
   res.status(201).json(safeUser);
 });
 
-app.put('/api/users/:id', (req: Request, res: Response) => {
+app.put('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.users.findIndex((u) => u.id === id);
@@ -349,7 +532,7 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
     name: name !== undefined ? name : current.name,
     email: email !== undefined ? email.trim().toLowerCase() : current.email,
     username: username !== undefined ? (username ? username.trim().toLowerCase() : undefined) : current.username,
-    password: password ? password : current.password,
+    password: password && String(password).trim() ? hashPassword(String(password).trim()) : current.password,
     role: role !== undefined ? role : current.role,
     permissions: permissions !== undefined ? permissions : current.permissions,
     status: status !== undefined ? status : current.status,
@@ -368,7 +551,7 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
   res.json(safeUser);
 });
 
-app.delete('/api/users/:id', (req: Request, res: Response) => {
+app.delete('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const user = db.users.find((u) => u.id === id);
@@ -388,22 +571,26 @@ app.delete('/api/users/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Company Settings & Banking Routes
 // ----------------------------------------------------
-app.get('/api/company', (_req: Request, res: Response) => {
+app.get('/api/company', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
-  res.json(db.company);
+  res.json(stripSensitiveFromCompany(db.company));
 });
 
-app.put('/api/company', (req: Request, res: Response) => {
+app.put('/api/company', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   db.company = { ...db.company, ...req.body };
   saveDatabase(db);
-  res.json(db.company);
+  res.json(stripSensitiveFromCompany(db.company));
 });
 
-app.post('/api/company/verify-pin', (req: Request, res: Response) => {
-  const { pin } = req.body;
+app.post('/api/company/verify-pin', requireAuth, (req: Request, res: Response) => {
+  const { pin } = req.body || {};
   const db = getDatabase();
-  if (db.company.pinCode === pin || pin === '1234') {
+  const configuredPin = (db.company.pinCode || '').trim();
+  if (!configuredPin) {
+    return res.status(400).json({ verified: false, error: 'Security PIN has not been configured in Company Settings.' });
+  }
+  if (timingSafeCompareText(String(pin || ''), configuredPin)) {
     return res.json({ verified: true });
   }
   return res.status(401).json({ verified: false, error: 'Incorrect security PIN.' });
@@ -417,7 +604,7 @@ app.get('/api/merchant-settings', (_req: Request, res: Response) => {
   res.json(normalizeMerchantSettings(db.merchantSettings));
 });
 
-app.put('/api/merchant-settings', (req: Request, res: Response) => {
+app.put('/api/merchant-settings', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   db.merchantSettings = {
     ...normalizeMerchantSettings(db.merchantSettings),
@@ -431,12 +618,12 @@ app.put('/api/merchant-settings', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Customer & Multi-Branch Directory
 // ----------------------------------------------------
-app.get('/api/customers', (_req: Request, res: Response) => {
+app.get('/api/customers', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.customers);
 });
 
-app.post('/api/customers', (req: Request, res: Response) => {
+app.post('/api/customers', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const newCust: Customer = {
     id: 'cust_' + Date.now(),
@@ -461,7 +648,7 @@ app.post('/api/customers', (req: Request, res: Response) => {
   res.status(201).json(newCust);
 });
 
-app.put('/api/customers/:id', (req: Request, res: Response) => {
+app.put('/api/customers/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.customers.findIndex((c) => c.id === id);
@@ -472,7 +659,7 @@ app.put('/api/customers/:id', (req: Request, res: Response) => {
   res.json(db.customers[index]);
 });
 
-app.delete('/api/customers/:id', (req: Request, res: Response) => {
+app.delete('/api/customers/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.customers = db.customers.filter((c) => c.id !== id);
@@ -483,9 +670,17 @@ app.delete('/api/customers/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Products / Catalog Routes
 // ----------------------------------------------------
-app.get('/api/products', (_req: Request, res: Response) => {
+app.get('/api/products', (req: Request, res: Response) => {
   const db = getDatabase();
-  res.json(db.products);
+  const authed = getAuthenticatedUser(req);
+  if (authed) {
+    return res.json(db.products);
+  }
+  // Public unauthenticated view: published showcase products only, strictly zero prices
+  const publicProducts = (db.products || [])
+    .filter((p) => p && p.showcase !== false)
+    .map(({ unitPrice: _up, costPrice: _cp, stockOnHand: _st, ...pub }) => pub);
+  res.json(publicProducts);
 });
 
 app.get('/api/categories', (_req: Request, res: Response) => {
@@ -493,7 +688,7 @@ app.get('/api/categories', (_req: Request, res: Response) => {
   res.json(db.categories || []);
 });
 
-app.post('/api/categories', (req: Request, res: Response) => {
+app.post('/api/categories', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -508,7 +703,7 @@ app.post('/api/categories', (req: Request, res: Response) => {
   res.status(201).json(db.categories);
 });
 
-app.delete('/api/categories', (req: Request, res: Response) => {
+app.delete('/api/categories', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -519,7 +714,7 @@ app.delete('/api/categories', (req: Request, res: Response) => {
   res.json(db.categories);
 });
 
-app.post('/api/products', (req: Request, res: Response) => {
+app.post('/api/products', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const category = (req.body.category || '').trim() || (db.categories && db.categories[0]) || 'General';
 
@@ -547,7 +742,7 @@ app.post('/api/products', (req: Request, res: Response) => {
   res.status(201).json(newProduct);
 });
 
-app.put('/api/products/:id', (req: Request, res: Response) => {
+app.put('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.products.findIndex((p) => p.id === id);
@@ -563,7 +758,7 @@ app.put('/api/products/:id', (req: Request, res: Response) => {
   res.json(db.products[index]);
 });
 
-app.delete('/api/products/:id', (req: Request, res: Response) => {
+app.delete('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.products = db.products.filter((p) => p.id !== id);
@@ -574,12 +769,12 @@ app.delete('/api/products/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Tax Invoices & Credit Control Routes
 // ----------------------------------------------------
-app.get('/api/invoices', (_req: Request, res: Response) => {
+app.get('/api/invoices', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.invoices);
 });
 
-app.post('/api/invoices', (req: Request, res: Response) => {
+app.post('/api/invoices', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const invoiceNumber = req.body.invoiceNumber || generateSequentialCode('INV', db.invoices.length);
 
@@ -669,7 +864,7 @@ app.post('/api/invoices', (req: Request, res: Response) => {
   res.status(201).json(newInvoice);
 });
 
-app.put('/api/invoices/:id', (req: Request, res: Response) => {
+app.put('/api/invoices/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.invoices.findIndex((i) => i.id === id);
@@ -721,7 +916,7 @@ app.put('/api/invoices/:id', (req: Request, res: Response) => {
   res.json(db.invoices[index]);
 });
 
-app.post('/api/invoices/:id/clone', (req: Request, res: Response) => {
+app.post('/api/invoices/:id/clone', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const original = db.invoices.find((i) => i.id === id);
@@ -748,7 +943,7 @@ app.post('/api/invoices/:id/clone', (req: Request, res: Response) => {
   res.status(201).json(cloned);
 });
 
-app.post('/api/invoices/:id/generate-delivery-note', (req: Request, res: Response) => {
+app.post('/api/invoices/:id/generate-delivery-note', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const invoice = db.invoices.find((i) => i.id === id);
@@ -790,7 +985,7 @@ app.post('/api/invoices/:id/generate-delivery-note', (req: Request, res: Respons
   res.status(201).json({ deliveryNote: newDn, invoice });
 });
 
-app.delete('/api/invoices/:id', (req: Request, res: Response) => {
+app.delete('/api/invoices/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.invoices = db.invoices.filter((i) => i.id !== id);
@@ -801,12 +996,12 @@ app.delete('/api/invoices/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Delivery Notes & POD Routes
 // ----------------------------------------------------
-app.get('/api/delivery-notes', (_req: Request, res: Response) => {
+app.get('/api/delivery-notes', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.deliveryNotes);
 });
 
-app.post('/api/delivery-notes', (req: Request, res: Response) => {
+app.post('/api/delivery-notes', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const dnNumber = req.body.deliveryNoteNumber || generateSequentialCode('DN', db.deliveryNotes.length);
 
@@ -841,7 +1036,7 @@ app.post('/api/delivery-notes', (req: Request, res: Response) => {
   res.status(201).json(newDn);
 });
 
-app.put('/api/delivery-notes/:id', (req: Request, res: Response) => {
+app.put('/api/delivery-notes/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.deliveryNotes.findIndex((d) => d.id === id);
@@ -852,7 +1047,7 @@ app.put('/api/delivery-notes/:id', (req: Request, res: Response) => {
   res.json(db.deliveryNotes[index]);
 });
 
-app.post('/api/delivery-notes/:id/pod', (req: Request, res: Response) => {
+app.post('/api/delivery-notes/:id/pod', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const { podSignature, podReceivedBy, podReceivedAt, notes } = req.body;
   const db = getDatabase();
@@ -870,7 +1065,7 @@ app.post('/api/delivery-notes/:id/pod', (req: Request, res: Response) => {
   res.json(dn);
 });
 
-app.delete('/api/delivery-notes/:id', (req: Request, res: Response) => {
+app.delete('/api/delivery-notes/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.deliveryNotes = db.deliveryNotes.filter((d) => d.id !== id);
@@ -881,12 +1076,12 @@ app.delete('/api/delivery-notes/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Quotations Routes & 1-Click Conversion
 // ----------------------------------------------------
-app.get('/api/quotations', (_req: Request, res: Response) => {
+app.get('/api/quotations', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.quotations);
 });
 
-app.post('/api/quotations', (req: Request, res: Response) => {
+app.post('/api/quotations', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const quoteNumber = req.body.quoteNumber || generateSequentialCode('QTE', db.quotations.length);
 
@@ -925,7 +1120,7 @@ app.post('/api/quotations', (req: Request, res: Response) => {
   res.status(201).json(newQuote);
 });
 
-app.put('/api/quotations/:id', (req: Request, res: Response) => {
+app.put('/api/quotations/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.quotations.findIndex((q) => q.id === id);
@@ -965,7 +1160,7 @@ app.put('/api/quotations/:id', (req: Request, res: Response) => {
 });
 
 // 1-Click Conversion to Active Tax Invoice & Delivery Note
-app.post('/api/quotations/:id/convert', (req: Request, res: Response) => {
+app.post('/api/quotations/:id/convert', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const quote = db.quotations.find((q) => q.id === id);
@@ -1051,7 +1246,7 @@ app.post('/api/quotations/:id/convert', (req: Request, res: Response) => {
   });
 });
 
-app.delete('/api/quotations/:id', (req: Request, res: Response) => {
+app.delete('/api/quotations/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.quotations = db.quotations.filter((q) => q.id !== id);
@@ -1062,12 +1257,12 @@ app.delete('/api/quotations/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Payments & Accounts Receivable Ledger
 // ----------------------------------------------------
-app.get('/api/payments', (_req: Request, res: Response) => {
+app.get('/api/payments', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.payments);
 });
 
-app.post('/api/payments', (req: Request, res: Response) => {
+app.post('/api/payments', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const paymentNumber = req.body.paymentNumber || generateSequentialCode('PAY', db.payments.length);
 
@@ -1107,7 +1302,7 @@ app.post('/api/payments', (req: Request, res: Response) => {
   res.status(201).json({ payment: newPayment, updatedInvoice: invoice });
 });
 
-app.delete('/api/payments/:id', (req: Request, res: Response) => {
+app.delete('/api/payments/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const payment = db.payments.find((p) => p.id === id);
@@ -1137,12 +1332,12 @@ app.delete('/api/payments/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // CRM Sales Leads & Communications Hub
 // ----------------------------------------------------
-app.get('/api/leads', (_req: Request, res: Response) => {
+app.get('/api/leads', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.leads);
 });
 
-app.post('/api/leads', (req: Request, res: Response) => {
+app.post('/api/leads', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const newLead: Lead = {
     id: 'lead_' + Date.now(),
@@ -1164,7 +1359,7 @@ app.post('/api/leads', (req: Request, res: Response) => {
   res.status(201).json(newLead);
 });
 
-app.put('/api/leads/:id', (req: Request, res: Response) => {
+app.put('/api/leads/:id', requireAuth, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.leads.findIndex((l) => l.id === id);
@@ -1175,7 +1370,7 @@ app.put('/api/leads/:id', (req: Request, res: Response) => {
   res.json(db.leads[index]);
 });
 
-app.delete('/api/leads/:id', (req: Request, res: Response) => {
+app.delete('/api/leads/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.leads = db.leads.filter((l) => l.id !== id);
@@ -1183,12 +1378,12 @@ app.delete('/api/leads/:id', (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-app.get('/api/communications', (_req: Request, res: Response) => {
+app.get('/api/communications', requireAuth, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.communications);
 });
 
-app.post('/api/communications', (req: Request, res: Response) => {
+app.post('/api/communications', requireAuth, (req: Request, res: Response) => {
   const db = getDatabase();
   const newComm: CommunicationLog = {
     id: 'comm_' + Date.now(),
@@ -1211,29 +1406,37 @@ app.post('/api/communications', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Database Explorer, Backup & Portability Routes
 // ----------------------------------------------------
-app.get('/api/database/backup', (_req: Request, res: Response) => {
-  const db = getDatabase();
+app.get('/api/database/backup', requireAdmin, (_req: Request, res: Response) => {
+  const db = stripSensitiveFromDb(getDatabase());
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', `attachment; filename=ApexERP_Backup_${new Date().toISOString().split('T')[0]}.json`);
   res.send(JSON.stringify(db, null, 2));
 });
 
-app.post('/api/database/restore', (req: Request, res: Response) => {
+app.post('/api/database/restore', requireAdmin, (req: Request, res: Response) => {
   try {
     const importedDb = req.body as ERPDatabase;
     if (!importedDb || !importedDb.company || !Array.isArray(importedDb.users)) {
       return res.status(400).json({ error: 'Invalid ERP backup file structure.' });
     }
-    saveDatabase(importedDb);
+    const current = getDatabase();
+    // Preserve server-side hashed passwords when restoring sanitized backups
+    const mergedUsers = importedDb.users.map((u) => {
+      const existing = current.users.find((cu) => cu.id === u.id || cu.email.toLowerCase() === (u.email || '').toLowerCase());
+      return {
+        ...u,
+        password: u.password && u.password.startsWith('scrypt$') ? u.password : existing?.password || '',
+      };
+    });
+    saveDatabase({ ...importedDb, users: mergedUsers });
     res.json({ success: true, message: 'Database successfully restored.' });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to restore database: ' + err.message });
   }
 });
 
-app.post('/api/database/purge', (_req: Request, res: Response) => {
+app.post('/api/database/purge', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
-  // Clean wipe all fake and dummy data completely
   db.users = (db.users || []).filter((u) => u.role === 'super_admin' || u.email.toLowerCase() === 'admin@savoure.co.za');
   db.customers = [];
   db.products = [];
@@ -1264,7 +1467,7 @@ app.post('/api/database/purge', (_req: Request, res: Response) => {
   res.json({ success: true, message: 'All fake and transactional records purged successfully.' });
 });
 
-app.get('/api/database/collections', (_req: Request, res: Response) => {
+app.get('/api/database/collections', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json({
     counts: {
@@ -1282,7 +1485,7 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
     },
     raw: {
       users: db.users.map(({ password: _, ...u }) => u),
-      company: db.company,
+      company: stripSensitiveFromCompany(db.company),
       customers: db.customers,
       products: db.products,
       invoices: db.invoices,
@@ -1297,20 +1500,37 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
   });
 });
 
-// Full state sync for multi-device instant sync
-app.get('/api/sync', (_req: Request, res: Response) => {
-  const db = getDatabase();
+// Full state sync for multi-device instant sync (Authenticated Only; secrets stripped)
+app.get('/api/sync', requireAuth, (_req: Request, res: Response) => {
+  const db = stripSensitiveFromDb(getDatabase());
   res.json(db);
 });
 
-app.post('/api/sync', (req: Request, res: Response) => {
+app.post('/api/sync', requireAuth, (req: Request, res: Response) => {
   try {
     const payload = req.body;
+    const authUser = (req as any).authUser as User;
     if (payload && typeof payload === 'object') {
       const current = getDatabase();
+      const safePayload = { ...payload };
+      // Only super_admin may update user accounts, and never wipe server password hashes
+      if (authUser.role !== 'super_admin') {
+        delete safePayload.users;
+      } else if (Array.isArray(safePayload.users)) {
+        safePayload.users = safePayload.users.map((u: User) => {
+          const existing = current.users.find((cu) => cu.id === u.id || cu.email.toLowerCase() === (u.email || '').toLowerCase());
+          const nextPass =
+            u.password && u.password.startsWith('scrypt$')
+              ? u.password
+              : u.password && u.password.trim()
+                ? hashPassword(u.password.trim())
+                : existing?.password || '';
+          return { ...u, password: nextPass };
+        });
+      }
       const updated = {
         ...current,
-        ...payload,
+        ...safePayload,
         lastUpdated: new Date().toISOString()
       };
       saveDatabase(updated);
@@ -1328,7 +1548,7 @@ const registeredDeviceTokens = new Map<string, { token: string; userId?: string;
 const orderNotificationsHistory: Array<{ id: string; orderId: string; orderNumber: string; merchantName: string; total: number; title: string; body: string; timestamp: string }> = [];
 
 // FCM Token Registration Endpoint
-app.post('/api/fcm/register-token', (req: Request, res: Response) => {
+app.post('/api/fcm/register-token', requireAuth, (req: Request, res: Response) => {
   try {
     const { token, userId, isMobile } = req.body;
     if (!token) {
@@ -1336,7 +1556,7 @@ app.post('/api/fcm/register-token', (req: Request, res: Response) => {
     }
     registeredDeviceTokens.set(token, {
       token,
-      userId: userId || 'anonymous',
+      userId: userId || (req as any).authUser?.id || 'authenticated',
       isMobile: Boolean(isMobile),
       timestamp: new Date().toISOString(),
     });
@@ -1348,7 +1568,7 @@ app.post('/api/fcm/register-token', (req: Request, res: Response) => {
 });
 
 // FCM Order Notification Broadcast Endpoint
-app.post('/api/fcm/send-order-notification', (req: Request, res: Response) => {
+app.post('/api/fcm/send-order-notification', requireAuth, (req: Request, res: Response) => {
   try {
     const { orderId, orderNumber, merchantName, total, title, body } = req.body;
     const notificationItem = {
@@ -1372,7 +1592,7 @@ app.post('/api/fcm/send-order-notification', (req: Request, res: Response) => {
 });
 
 // Retrieve Order Push Notifications
-app.get('/api/fcm/notifications', (_req: Request, res: Response) => {
+app.get('/api/fcm/notifications', requireAuth, (_req: Request, res: Response) => {
   res.json({ notifications: orderNotificationsHistory });
 });
 
@@ -1425,21 +1645,25 @@ function resolveNews24UrlAndSection(rawUrl: string): { url: string; section: str
     }
   } catch {}
 
+  let safeUrl = 'https://www.news24.com/';
   let section = 'News24';
   try {
     const u = new URL(cleanUrl);
-    if (u.hostname.includes('news24.com')) {
-      const seg = u.pathname.split('/').filter(Boolean)[0]?.toLowerCase() || '';
-      if (seg === 'fin24') section = 'Fin24';
-      else if (seg === 'sport') section = 'Sport24';
-      else if (seg === 'politics') section = 'Politics';
-      else if (seg === 'southafrica' || seg === 'news') section = 'South Africa';
-      else if (seg === 'business') section = 'Business';
-      else if (seg === 'life' || seg === 'citypress') section = 'Lifestyle';
+    if (u.protocol === 'https:' || u.protocol === 'http:') {
+      safeUrl = u.toString();
+      if (u.hostname.includes('news24.com')) {
+        const seg = u.pathname.split('/').filter(Boolean)[0]?.toLowerCase() || '';
+        if (seg === 'fin24') section = 'Fin24';
+        else if (seg === 'sport') section = 'Sport24';
+        else if (seg === 'politics') section = 'Politics';
+        else if (seg === 'southafrica' || seg === 'news') section = 'South Africa';
+        else if (seg === 'business') section = 'Business';
+        else if (seg === 'life' || seg === 'citypress') section = 'Lifestyle';
+      }
     }
   } catch {}
 
-  return { url: cleanUrl, section };
+  return { url: safeUrl, section };
 }
 
 function cleanNews24Summary(rawDesc: string, title: string): string {

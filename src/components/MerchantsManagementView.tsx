@@ -231,11 +231,16 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           ...(password.trim() ? { password: password.trim() } : {}),
         });
       } else {
+        if (password.trim().length < 6) {
+          setFormError('Please enter a password of at least 6 characters for the new merchant account.');
+          setFormLoading(false);
+          return;
+        }
         await createUser({
           name: name.trim(),
           email: email.trim().toLowerCase(),
           username: username.trim().toLowerCase() || undefined,
-          password: password.trim() || 'password123',
+          password: password.trim(),
           role: 'merchant',
           customerId: selectedCustomerId || undefined,
           customerName: linkedCust?.registeredName || undefined,

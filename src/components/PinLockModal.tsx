@@ -118,7 +118,7 @@ export const PinLockModal: React.FC = () => {
         </div>
 
         <div className="text-[11px] text-stone-400 pt-3 border-t border-stone-100">
-          Default Master PIN: <span className="font-mono text-[#391E0F] font-bold">{company.pinCode || '1234'}</span> (Update in Company Settings)
+          Enter your configured 4-digit security PIN (manageable in Company Settings).
         </div>
       </div>
     </div>

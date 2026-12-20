@@ -25,7 +25,7 @@ export const CLEAN_COMPANY: CompanySettings = {
   branchCode: '250655',
   swiftCode: 'FIRNZAJJ',
   defaultPaymentTerms: 'Strictly 30 days from invoice date. Please use your invoice number as EFT payment reference.',
-  pinCode: '1234',
+  pinCode: '',
   logoUrl: '/images/savoure/savoure-logo.png',
 };
 
@@ -33,7 +33,8 @@ export const MASTER_ADMIN_USER: User = {
   id: 'usr_master_savoure',
   name: 'Master Admin',
   email: 'admin@savoure.co.za',
-  password: 'Shazia',
+  username: 'admin',
+  password: '',
   role: 'super_admin',
   permissions: {
     manageUsers: true,
@@ -108,7 +109,7 @@ export function getDatabase(): ERPDatabase {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as ERPDatabase;
 
-    // Guarantee that Master Admin admin@savoure.co.za / Shazia always exists and is active
+    // Guarantee that the Master Admin account record exists and is active (password set via ADMIN_PASSCODE or first-time setup)
     let modified = false;
     if (!Array.isArray(parsed.users)) {
       parsed.users = [];
@@ -134,15 +135,11 @@ export function getDatabase(): ERPDatabase {
     if (masterIndex === -1) {
       parsed.users.unshift({ ...MASTER_ADMIN_USER });
       modified = true;
-    } else {
-      // Ensure password is Shazia and permissions are super admin
-      if (parsed.users[masterIndex].password !== 'Shazia' || parsed.users[masterIndex].status !== 'active') {
-        parsed.users[masterIndex].password = 'Shazia';
-        parsed.users[masterIndex].status = 'active';
-        parsed.users[masterIndex].role = 'super_admin';
-        parsed.users[masterIndex].permissions = { ...MASTER_ADMIN_USER.permissions };
-        modified = true;
-      }
+    } else if (parsed.users[masterIndex].status !== 'active' || parsed.users[masterIndex].role !== 'super_admin') {
+      parsed.users[masterIndex].status = 'active';
+      parsed.users[masterIndex].role = 'super_admin';
+      parsed.users[masterIndex].permissions = { ...MASTER_ADMIN_USER.permissions };
+      modified = true;
     }
 
     if (modified) {

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useERP } from '../context/ERPContext';
+import { getInMemoryAuthToken } from '../lib/authToken';
 import { ERPDatabase } from '../types/erp';
 import { db } from '../lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -99,7 +100,10 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
     }
 
     try {
-      const res = await fetch('/api/sync');
+      const token = getInMemoryAuthToken();
+      const res = await fetch('/api/sync', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       if (res.ok) {
         const srv = (await res.json()) as ERPDatabase;
         if (srv?.company && srv.company.accountNumber && srv.company.accountNumber !== '62983104821') {
