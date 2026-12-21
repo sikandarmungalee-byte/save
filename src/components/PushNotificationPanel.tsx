@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   BellOff,
@@ -663,40 +664,58 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
   userName,
   userEmail,
 }) => {
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
-  return (
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={audience === 'admin' ? 'Admin Push Notification Center' : 'Merchant Push Alerts'}
+      className="fixed inset-0 z-[100] bg-white sm:bg-black/60 sm:backdrop-blur-xs flex items-stretch sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-2xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl border border-stone-200 relative overflow-hidden"
+        className="w-full h-[100dvh] sm:h-auto sm:max-w-2xl sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-2xl bg-white sm:shadow-2xl sm:border sm:border-stone-200 relative overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Subtle drag handle bar on phone */}
-        <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-white shrink-0">
-          <div className="w-10 h-1 rounded-full bg-stone-300" />
-        </div>
-
-        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs px-4 sm:px-5 py-3 sm:py-3.5 border-b border-stone-200 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <Bell className="w-4 h-4 text-[#CC8468] shrink-0" />
-            <span className="font-serif font-bold text-sm text-[#2B150A] truncate">
+        {/* Fixed Modal Header with iPhone Safe-Area Top Inset */}
+        <div className="bg-white border-b border-stone-200 px-4 sm:px-5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:py-3.5 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#391E0F] text-[#DE9E74] flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <span className="font-serif font-bold text-base sm:text-sm text-[#2B150A] truncate">
               {audience === 'admin' ? 'Admin Push Notification Center' : 'Merchant Push Alerts'}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 sm:p-1.5 rounded-lg text-stone-500 hover:text-[#2B150A] hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1.5 rounded-xl bg-stone-100 sm:bg-transparent text-[#2B150A] sm:text-stone-500 hover:text-[#2B150A] hover:bg-stone-200 sm:hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             aria-label="Close push notification settings"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
-        <div className="p-3.5 sm:p-5 overflow-y-auto overscroll-contain flex-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        {/* Full-Height Smooth Scrollable Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 pb-[calc(2rem+env(safe-area-inset-bottom))]">
           <PushNotificationPanel
             audience={audience}
             userId={userId}
@@ -706,6 +725,7 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
           />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
