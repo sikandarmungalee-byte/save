@@ -15,6 +15,7 @@ import {
   RefreshCw,
   X,
   Lock,
+  Clock,
 } from 'lucide-react';
 import {
   PushAudience,
@@ -24,6 +25,7 @@ import {
   detectPushEnvironment,
   getOrCreateDeviceId,
   registerDeviceForPush,
+  syncExistingPushSubscription,
   unregisterDeviceForPush,
   fetchPushStatus,
   savePushPreferences,
@@ -131,6 +133,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [registering, setRegistering] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [countdownSec, setCountdownSec] = useState<number>(0);
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
   const [includeAllAdminDevices, setIncludeAllAdminDevices] = useState(true);
   const [feedback, setFeedback] = useState<{
@@ -146,8 +149,23 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     if (!userId) return;
     setLoading(true);
     try {
-      setEnv(detectPushEnvironment());
+      const currentEnv = detectPushEnvironment();
+      setEnv(currentEnv);
       const data = await fetchPushStatus({ userId, audience });
+      // Auto-heal: if OS permission is already granted but this device is missing from server, silently re-sync
+      if (currentEnv.supportsPush && currentEnv.permission === 'granted' && !data.isCurrentDeviceRegistered) {
+        const resync = await syncExistingPushSubscription({
+          userId,
+          userName,
+          userEmail,
+          audience,
+        });
+        if (resync.synced) {
+          const refreshed = await fetchPushStatus({ userId, audience });
+          setStatus(refreshed);
+          return;
+        }
+      }
       setStatus(data);
     } catch (err: any) {
       setFeedback({
@@ -157,11 +175,17 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [userId, audience]);
+  }, [userId, userName, userEmail, audience]);
 
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
+
+  useEffect(() => {
+    if (countdownSec <= 0) return;
+    const t = window.setTimeout(() => setCountdownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [countdownSec]);
 
   const handleEnableDevice = async () => {
     setRegistering(true);
@@ -240,16 +264,19 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     }
   };
 
-  const handleSendTestPush = async () => {
+  const handleSendTestPush = async (delaySeconds = 0) => {
     setTesting(true);
     setFeedback(null);
     try {
       const res =
         audience === 'admin'
-          ? await sendAdminTestPush({ userId, includeAllAdminDevices })
-          : await sendClientTestPush({ userId });
+          ? await sendAdminTestPush({ userId, includeAllAdminDevices, delaySeconds })
+          : await sendClientTestPush({ userId, delaySeconds });
 
       if (res.ok) {
+        if (delaySeconds > 0) {
+          setCountdownSec(delaySeconds);
+        }
         setFeedback({
           type: 'success',
           text:
@@ -270,7 +297,9 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           details: res.errors,
         });
       }
-      await loadStatus();
+      if (delaySeconds === 0) {
+        await loadStatus();
+      }
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -517,21 +546,58 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleSendTestPush}
-          disabled={testing || devicesToShow.length === 0}
-          className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 min-h-[46px] sm:min-h-0 rounded-xl bg-[#CC8468] hover:bg-[#b86643] active:scale-[0.99] text-white text-xs font-extrabold tracking-wide uppercase shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>
-            {testing
-              ? 'Sending Real Push...'
-              : audience === 'admin'
-                ? 'TEST PUSH NOTIFICATION'
-                : 'TEST MY PUSH ALERTS'}
-          </span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => handleSendTestPush(0)}
+            disabled={testing || devicesToShow.length === 0}
+            className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 min-h-[46px] sm:min-h-0 rounded-xl bg-[#CC8468] hover:bg-[#b86643] active:scale-[0.99] text-white text-xs font-extrabold tracking-wide uppercase shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>
+              {testing
+                ? 'Sending Real Push...'
+                : audience === 'admin'
+                  ? 'TEST PUSH NOTIFICATION'
+                  : 'TEST MY PUSH ALERTS'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSendTestPush(10)}
+            disabled={testing || countdownSec > 0 || devicesToShow.length === 0}
+            className={`w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-3 sm:py-2.5 min-h-[46px] sm:min-h-0 rounded-xl border text-xs font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              isDark
+                ? 'border-[#C98A5B]/50 text-[#F6E4D8] hover:bg-white/5'
+                : 'border-[#391E0F]/25 bg-white text-[#2B150A] hover:bg-stone-50'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5 text-[#CC8468]" />
+            <span>
+              {countdownSec > 0
+                ? `Lock phone now (${countdownSec}s)`
+                : '10s Close-App Test'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Closed-App Delivery Guidance (iPhone & Android) */}
+      <div className={`p-3.5 rounded-xl border text-[11px] leading-relaxed space-y-1.5 ${subCardBg} ${mutedText}`}>
+        <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-[#2B150A]'}`}>
+          Getting alerts when the app is closed or phone is locked:
+        </div>
+        <p>
+          <strong>iPhone:</strong> Open <strong>Settings → Notifications → Savouré ERP</strong> and make sure{' '}
+          <strong>Allow Notifications</strong>, <strong>Lock Screen</strong>, <strong>Notification Centre</strong>, and{' '}
+          <strong>Banners</strong> are turned ON (and Focus / Do Not Disturb is off). Also tap{' '}
+          <strong>Refresh This Device</strong> once after any update.
+        </p>
+        <p>
+          <strong>Android:</strong> Ensure Chrome / Browser notifications are allowed and Battery Saver is not restricting background activity. Use{' '}
+          <strong>10s Close-App Test</strong> above, then immediately close the app and lock your screen to verify.
+        </p>
       </div>
 
       {/* Configurable Event Preferences */}

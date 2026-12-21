@@ -41,6 +41,7 @@ import { CompactTopNav } from './components/dashboard/CompactTopNav';
 import { SubcategoryNavigationStrip } from './components/dashboard/SubcategoryNavigationStrip';
 import { UniversalInstallModal } from './components/UniversalInstallModal';
 import { AdminLiveNewsFooter } from './components/dashboard/AdminLiveNewsFooter';
+import { syncExistingPushSubscription } from './lib/pushClient';
 
 interface MainLayoutProps {
   onGoToWebsite?: () => void;
@@ -81,6 +82,23 @@ const MainLayout: React.FC<MainLayoutProps> = ({
     invoiceId?: string;
     merchantOrderId?: string;
   } | null>(null);
+
+  // Automatically re-sync existing granted push subscription on app open & clear Home Screen badge
+  useEffect(() => {
+    try {
+      if (typeof navigator !== 'undefined' && typeof (navigator as any).clearAppBadge === 'function') {
+        void (navigator as any).clearAppBadge().catch(() => {});
+      }
+    } catch {}
+
+    if (!currentUser || currentUser.role === 'merchant') return;
+    void syncExistingPushSubscription({
+      userId: currentUser.id,
+      userName: currentUser.name,
+      userEmail: currentUser.email,
+      audience: 'admin',
+    });
+  }, [currentUser?.id, currentUser?.role, currentUser?.name, currentUser?.email]);
 
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 

@@ -395,6 +395,96 @@ export async function registerDeviceForPush(params: {
   }
 }
 
+/**
+ * Silently verifies & re-syncs this device's Web Push subscription with the server
+ * whenever notification permission is ALREADY granted. Never prompts the user.
+ * Automatically heals dropped registrations after container restarts or OS token rotation.
+ */
+export async function syncExistingPushSubscription(params: {
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+}): Promise<{ synced: boolean }> {
+  try {
+    if (!params.userId) return { synced: false };
+    const env = detectPushEnvironment();
+    if (!env.supportsPush || env.permission !== 'granted') {
+      return { synced: false };
+    }
+
+    const keyRes = await fetch(`/api/push/vapid-public-key?t=${Date.now()}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const parsedKey = await safeJsonResponse<{ publicKey?: string }>(keyRes);
+    if (!parsedKey.ok || !parsedKey.data?.publicKey) {
+      return { synced: false };
+    }
+
+    const registration = await ensurePushServiceWorker();
+    const applicationServerKey = urlBase64ToUint8Array(parsedKey.data.publicKey);
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      try {
+        const existingKey = subscription.options?.applicationServerKey;
+        if (existingKey) {
+          const existingBytes = new Uint8Array(existingKey);
+          const sameKey =
+            existingBytes.length === applicationServerKey.length &&
+            existingBytes.every((b, idx) => b === applicationServerKey[idx]);
+          if (!sameKey) {
+            await subscription.unsubscribe().catch(() => {});
+            subscription = null;
+          }
+        }
+      } catch {
+        // Keep existing subscription if browser restricts options inspection
+      }
+    }
+
+    if (!subscription) {
+      // Permission is already granted — silently re-create subscription
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey as BufferSource,
+      });
+    }
+
+    const subJson = subscription.toJSON();
+    if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+      return { synced: false };
+    }
+
+    const deviceId = getOrCreateDeviceId();
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: params.userId,
+        userName: params.userName,
+        userEmail: params.userEmail,
+        audience: params.audience,
+        deviceId,
+        deviceLabel: env.deviceLabel,
+        platform: env.platform,
+        isMobile: env.isMobile,
+        isStandalone: env.isStandalone,
+        subscription: {
+          endpoint: subJson.endpoint,
+          expirationTime: subJson.expirationTime ?? null,
+          keys: subJson.keys,
+        },
+      }),
+    });
+    return { synced: saveRes.ok };
+  } catch {
+    return { synced: false };
+  }
+}
+
 export async function unregisterDeviceForPush(params: {
   userId: string;
   audience: PushAudience;
@@ -478,8 +568,11 @@ export async function savePushPreferences(params: {
 export async function sendAdminTestPush(params: {
   userId: string;
   includeAllAdminDevices?: boolean;
+  delaySeconds?: number;
 }): Promise<{
   ok: boolean;
+  scheduled?: boolean;
+  delaySeconds?: number;
   sent: number;
   failed: number;
   pruned: number;
@@ -498,6 +591,8 @@ export async function sendAdminTestPush(params: {
   const data = parsed.data || {};
   return {
     ok: Boolean(parsed.ok && data?.ok),
+    scheduled: Boolean(data?.scheduled),
+    delaySeconds: typeof data?.delaySeconds === 'number' ? data.delaySeconds : undefined,
     sent: Number(data?.sent || 0),
     failed: Number(data?.failed || 0),
     pruned: Number(data?.pruned || 0),
@@ -510,8 +605,11 @@ export async function sendAdminTestPush(params: {
 
 export async function sendClientTestPush(params: {
   userId: string;
+  delaySeconds?: number;
 }): Promise<{
   ok: boolean;
+  scheduled?: boolean;
+  delaySeconds?: number;
   sent: number;
   failed: number;
   pruned: number;
@@ -530,6 +628,8 @@ export async function sendClientTestPush(params: {
   const data = parsed.data || {};
   return {
     ok: Boolean(parsed.ok && data?.ok),
+    scheduled: Boolean(data?.scheduled),
+    delaySeconds: typeof data?.delaySeconds === 'number' ? data.delaySeconds : undefined,
     sent: Number(data?.sent || 0),
     failed: Number(data?.failed || 0),
     pruned: Number(data?.pruned || 0),

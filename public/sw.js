@@ -3,7 +3,7 @@
 // Offline Caching, Network-First Sync, and Standalone App Gateway
 // ============================================================================
 
-const CACHE_VERSION = 'savoure-erp-v1.5.0';
+const CACHE_VERSION = 'savoure-erp-v1.6.0';
 const STATIC_CACHE_NAME = `static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE_NAME = `dynamic-${CACHE_VERSION}`;
 
@@ -132,14 +132,26 @@ self.addEventListener('fetch', (event) => {
 
 // ============================================================================
 // REAL DEVICE WEB PUSH HANDLER (Android Chrome, iPhone Home Screen Safari, Desktop)
-// Works in background and when browser/app is closed
+// Works in background and when browser/app is completely closed
 // ============================================================================
+function swUrlBase64ToUint8Array(base64String) {
+  const clean = String(base64String || '').trim();
+  const padding = '='.repeat((4 - (clean.length % 4)) % 4);
+  const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Savouré Alert',
     body: 'You have a new update in Savouré.',
     url: '/?view=admin&module=dashboard',
-    tag: 'savoure-push',
+    tag: `savoure-push-${Date.now()}`,
     icon: '/icons/icon-192x192.png',
     badge: '/icons/icon-192x192.png',
     eventType: 'message',
@@ -150,42 +162,116 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const parsed = event.data.json();
-      payload = { ...payload, ...parsed };
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
     } catch {
       try {
-        payload.body = event.data.text() || payload.body;
+        const text = event.data.text();
+        if (text) payload.body = text;
       } catch {}
     }
   }
 
-  const options = {
+  const notificationData = {
+    url: payload.url || '/',
+    eventType: payload.eventType || 'message',
+    audience: payload.audience || 'admin',
+    ...(payload.data || {}),
+  };
+
+  // Safe, cross-platform NotificationOptions compatible with iOS Safari 16.4+ & Android Chrome
+  const richOptions = {
     body: payload.body,
     icon: payload.icon || '/icons/icon-192x192.png',
     badge: payload.badge || '/icons/icon-192x192.png',
     tag: payload.tag || `savoure-${payload.audience || 'app'}-${Date.now()}`,
-    renotify: true,
-    vibrate: [200, 100, 200],
-    requireInteraction: payload.eventType === 'system_error' || payload.eventType === 'payment_failed',
-    data: {
-      url: payload.url || '/',
-      eventType: payload.eventType || 'message',
-      audience: payload.audience || 'admin',
-      ...(payload.data || {}),
-    },
+    data: notificationData,
   };
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, options).then(() => {
-      // Also notify any open tabs so they can optionally play an audio chime or refresh
-      return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-        for (const client of windowClients) {
+  // CRITICAL FOR iOS: Always resolve showNotification cleanly so WebKit never penalizes or revokes the subscription
+  const showPromise = (async () => {
+    try {
+      await self.registration.showNotification(payload.title || 'Savouré Alert', richOptions);
+    } catch {
+      // Fallback to minimal options if an OS rejects optional fields
+      try {
+        await self.registration.showNotification(payload.title || 'Savouré Alert', {
+          body: payload.body || 'New Savouré notification',
+          data: notificationData,
+        });
+      } catch {}
+    }
+
+    // Set Home Screen icon badge dot on iOS 16.4+ / Android / Desktop when supported
+    try {
+      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+        await self.navigator.setAppBadge(1);
+      }
+    } catch {}
+
+    // Notify any currently open app windows (silently ignored when app is closed)
+    try {
+      const windowClients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      for (const client of windowClients) {
+        try {
           client.postMessage({
             type: 'PUSH_RECEIVED',
             payload,
           });
+        } catch {}
+      }
+    } catch {}
+  })();
+
+  event.waitUntil(showPromise);
+});
+
+// Automatically re-subscribe if Apple APNs or Google FCM rotates the endpoint while the app is closed
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const oldEndpoint = event.oldSubscription ? event.oldSubscription.endpoint : undefined;
+        let newSub = event.newSubscription || null;
+
+        if (!newSub) {
+          const keyRes = await fetch(`/api/push/vapid-public-key?t=${Date.now()}`, {
+            cache: 'no-store',
+          });
+          if (!keyRes.ok) return;
+          const keyData = await keyRes.json();
+          if (!keyData || !keyData.publicKey) return;
+
+          const appServerKey = swUrlBase64ToUint8Array(keyData.publicKey);
+          newSub = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
         }
-      });
-    })
+
+        const subJson = newSub.toJSON();
+        if (!subJson || !subJson.endpoint || !subJson.keys) return;
+
+        await fetch('/api/push/resubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            oldEndpoint,
+            newSubscription: {
+              endpoint: subJson.endpoint,
+              expirationTime: subJson.expirationTime ?? null,
+              keys: subJson.keys,
+            },
+          }),
+        });
+      } catch (err) {
+        console.warn('[Service Worker] pushsubscriptionchange recovery notice:', err);
+      }
+    })()
   );
 });
 
@@ -201,23 +287,37 @@ self.addEventListener('notificationclick', (event) => {
   const fullTargetUrl = new URL(safePath, self.location.origin).href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      for (const client of windowClients) {
-        if (client.url.startsWith(self.location.origin)) {
-          client.postMessage({
-            type: 'PUSH_NAVIGATE',
-            url: safePath,
-            data: event.notification.data || {},
-          });
-          if ('focus' in client) {
-            return client.focus();
+    (async () => {
+      try {
+        if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+          await self.navigator.clearAppBadge();
+        }
+      } catch {}
+
+      try {
+        const windowClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        for (const client of windowClients) {
+          if (client.url.startsWith(self.location.origin)) {
+            try {
+              client.postMessage({
+                type: 'PUSH_NAVIGATE',
+                url: safePath,
+                data: event.notification.data || {},
+              });
+            } catch {}
+            if ('focus' in client) {
+              return client.focus();
+            }
           }
         }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(fullTargetUrl);
-      }
-    })
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(fullTargetUrl);
+        }
+      } catch {}
+    })()
   );
 });
 

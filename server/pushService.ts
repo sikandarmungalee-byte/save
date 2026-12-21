@@ -143,6 +143,161 @@ let activeStoreFile: string = IS_VERCEL
 
 let memoryStore: PushStoreFile | null = null;
 let vapidConfigured = false;
+let lastCloudSyncAt = 0;
+let cloudHydrated = false;
+let cloudSyncInFlight: Promise<void> | null = null;
+
+interface FirebaseAppletConfigLite {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+  apiKey?: string;
+}
+
+let cachedFirebaseConfig: FirebaseAppletConfigLite | null | undefined;
+
+function getFirebaseRestConfig(): FirebaseAppletConfigLite | null {
+  if (cachedFirebaseConfig !== undefined) return cachedFirebaseConfig;
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as FirebaseAppletConfigLite;
+      if (parsed?.projectId && parsed?.firestoreDatabaseId && parsed?.apiKey) {
+        cachedFirebaseConfig = parsed;
+        return cachedFirebaseConfig;
+      }
+    }
+  } catch {
+    // Ignore config load failure
+  }
+  cachedFirebaseConfig = null;
+  return null;
+}
+
+function getPushRegistryDocUrl(): string | null {
+  const cfg = getFirebaseRestConfig();
+  if (!cfg?.projectId || !cfg?.firestoreDatabaseId || !cfg?.apiKey) return null;
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/erp/push_registry?key=${encodeURIComponent(cfg.apiKey)}`;
+}
+
+async function persistPushStoreToCloud(store: PushStoreFile): Promise<void> {
+  const url = getPushRegistryDocUrl();
+  if (!url) return;
+  try {
+    // SECURITY: Never write VAPID privateKey to Firestore! Only persist device subscriptions, preferences & recent delivery logs.
+    const safePayload = {
+      vapidPublicKey: store.vapid.publicKey,
+      devices: store.devices.slice(0, 150),
+      preferences: store.preferences,
+      deliveryLog: store.deliveryLog.slice(0, 40),
+      updatedAt: new Date().toISOString(),
+    };
+    const body = {
+      fields: {
+        payloadJson: { stringValue: JSON.stringify(safePayload) },
+        vapidPublicKey: { stringValue: store.vapid.publicKey },
+        updatedAt: { stringValue: safePayload.updatedAt },
+      },
+    };
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      console.warn(`[PushService] Cloud registry save HTTP ${res.status}:`, txt.slice(0, 120));
+    }
+  } catch (err: any) {
+    console.warn('[PushService] Cloud registry save notice:', err?.message || err);
+  }
+}
+
+export async function ensurePushStoreSynced(force = false): Promise<PushStoreFile> {
+  const store = ensureStore();
+  const nowMs = Date.now();
+  const needsSync = force || !cloudHydrated || store.devices.length === 0 || nowMs - lastCloudSyncAt > 8000;
+  if (!needsSync) return store;
+
+  if (cloudSyncInFlight) {
+    await cloudSyncInFlight;
+    return ensureStore();
+  }
+
+  cloudSyncInFlight = (async () => {
+    const url = getPushRegistryDocUrl();
+    if (!url) {
+      cloudHydrated = true;
+      lastCloudSyncAt = Date.now();
+      return;
+    }
+    try {
+      const res = await fetch(url, { method: 'GET' });
+      if (res.status === 404) {
+        // First time creating registry in Firestore
+        cloudHydrated = true;
+        lastCloudSyncAt = Date.now();
+        if (store.devices.length > 0) {
+          void persistPushStoreToCloud(store);
+        }
+        return;
+      }
+      if (!res.ok) return;
+      const doc = (await res.json()) as any;
+      const rawPayload = doc?.fields?.payloadJson?.stringValue;
+      if (!rawPayload || typeof rawPayload !== 'string') {
+        cloudHydrated = true;
+        lastCloudSyncAt = Date.now();
+        return;
+      }
+      const parsed = JSON.parse(rawPayload) as {
+        devices?: StoredPushDevice[];
+        preferences?: Record<string, AdminPushPreferences | ClientPushPreferences>;
+        deliveryLog?: PushDeliveryRecord[];
+      };
+
+      const remoteDevices = Array.isArray(parsed.devices) ? parsed.devices : [];
+      if (remoteDevices.length > 0) {
+        const mergedByEndpoint = new Map<string, StoredPushDevice>();
+        for (const d of remoteDevices) {
+          if (d?.subscription?.endpoint) {
+            mergedByEndpoint.set(d.subscription.endpoint, d);
+          }
+        }
+        for (const localDev of store.devices) {
+          if (!localDev?.subscription?.endpoint) continue;
+          const existing = mergedByEndpoint.get(localDev.subscription.endpoint);
+          if (!existing || new Date(localDev.lastSeenAt || 0).getTime() >= new Date(existing.lastSeenAt || 0).getTime()) {
+            mergedByEndpoint.set(localDev.subscription.endpoint, localDev);
+          }
+        }
+        store.devices = Array.from(mergedByEndpoint.values()).sort(
+          (a, b) => new Date(b.lastSeenAt || 0).getTime() - new Date(a.lastSeenAt || 0).getTime()
+        );
+      }
+
+      if (parsed.preferences && typeof parsed.preferences === 'object') {
+        store.preferences = { ...parsed.preferences, ...store.preferences };
+      }
+
+      if (Array.isArray(parsed.deliveryLog) && parsed.deliveryLog.length > 0 && store.deliveryLog.length === 0) {
+        store.deliveryLog = parsed.deliveryLog.slice(0, 100);
+      }
+
+      saveStore(store, false);
+      cloudHydrated = true;
+      lastCloudSyncAt = Date.now();
+    } catch (err: any) {
+      console.warn('[PushService] Cloud registry sync notice:', err?.message || err);
+    }
+  })();
+
+  try {
+    await cloudSyncInFlight;
+  } finally {
+    cloudSyncInFlight = null;
+  }
+  return ensureStore();
+}
 
 function buildPrefKey(audience: PushAudience, userId: string): string {
   return `${audience}::${String(userId || '').trim().toLowerCase()}`;
@@ -206,7 +361,7 @@ function readStoreFromDisk(): PushStoreFile | null {
   return null;
 }
 
-function saveStore(store: PushStoreFile): void {
+function saveStore(store: PushStoreFile, syncCloud = true): void {
   memoryStore = store;
   const serialized = JSON.stringify(store, null, 2);
 
@@ -222,10 +377,14 @@ function saveStore(store: PushStoreFile): void {
       }
       fs.writeFileSync(filePath, serialized, 'utf-8');
       activeStoreFile = filePath;
-      return;
+      break;
     } catch (err) {
       console.warn(`[PushService] Could not persist push store to ${filePath}, trying fallback:`, (err as any)?.code || err);
     }
+  }
+
+  if (syncCloud) {
+    void persistPushStoreToCloud(store);
   }
 }
 
@@ -484,6 +643,31 @@ export function unregisterPushDevice(params: {
   return { removedCount };
 }
 
+export function resubscribePushEndpoint(params: {
+  oldEndpoint?: string;
+  newSubscription: WebPushSubscriptionPayload;
+}): { updated: boolean } {
+  const store = ensureStore();
+  const now = new Date().toISOString();
+  const oldEp = typeof params.oldEndpoint === 'string' ? params.oldEndpoint.trim() : '';
+
+  let idx = oldEp ? store.devices.findIndex((d) => d.subscription.endpoint === oldEp) : -1;
+  if (idx < 0) {
+    idx = store.devices.findIndex((d) => d.subscription.endpoint === params.newSubscription.endpoint);
+  }
+  if (idx < 0) {
+    return { updated: false };
+  }
+
+  store.devices[idx] = {
+    ...store.devices[idx],
+    subscription: params.newSubscription,
+    lastSeenAt: now,
+  };
+  saveStore(store);
+  return { updated: true };
+}
+
 export function getUserPushPreferences(
   audience: PushAudience,
   userId: string
@@ -514,6 +698,7 @@ export function updateUserPushPreferences(
       'client_request',
       'message',
       'new_order',
+      'staff_attendance',
       'system_error',
     ];
     for (const k of allowed) {
@@ -609,7 +794,7 @@ export interface DispatchPushResult {
 }
 
 export async function dispatchRealWebPush(params: DispatchPushParams): Promise<DispatchPushResult> {
-  const store = ensureStore();
+  const store = await ensurePushStoreSynced();
   const now = new Date().toISOString();
 
   // Strict audience isolation
@@ -648,11 +833,15 @@ export async function dispatchRealWebPush(params: DispatchPushParams): Promise<D
     });
   }
 
+  // Unique tag per push so iOS & Android always wake the screen and display the new banner
+  const baseTag = params.tag || `savoure-${params.audience}-${params.eventType}`;
+  const uniqueTag = `${baseTag}-${Date.now()}`;
+
   const payloadJson = JSON.stringify({
     title: params.title,
     body: params.body,
     url: params.url || '/',
-    tag: params.tag || `savoure-${params.audience}-${params.eventType}`,
+    tag: uniqueTag,
     eventType: params.eventType,
     audience: params.audience,
     icon: '/icons/icon-192x192.png',
@@ -670,8 +859,8 @@ export async function dispatchRealWebPush(params: DispatchPushParams): Promise<D
     candidates.map(async (device) => {
       try {
         await webpush.sendNotification(device.subscription, payloadJson, {
-          TTL: 60 * 60 * 12, // 12 hours delivery window for offline/asleep phones
-          urgency: params.eventType === 'system_error' || params.eventType === 'payment_failed' || params.eventType === 'new_order' ? 'high' : 'normal',
+          TTL: 60 * 60 * 24, // 24 hours delivery window for offline/asleep phones
+          urgency: 'high', // Required for Apple APNs & Android Doze to wake closed/locked devices immediately
         });
         sent += 1;
         device.lastSeenAt = now;

@@ -27,8 +27,10 @@ import {
 import {
   getPublicVapidConfig,
   validatePushSubscription,
+  ensurePushStoreSynced,
   registerPushDevice,
   unregisterPushDevice,
+  resubscribePushEndpoint,
   getPushStatusForUser,
   updateUserPushPreferences,
   dispatchRealWebPush,
@@ -1741,8 +1743,9 @@ app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
 });
 
 // Register or refresh a device push subscription for an authenticated Admin or Client user
-app.post('/api/push/subscribe', (req: Request, res: Response) => {
+app.post('/api/push/subscribe', async (req: Request, res: Response) => {
   try {
+    await ensurePushStoreSynced();
     const {
       userId,
       userName,
@@ -1789,9 +1792,29 @@ app.post('/api/push/subscribe', (req: Request, res: Response) => {
   }
 });
 
-// Remove a registered device push subscription
-app.post('/api/push/unsubscribe', (req: Request, res: Response) => {
+// Background Service Worker endpoint for pushsubscriptionchange (when iOS/Android rotates push token while app is closed)
+app.post('/api/push/resubscribe', async (req: Request, res: Response) => {
   try {
+    await ensurePushStoreSynced();
+    const { oldEndpoint, newSubscription } = req.body || {};
+    const validSub = validatePushSubscription(newSubscription);
+    if (!validSub) {
+      return res.status(400).json({ error: 'Invalid new subscription payload.' });
+    }
+    const result = resubscribePushEndpoint({
+      oldEndpoint: typeof oldEndpoint === 'string' ? oldEndpoint : undefined,
+      newSubscription: validSub,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to refresh push subscription.' });
+  }
+});
+
+// Remove a registered device push subscription
+app.post('/api/push/unsubscribe', async (req: Request, res: Response) => {
+  try {
+    await ensurePushStoreSynced();
     const { userId, audience, deviceId, recordId, endpoint, allowAnyAdminDevice } = req.body || {};
     if (audience !== 'admin' && audience !== 'client') {
       return res.status(400).json({ error: 'Invalid audience.' });
@@ -1816,8 +1839,9 @@ app.post('/api/push/unsubscribe', (req: Request, res: Response) => {
 });
 
 // Get device list, preferences, and delivery history for a user (isolated by audience)
-app.get('/api/push/status', (req: Request, res: Response) => {
+app.get('/api/push/status', async (req: Request, res: Response) => {
   try {
+    await ensurePushStoreSynced();
     const userId = String(req.query.userId || '').trim();
     const audience = String(req.query.audience || '').trim() as PushAudience;
     const currentDeviceId = String(req.query.deviceId || '').trim() || undefined;
@@ -1838,8 +1862,9 @@ app.get('/api/push/status', (req: Request, res: Response) => {
 });
 
 // Update per-user event preferences (Admin or Client)
-app.put('/api/push/preferences', (req: Request, res: Response) => {
+app.put('/api/push/preferences', async (req: Request, res: Response) => {
   try {
+    await ensurePushStoreSynced();
     const { userId, audience, preferences } = req.body || {};
     if (audience !== 'admin' && audience !== 'client') {
       return res.status(400).json({ error: 'Invalid audience.' });
@@ -1904,9 +1929,11 @@ app.post('/api/push/dispatch', async (req: Request, res: Response) => {
 });
 
 // REAL Admin Test Push Notification (no simulation — sends actual OS push via Web Push gateway)
+// Supports optional delaySeconds (0..30) so the owner can close/lock their phone and test background delivery
 app.post('/api/push/test-admin', async (req: Request, res: Response) => {
   try {
-    const { userId, includeAllAdminDevices } = req.body || {};
+    await ensurePushStoreSynced(true);
+    const { userId, includeAllAdminDevices, delaySeconds } = req.body || {};
     const access = verifyAudienceAccess(userId, 'admin');
     if (!access.ok) {
       return res.status(403).json({ error: access.error });
@@ -1929,17 +1956,46 @@ app.post('/api/push/test-admin', async (req: Request, res: Response) => {
       });
     }
 
-    const nowTime = new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const safeDelay = Math.max(0, Math.min(30, Math.round(Number(delaySeconds) || 0)));
+    if (safeDelay > 0) {
+      setTimeout(() => {
+        const saNow = getSouthAfricaTimestamp();
+        void dispatchRealWebPush({
+          audience: 'admin',
+          eventType: 'test',
+          title: 'Savouré Background Push Verified',
+          body: `Delivered while app closed at ${saNow.saTime} SAST. Tap to open Savouré ERP.`,
+          url: '/?view=admin&module=dashboard',
+          tag: `savoure-admin-bg-test`,
+          targetUserIds: targetIds,
+          bypassPreferences: true,
+          data: { isTest: true, backgroundTest: true, sentAt: saNow.iso },
+        });
+      }, safeDelay * 1000);
+
+      return res.json({
+        ok: true,
+        scheduled: true,
+        delaySeconds: safeDelay,
+        sent: candidateCount,
+        failed: 0,
+        pruned: 0,
+        totalTargeted: candidateCount,
+        message: `Background push scheduled in ${safeDelay}s for ${candidateCount} device${candidateCount === 1 ? '' : 's'}. Close the app or lock your phone now!`,
+      });
+    }
+
+    const saNow = getSouthAfricaTimestamp();
     const result = await dispatchRealWebPush({
       audience: 'admin',
       eventType: 'test',
       title: 'Savouré Admin — Real Push Verified',
-      body: `Live device push delivered at ${nowTime}. Tap to open your Savouré ERP dashboard.`,
+      body: `Live device push delivered at ${saNow.saTime} SAST. Tap to open your Savouré ERP dashboard.`,
       url: '/?view=admin&module=dashboard',
-      tag: `savoure-admin-test-${Date.now()}`,
+      tag: `savoure-admin-test`,
       targetUserIds: targetIds,
       bypassPreferences: true,
-      data: { isTest: true, sentAt: new Date().toISOString() },
+      data: { isTest: true, sentAt: saNow.iso },
     });
 
     return res.json({
@@ -1957,7 +2013,8 @@ app.post('/api/push/test-admin', async (req: Request, res: Response) => {
 // REAL Client Test Push Notification (strictly only to that client's registered devices)
 app.post('/api/push/test-client', async (req: Request, res: Response) => {
   try {
-    const { userId } = req.body || {};
+    await ensurePushStoreSynced(true);
+    const { userId, delaySeconds } = req.body || {};
     const access = verifyAudienceAccess(userId, 'client');
     if (!access.ok) {
       return res.status(403).json({ error: access.error });
@@ -1975,17 +2032,46 @@ app.post('/api/push/test-client', async (req: Request, res: Response) => {
       });
     }
 
-    const nowTime = new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const safeDelay = Math.max(0, Math.min(30, Math.round(Number(delaySeconds) || 0)));
+    if (safeDelay > 0) {
+      setTimeout(() => {
+        const saNow = getSouthAfricaTimestamp();
+        void dispatchRealWebPush({
+          audience: 'client',
+          eventType: 'test',
+          title: 'Savouré Background Push Verified',
+          body: `Delivered while app closed at ${saNow.saTime} SAST. Tap to view your orders.`,
+          url: '/?view=merchant&tab=my-orders',
+          tag: `savoure-client-bg-test`,
+          targetUserIds: [String(userId).trim()],
+          bypassPreferences: true,
+          data: { isTest: true, backgroundTest: true, sentAt: saNow.iso },
+        });
+      }, safeDelay * 1000);
+
+      return res.json({
+        ok: true,
+        scheduled: true,
+        delaySeconds: safeDelay,
+        sent: status.devices.length,
+        failed: 0,
+        pruned: 0,
+        totalTargeted: status.devices.length,
+        message: `Background push scheduled in ${safeDelay}s. Close the app or lock your phone now!`,
+      });
+    }
+
+    const saNow = getSouthAfricaTimestamp();
     const result = await dispatchRealWebPush({
       audience: 'client',
       eventType: 'test',
       title: 'Savouré Merchant — Push Alerts Active',
-      body: `Real device notification delivered at ${nowTime}. You will receive your order & invoice updates here.`,
+      body: `Real device notification delivered at ${saNow.saTime} SAST. You will receive your order & invoice updates here.`,
       url: '/?view=merchant&tab=my-orders',
-      tag: `savoure-client-test-${Date.now()}`,
+      tag: `savoure-client-test`,
       targetUserIds: [String(userId).trim()],
       bypassPreferences: true,
-      data: { isTest: true, sentAt: new Date().toISOString() },
+      data: { isTest: true, sentAt: saNow.iso },
     });
 
     return res.json({
