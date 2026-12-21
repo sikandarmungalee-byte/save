@@ -1,7 +1,7 @@
 {
   "vapid": {
-    "publicKey": "BLXRZXqfk2ZPsJ90rg3g109z9lp7z9JDotSMi8zASexYYT65zU7ExgNBADjgkkIokfUc3rUIZ5-YSSl44U6HpIo",
-    "privateKey": "RIiEaf9sdTVfjca1b3lC2_VPYn8ldJuVF8Aibik-f0I",
+    "publicKey": "BD8H7JVR-mvSGJvNBrcm2Ks45iHewSMbc9JyYH1WmFlJqD0DB8fCratwiR5kM9NPFZnUCZRVqYdkoHEGbrBswok",
+    "privateKey": "C9Y0jJI2jcTQIHjKBf_AAV-punaFjvflvbxnRCX7I0g",
     "subject": "mailto:info@savoure.co.za"
   },
   "devices": [],

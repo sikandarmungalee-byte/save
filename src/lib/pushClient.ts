@@ -203,13 +203,33 @@ export function detectPushEnvironment(): PushEnvironmentInfo {
   };
 }
 
+async function safeJsonResponse<T = any>(res: Response): Promise<{ ok: boolean; status: number; data: T | null; rawText: string }> {
+  const rawText = await res.text().catch(() => '');
+  let data: T | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as T;
+    } catch {
+      data = null;
+    }
+  }
+  return { ok: res.ok, status: res.status, data, rawText };
+}
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const clean = String(base64String || '').trim();
+  if (!clean || /[^A-Za-z0-9\-_=]/.test(clean)) {
+    throw new Error('Server returned an invalid push encryption key. Please refresh and try again.');
+  }
+  const padding = '='.repeat((4 - (clean.length % 4)) % 4);
+  const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; i += 1) {
     outputArray[i] = rawData.charCodeAt(i);
+  }
+  if (outputArray.length !== 65 || outputArray[0] !== 0x04) {
+    throw new Error('Server push key format is invalid for iPhone/Android Web Push. Please refresh and retry.');
   }
   return outputArray;
 }
@@ -224,7 +244,13 @@ async function ensurePushServiceWorker(): Promise<ServiceWorkerRegistration> {
   } else {
     await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   }
-  return await navigator.serviceWorker.ready;
+  const readyReg = await navigator.serviceWorker.ready;
+  if (!readyReg.pushManager) {
+    throw new Error(
+      'Push Manager is unavailable. On iPhone, make sure you opened Savouré from your Home Screen icon (iOS 16.4+).'
+    );
+  }
+  return readyReg;
 }
 
 export async function registerDeviceForPush(params: {
@@ -260,7 +286,7 @@ export async function registerDeviceForPush(params: {
   }
 
   try {
-    // Request permission explicitly on user gesture
+    // Request permission explicitly on user gesture (must run BEFORE any network fetch on iOS Safari)
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
       return {
@@ -273,14 +299,17 @@ export async function registerDeviceForPush(params: {
     }
 
     // Fetch public VAPID key from backend
-    const keyRes = await fetch('/api/push/vapid-public-key');
-    const keyData = await keyRes.json();
-    if (!keyRes.ok || !keyData?.publicKey) {
-      throw new Error(keyData?.error || 'Could not retrieve server VAPID public key.');
+    const keyRes = await fetch('/api/push/vapid-public-key', { credentials: 'same-origin' });
+    const parsedKey = await safeJsonResponse<{ publicKey?: string; error?: string }>(keyRes);
+    if (!parsedKey.ok || !parsedKey.data?.publicKey) {
+      throw new Error(
+        parsedKey.data?.error ||
+          `Could not retrieve server push key (HTTP ${parsedKey.status}). Please reload the app and try again.`
+      );
     }
 
     const registration = await ensurePushServiceWorker();
-    const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
+    const applicationServerKey = urlBase64ToUint8Array(parsedKey.data.publicKey);
 
     let subscription = await registration.pushManager.getSubscription();
     if (subscription) {
@@ -310,10 +339,15 @@ export async function registerDeviceForPush(params: {
     }
 
     const subJson = subscription.toJSON();
+    if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+      throw new Error('Your browser returned an incomplete push subscription. Please close and reopen the app and try again.');
+    }
+
     const deviceId = getOrCreateDeviceId();
 
     const saveRes = await fetch('/api/push/subscribe', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         userId: params.userId,
@@ -333,16 +367,24 @@ export async function registerDeviceForPush(params: {
       }),
     });
 
-    const saveData = await saveRes.json();
-    if (!saveRes.ok) {
-      throw new Error(saveData?.error || 'Failed to register device on server.');
+    const saveParsed = await safeJsonResponse<{ success?: boolean; error?: string }>(saveRes);
+    if (!saveParsed.ok) {
+      throw new Error(saveParsed.data?.error || `Failed to save device registration on server (HTTP ${saveParsed.status}).`);
     }
 
     return { ok: true, deviceLabel: env.deviceLabel };
   } catch (err: any) {
+    const rawMsg = err?.message || '';
+    if (/did not match the expected pattern/i.test(rawMsg)) {
+      return {
+        ok: false,
+        error:
+          'iPhone Safari rejected the push registration response. Please close the Home Screen app, reopen it, and tap Enable Push on This Device again.',
+      };
+    }
     return {
       ok: false,
-      error: err?.message || 'Failed to enable push notifications on this device.',
+      error: rawMsg || 'Failed to enable push notifications on this device.',
     };
   }
 }
@@ -370,6 +412,7 @@ export async function unregisterDeviceForPush(params: {
 
     const res = await fetch('/api/push/unsubscribe', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         userId: params.userId,
@@ -380,9 +423,9 @@ export async function unregisterDeviceForPush(params: {
         allowAnyAdminDevice: params.allowAnyAdminDevice,
       }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      return { ok: false, error: data?.error || 'Failed to remove device.' };
+    const parsed = await safeJsonResponse<{ error?: string }>(res);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.data?.error || 'Failed to remove device.' };
     }
     return { ok: true };
   } catch (err: any) {
@@ -400,12 +443,12 @@ export async function fetchPushStatus(params: {
     audience: params.audience,
     deviceId,
   });
-  const res = await fetch(`/api/push/status?${qs.toString()}`);
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || 'Failed to load push status.');
+  const res = await fetch(`/api/push/status?${qs.toString()}`, { credentials: 'same-origin' });
+  const parsed = await safeJsonResponse<PushStatusResponse & { error?: string }>(res);
+  if (!parsed.ok || !parsed.data) {
+    throw new Error(parsed.data?.error || `Failed to load push notification status (HTTP ${parsed.status}).`);
   }
-  return data as PushStatusResponse;
+  return parsed.data;
 }
 
 export async function savePushPreferences(params: {
@@ -415,14 +458,15 @@ export async function savePushPreferences(params: {
 }): Promise<AdminPushPreferences | ClientPushPreferences> {
   const res = await fetch('/api/push/preferences', {
     method: 'PUT',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || 'Failed to update notification preferences.');
+  const parsed = await safeJsonResponse<{ preferences?: AdminPushPreferences | ClientPushPreferences; error?: string }>(res);
+  if (!parsed.ok || !parsed.data?.preferences) {
+    throw new Error(parsed.data?.error || 'Failed to update notification preferences.');
   }
-  return data.preferences;
+  return parsed.data.preferences;
 }
 
 export async function sendAdminTestPush(params: {
@@ -440,18 +484,20 @@ export async function sendAdminTestPush(params: {
 }> {
   const res = await fetch('/api/push/test-admin', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = await res.json();
+  const parsed = await safeJsonResponse<any>(res);
+  const data = parsed.data || {};
   return {
-    ok: Boolean(res.ok && data?.ok),
+    ok: Boolean(parsed.ok && data?.ok),
     sent: Number(data?.sent || 0),
     failed: Number(data?.failed || 0),
     pruned: Number(data?.pruned || 0),
     totalTargeted: Number(data?.totalTargeted || 0),
     message: data?.message,
-    error: data?.error,
+    error: data?.error || (!parsed.ok ? `Test push failed (HTTP ${parsed.status}).` : undefined),
     errors: data?.errors,
   };
 }
@@ -470,18 +516,20 @@ export async function sendClientTestPush(params: {
 }> {
   const res = await fetch('/api/push/test-client', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = await res.json();
+  const parsed = await safeJsonResponse<any>(res);
+  const data = parsed.data || {};
   return {
-    ok: Boolean(res.ok && data?.ok),
+    ok: Boolean(parsed.ok && data?.ok),
     sent: Number(data?.sent || 0),
     failed: Number(data?.failed || 0),
     pruned: Number(data?.pruned || 0),
     totalTargeted: Number(data?.totalTargeted || 0),
     message: data?.message,
-    error: data?.error,
+    error: data?.error || (!parsed.ok ? `Test push failed (HTTP ${parsed.status}).` : undefined),
     errors: data?.errors,
   };
 }
@@ -500,6 +548,7 @@ export async function dispatchAppPushEvent(params: {
   try {
     await fetch('/api/push/dispatch', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });

@@ -141,6 +141,43 @@ function buildPrefKey(audience: PushAudience, userId: string): string {
   return `${audience}::${String(userId || '').trim().toLowerCase()}`;
 }
 
+function decodeBase64Url(input: string): Buffer | null {
+  try {
+    const clean = String(input || '').trim();
+    if (!clean || /[^A-Za-z0-9\-_=]/.test(clean)) return null;
+    const pad = '='.repeat((4 - (clean.length % 4)) % 4);
+    const b64 = (clean + pad).replace(/-/g, '+').replace(/_/g, '/');
+    return Buffer.from(b64, 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function isValidVapidPublicKey(key: string): boolean {
+  const buf = decodeBase64Url(key);
+  // Standard uncompressed P-256 public key is 65 bytes starting with 0x04
+  return Boolean(buf && buf.length === 65 && buf[0] === 0x04);
+}
+
+function isValidVapidPrivateKey(key: string): boolean {
+  const buf = decodeBase64Url(key);
+  return Boolean(buf && buf.length === 32);
+}
+
+function isValidVapidSubject(subject: string): boolean {
+  const clean = String(subject || '').trim();
+  if (!clean) return false;
+  if (clean.startsWith('mailto:')) {
+    return /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+  }
+  try {
+    const u = new URL(clean);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function ensureStore(): PushStoreFile {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -157,18 +194,30 @@ function ensureStore(): PushStoreFile {
     }
   }
 
-  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
-  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const envSubject = (process.env.VAPID_SUBJECT || 'mailto:info@savoure.co.za').trim();
+  const rawEnvPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const rawEnvPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const rawEnvSubject = (process.env.VAPID_SUBJECT || '').trim();
+
+  const hasValidEnvKeys = isValidVapidPublicKey(rawEnvPub) && isValidVapidPrivateKey(rawEnvPriv);
+  const resolvedSubject = isValidVapidSubject(rawEnvSubject) ? rawEnvSubject : 'mailto:info@savoure.co.za';
+
+  if ((rawEnvPub || rawEnvPriv) && !hasValidEnvKeys) {
+    console.warn('[PushService] Ignoring invalid VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY env values; using valid P-256 keypair.');
+  }
+  if (rawEnvSubject && !isValidVapidSubject(rawEnvSubject)) {
+    console.warn('[PushService] Ignoring invalid VAPID_SUBJECT env value; using mailto:info@savoure.co.za.');
+  }
 
   let changed = false;
   if (!store || typeof store !== 'object') {
-    const generated = envPub && envPriv ? { publicKey: envPub, privateKey: envPriv } : webpush.generateVAPIDKeys();
+    const generated = hasValidEnvKeys
+      ? { publicKey: rawEnvPub, privateKey: rawEnvPriv }
+      : webpush.generateVAPIDKeys();
     store = {
       vapid: {
         publicKey: generated.publicKey,
         privateKey: generated.privateKey,
-        subject: envSubject,
+        subject: resolvedSubject,
       },
       devices: [],
       preferences: {},
@@ -176,20 +225,35 @@ function ensureStore(): PushStoreFile {
     };
     changed = true;
   } else {
-    if (!store.vapid || !store.vapid.publicKey || !store.vapid.privateKey) {
-      const generated = envPub && envPriv ? { publicKey: envPub, privateKey: envPriv } : webpush.generateVAPIDKeys();
+    const storedValid =
+      store.vapid &&
+      isValidVapidPublicKey(store.vapid.publicKey) &&
+      isValidVapidPrivateKey(store.vapid.privateKey) &&
+      isValidVapidSubject(store.vapid.subject);
+
+    if (!storedValid) {
+      const generated = hasValidEnvKeys
+        ? { publicKey: rawEnvPub, privateKey: rawEnvPriv }
+        : webpush.generateVAPIDKeys();
       store.vapid = {
         publicKey: generated.publicKey,
         privateKey: generated.privateKey,
-        subject: envSubject,
+        subject: resolvedSubject,
       };
+      vapidConfigured = false;
       changed = true;
-    } else if (envPub && envPriv && (store.vapid.publicKey !== envPub || store.vapid.privateKey !== envPriv)) {
+    } else if (
+      hasValidEnvKeys &&
+      (store.vapid.publicKey !== rawEnvPub ||
+        store.vapid.privateKey !== rawEnvPriv ||
+        store.vapid.subject !== resolvedSubject)
+    ) {
       store.vapid = {
-        publicKey: envPub,
-        privateKey: envPriv,
-        subject: envSubject,
+        publicKey: rawEnvPub,
+        privateKey: rawEnvPriv,
+        subject: resolvedSubject,
       };
+      vapidConfigured = false;
       changed = true;
     }
     if (!Array.isArray(store.devices)) {
