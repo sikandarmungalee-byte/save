@@ -11,9 +11,19 @@ import type {
   Payment,
   Lead,
   CommunicationLog,
-  ERPDatabase
+  ERPDatabase,
+  AttendanceRecord,
+  StaffMember,
 } from '../src/types/erp.js';
 import { checkMerchantPortalAccess, normalizeMerchantSettings } from '../src/utils/merchantRules.js';
+import {
+  getSouthAfricaTimestamp,
+  getCurrentSouthAfricaMonth,
+  findStaffByEmployeeId,
+  splitRegularAndOvertime,
+  formatDurationHM,
+  buildMonthlyAttendanceReport,
+} from '../src/utils/southAfricaTime.js';
 import {
   getPublicVapidConfig,
   validatePushSubscription,
@@ -1319,9 +1329,28 @@ app.post('/api/sync', (req: Request, res: Response) => {
     const payload = req.body;
     if (payload && typeof payload === 'object') {
       const current = getDatabase();
+      // Merge attendanceRecords by ID (keeping latest updatedAt) so worker QR punches are never lost
+      let mergedAttendance = current.attendanceRecords || [];
+      if (Array.isArray(payload.attendanceRecords)) {
+        const byId = new Map<string, AttendanceRecord>();
+        for (const rec of current.attendanceRecords || []) {
+          if (rec?.id) byId.set(rec.id, rec);
+        }
+        for (const rec of payload.attendanceRecords as AttendanceRecord[]) {
+          if (!rec?.id) continue;
+          const existing = byId.get(rec.id);
+          if (!existing || new Date(rec.updatedAt || rec.createdAt || 0).getTime() >= new Date(existing.updatedAt || existing.createdAt || 0).getTime()) {
+            byId.set(rec.id, rec);
+          }
+        }
+        mergedAttendance = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.clockInIso).getTime() - new Date(a.clockInIso).getTime()
+        );
+      }
       const updated = {
         ...current,
         ...payload,
+        attendanceRecords: mergedAttendance,
         lastUpdated: new Date().toISOString()
       };
       saveDatabase(updated);
@@ -1331,6 +1360,335 @@ app.post('/api/sync', (req: Request, res: Response) => {
     }
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Sync write failed' });
+  }
+});
+
+// ----------------------------------------------------
+// Worker QR Clock-In / Clock-Out & Monthly Attendance Reports (South African Time - SAST)
+// ----------------------------------------------------
+app.get('/api/attendance', (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const saNow = getSouthAfricaTimestamp();
+    const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    let records = Array.isArray(db.attendanceRecords) ? [...db.attendanceRecords] : [];
+    if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+      records = records.filter((r) => (r.saMonth || r.saDate?.slice(0, 7)) === monthParam);
+    }
+    records.sort((a, b) => new Date(b.clockInIso).getTime() - new Date(a.clockInIso).getTime());
+    return res.json({
+      records,
+      saNow,
+      currentMonth: saNow.saMonth,
+      staffCount: (db.staff || []).length,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Unable to load attendance logs.' });
+  }
+});
+
+app.post('/api/attendance/lookup', (req: Request, res: Response) => {
+  try {
+    const { employeeId } = req.body || {};
+    const cleanId = String(employeeId || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Please enter your Employee ID.' });
+    }
+
+    const db = getDatabase();
+    const staffList = Array.isArray(db.staff) ? db.staff : [];
+    const matched = findStaffByEmployeeId(staffList, cleanId);
+    const saNow = getSouthAfricaTimestamp();
+
+    if (!matched) {
+      return res.json({
+        found: false,
+        saNow,
+        message: 'Employee ID not found on server directory.',
+      });
+    }
+
+    const records = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+    const activeShift =
+      records.find(
+        (r) =>
+          r.status === 'CLOCKED_IN' &&
+          (r.staffId === matched.id ||
+            r.employeeCode.toUpperCase() === matched.employeeCode.toUpperCase())
+      ) || null;
+
+    return res.json({
+      found: true,
+      saNow,
+      employee: {
+        id: matched.id,
+        employeeCode: matched.employeeCode,
+        name: matched.name,
+        role: matched.role,
+        department: matched.department || 'Production',
+        status: matched.status,
+      },
+      activeShift,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Employee lookup failed.' });
+  }
+});
+
+app.post('/api/attendance/clock', async (req: Request, res: Response) => {
+  try {
+    const { employeeId, action, note, staffFallback } = req.body || {};
+    const cleanId = String(employeeId || '').trim();
+    const cleanAction = action === 'out' ? 'out' : action === 'in' ? 'in' : null;
+
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Please enter your Employee ID to continue.' });
+    }
+    if (!cleanAction) {
+      return res.status(400).json({ error: 'Invalid clock action. Scan either the Clock-In or Clock-Out QR code.' });
+    }
+
+    const db = getDatabase();
+    if (!Array.isArray(db.staff)) db.staff = [];
+    if (!Array.isArray(db.attendanceRecords)) db.attendanceRecords = [];
+
+    let worker: StaffMember | undefined = findStaffByEmployeeId(db.staff, cleanId);
+
+    // Allow verified Firestore-synced worker profile if server JSON hasn't mirrored recent staff addition yet
+    if (!worker && staffFallback && typeof staffFallback === 'object' && staffFallback.id && staffFallback.employeeCode && staffFallback.name) {
+      const candidate: StaffMember = {
+        id: String(staffFallback.id),
+        employeeCode: String(staffFallback.employeeCode),
+        name: String(staffFallback.name),
+        role: String(staffFallback.role || 'Bakery Staff'),
+        department: String(staffFallback.department || 'Production'),
+        phone: String(staffFallback.phone || ''),
+        employmentType: staffFallback.employmentType || 'Full-time',
+        basicSalary: Number(staffFallback.basicSalary) || 0,
+        hourlyRate: Number(staffFallback.hourlyRate) || 0,
+        overtimeHourlyRate: Number(staffFallback.overtimeHourlyRate) || 0,
+        bankName: '',
+        accountHolder: '',
+        accountNumber: '',
+        branchCode: '',
+        startDate: getSouthAfricaTimestamp().saDate,
+        status: staffFallback.status || 'Active',
+      };
+      worker = candidate;
+    }
+
+    if (!worker) {
+      return res.status(404).json({
+        error: `Employee ID "${cleanId}" was not found. Please check your Employee ID (e.g. STF-001) or ask your manager.`,
+      });
+    }
+
+    if (worker.status === 'Terminated') {
+      return res.status(403).json({
+        error: `${worker.name} (${worker.employeeCode}) is marked as inactive/terminated and cannot clock in or out.`,
+      });
+    }
+
+    const saNow = getSouthAfricaTimestamp();
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 180) : '';
+    const deviceInfo = String(req.headers['user-agent'] || 'Mobile Browser').slice(0, 140);
+
+    // Find most recent open shift for this worker
+    const openShiftIdx = db.attendanceRecords.findIndex(
+      (r) =>
+        r.status === 'CLOCKED_IN' &&
+        (r.staffId === worker!.id ||
+          r.employeeCode.toUpperCase() === worker!.employeeCode.toUpperCase())
+    );
+
+    if (cleanAction === 'in') {
+      if (openShiftIdx !== -1) {
+        const existing = db.attendanceRecords[openShiftIdx];
+        return res.status(409).json({
+          error: `${worker.name} (${worker.employeeCode}) is already clocked in since ${existing.clockInSaTime.slice(0, 5)} SAST on ${existing.clockInSaDateDisplay}. Please scan the Clock-Out QR code when finishing your shift.`,
+          activeShift: existing,
+          saNow,
+        });
+      }
+
+      const newRecord: AttendanceRecord = {
+        id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        staffId: worker.id,
+        employeeCode: worker.employeeCode,
+        staffName: worker.name,
+        role: worker.role,
+        department: worker.department || 'Production',
+        saDate: saNow.saDate,
+        saMonth: saNow.saMonth,
+        clockInIso: saNow.iso,
+        clockInSaTime: saNow.saTime,
+        clockInSaDateDisplay: saNow.saDateDisplay,
+        status: 'CLOCKED_IN',
+        source: 'QR_CLOCK_IN',
+        clockInNote: cleanNote || undefined,
+        deviceInfo,
+        createdAt: saNow.iso,
+        updatedAt: saNow.iso,
+      };
+
+      db.attendanceRecords.unshift(newRecord);
+      saveDatabase(db);
+
+      // Immediately notify Owner's registered phone(s) via real OS Web Push
+      let pushResult = null;
+      try {
+        pushResult = await dispatchRealWebPush({
+          audience: 'admin',
+          eventType: 'staff_attendance',
+          title: `Clock In: ${worker.name} (${worker.employeeCode})`,
+          body: `${worker.department || worker.role} · ${saNow.saTimeShort} SAST · ${saNow.saDateDisplay}${cleanNote ? ` · ${cleanNote}` : ''}`,
+          url: '/?view=admin&module=attendance&sub=live-register',
+          tag: `savoure-clockin-${worker.employeeCode}-${saNow.saDate}`,
+          data: {
+            attendanceId: newRecord.id,
+            action: 'in',
+            employeeCode: worker.employeeCode,
+            saDate: saNow.saDate,
+            saTime: saNow.saTime,
+          },
+        });
+      } catch (pushErr) {
+        console.warn('[Attendance] Admin clock-in push warning:', pushErr);
+      }
+
+      return res.status(201).json({
+        success: true,
+        action: 'in',
+        record: newRecord,
+        saNow,
+        pushNotifiedDevices: pushResult?.sent || 0,
+      });
+    }
+
+    // CLOCK OUT
+    if (openShiftIdx === -1) {
+      return res.status(409).json({
+        error: `No active Clock-In found for ${worker.name} (${worker.employeeCode}). Please scan the Clock-In QR code first.`,
+        saNow,
+      });
+    }
+
+    const openShift = db.attendanceRecords[openShiftIdx];
+    const startMs = new Date(openShift.clockInIso).getTime();
+    const endMs = new Date(saNow.iso).getTime();
+    const durationMinutes = Math.max(1, Math.round((endMs - startMs) / 60000));
+    const { regularMinutes, overtimeMinutes } = splitRegularAndOvertime(durationMinutes);
+
+    const updatedRecord: AttendanceRecord = {
+      ...openShift,
+      clockOutIso: saNow.iso,
+      clockOutSaTime: saNow.saTime,
+      clockOutSaDateDisplay: saNow.saDateDisplay,
+      durationMinutes,
+      regularMinutes,
+      overtimeMinutes,
+      status: 'COMPLETED',
+      source: 'QR_CLOCK_OUT',
+      clockOutNote: cleanNote || undefined,
+      updatedAt: saNow.iso,
+    };
+
+    db.attendanceRecords[openShiftIdx] = updatedRecord;
+    saveDatabase(db);
+
+    let pushResult = null;
+    try {
+      const durationLabel = formatDurationHM(durationMinutes);
+      pushResult = await dispatchRealWebPush({
+        audience: 'admin',
+        eventType: 'staff_attendance',
+        title: `Clock Out: ${worker.name} (${worker.employeeCode})`,
+        body: `Clocked out at ${saNow.saTimeShort} SAST · Shift: ${durationLabel}${overtimeMinutes > 0 ? ` (${formatDurationHM(overtimeMinutes)} OT)` : ''} · ${saNow.saDateDisplay}`,
+        url: '/?view=admin&module=attendance&sub=live-register',
+        tag: `savoure-clockout-${worker.employeeCode}-${saNow.saDate}`,
+        data: {
+          attendanceId: updatedRecord.id,
+          action: 'out',
+          employeeCode: worker.employeeCode,
+          durationMinutes,
+          saDate: saNow.saDate,
+          saTime: saNow.saTime,
+        },
+      });
+    } catch (pushErr) {
+      console.warn('[Attendance] Admin clock-out push warning:', pushErr);
+    }
+
+    return res.json({
+      success: true,
+      action: 'out',
+      record: updatedRecord,
+      saNow,
+      pushNotifiedDevices: pushResult?.sent || 0,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Clock-in/out recording failed.' });
+  }
+});
+
+app.get('/api/attendance/monthly-report', (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const monthParam =
+      typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+        ? req.query.month
+        : getCurrentSouthAfricaMonth();
+    const deptParam =
+      typeof req.query.department === 'string' && req.query.department.trim()
+        ? req.query.department.trim()
+        : 'ALL';
+
+    const report = buildMonthlyAttendanceReport(
+      db.attendanceRecords || [],
+      db.staff || [],
+      monthParam,
+      deptParam
+    );
+    return res.json(report);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Unable to generate monthly attendance report.' });
+  }
+});
+
+app.post('/api/attendance/send-monthly-report-push', async (req: Request, res: Response) => {
+  try {
+    const { month, totalWorkers, totalShifts, totalHoursLabel, overtimeHoursLabel } = req.body || {};
+    const db = getDatabase();
+    const targetMonth =
+      typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)
+        ? month
+        : getCurrentSouthAfricaMonth();
+    const report = buildMonthlyAttendanceReport(db.attendanceRecords || [], db.staff || [], targetMonth);
+
+    const workersCount = typeof totalWorkers === 'number' ? totalWorkers : report.totalWorkersActive;
+    const shiftsCount = typeof totalShifts === 'number' ? totalShifts : report.totalShifts;
+    const hoursText = typeof totalHoursLabel === 'string' ? totalHoursLabel : formatDurationHM(report.totalMinutes);
+    const otText = typeof overtimeHoursLabel === 'string' ? overtimeHoursLabel : formatDurationHM(report.overtimeMinutes);
+
+    const pushResult = await dispatchRealWebPush({
+      audience: 'admin',
+      eventType: 'staff_attendance',
+      title: `Monthly Attendance Report — ${report.monthLabel}`,
+      body: `${workersCount} workers · ${shiftsCount} shifts · ${hoursText} total (${otText} OT). Tap to open & export report.`,
+      url: '/?view=admin&module=attendance&sub=monthly-reports',
+      tag: `savoure-monthly-attendance-${targetMonth}`,
+      bypassPreferences: true,
+      data: { month: targetMonth, type: 'monthly_attendance_report' },
+    });
+
+    return res.json({
+      success: true,
+      month: targetMonth,
+      monthLabel: report.monthLabel,
+      pushResult,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to send monthly report notification.' });
   }
 });
 

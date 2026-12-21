@@ -14,6 +14,7 @@ export type AdminPushEventType =
   | 'client_request'
   | 'message'
   | 'new_order'
+  | 'staff_attendance'
   | 'system_error';
 
 export type ClientPushEventType =
@@ -32,6 +33,7 @@ export interface AdminPushPreferences {
   client_request: boolean;
   message: boolean;
   new_order: boolean;
+  staff_attendance: boolean;
   system_error: boolean;
 }
 

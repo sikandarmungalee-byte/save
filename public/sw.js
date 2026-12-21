@@ -3,7 +3,7 @@
 // Offline Caching, Network-First Sync, and Standalone App Gateway
 // ============================================================================
 
-const CACHE_VERSION = 'savoure-erp-v1.4.1';
+const CACHE_VERSION = 'savoure-erp-v1.5.0';
 const STATIC_CACHE_NAME = `static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE_NAME = `dynamic-${CACHE_VERSION}`;
 

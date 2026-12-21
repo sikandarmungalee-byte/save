@@ -24,6 +24,7 @@ import {
   ERPDatabase,
   StaffMember,
   PayrollPayout,
+  AttendanceRecord,
   StockPurchase,
   StockItemStatus,
   StockMovement,
@@ -43,6 +44,12 @@ import {
   AdminLiveNewsItem,
   LiveNewsCategory
 } from '../types/erp';
+import {
+  getSouthAfricaTimestamp,
+  findStaffByEmployeeId,
+  splitRegularAndOvertime,
+  formatDurationHM,
+} from '../utils/southAfricaTime';
 import { db, testFirebaseConnection, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../lib/firebase';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { LEGACY_SHOWCASE_IDS, SHOWCASE_COLLECTION, ShowcaseProductItem } from '../components/showcase/showcaseData';
@@ -436,12 +443,26 @@ interface ERPContextType {
   // Staff & Payroll / Overtime
   staff: StaffMember[];
   payrollPayouts: PayrollPayout[];
+  attendanceRecords: AttendanceRecord[];
   createStaffMember: (data: Partial<StaffMember>) => Promise<StaffMember>;
   updateStaffMember: (id: string, data: Partial<StaffMember>) => Promise<StaffMember>;
   deleteStaffMember: (id: string) => Promise<void>;
   createPayrollPayout: (data: Partial<PayrollPayout>) => Promise<PayrollPayout>;
   updatePayrollPayout: (id: string, data: Partial<PayrollPayout>) => Promise<PayrollPayout>;
   deletePayrollPayout: (id: string) => Promise<void>;
+  recordWorkerClockAction: (params: {
+    employeeId: string;
+    action: 'in' | 'out';
+    note?: string;
+  }) => Promise<{
+    ok: boolean;
+    record?: AttendanceRecord;
+    error?: string;
+    pushNotifiedDevices?: number;
+  }>;
+  adminManualClockOut: (recordId: string, note?: string) => Promise<void>;
+  deleteAttendanceRecord: (recordId: string) => Promise<void>;
+  refreshAttendanceFromServer: () => Promise<void>;
 
   // Stock Capturing, Slips & Inventory Management
   stockPurchases: StockPurchase[];
@@ -543,6 +564,7 @@ function countSnapshotRecords(data: Partial<ERPDatabase> | null | undefined): nu
     (data.stockPurchases?.length || 0) +
     (data.stockItemStatuses?.length || 0) +
     (data.staff?.length || 0) +
+    (data.attendanceRecords?.length || 0) +
     (data.leads?.length || 0) +
     (data.posTransactions?.length || 0) +
     Math.max(0, (data.users?.length || 0) - 1)
@@ -683,6 +705,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [communications, setCommunications] = useState<CommunicationLog[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [payrollPayouts, setPayrollPayouts] = useState<PayrollPayout[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [stockPurchases, setStockPurchases] = useState<StockPurchase[]>([]);
   const [stockItemStatuses, setStockItemStatuses] = useState<StockItemStatus[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
@@ -760,6 +783,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     posTransactionsRef.current = posTransactions;
   }, [posTransactions]);
+  const attendanceRecordsRef = useRef<AttendanceRecord[]>(attendanceRecords);
+  useEffect(() => {
+    attendanceRecordsRef.current = attendanceRecords;
+  }, [attendanceRecords]);
+  const staffRef = useRef<StaffMember[]>(staff);
+  useEffect(() => {
+    staffRef.current = staff;
+  }, [staff]);
 
   // Helper to persist state to local cache
   const persistToLocal = useCallback((override?: Partial<ERPDatabase>) => {
@@ -788,6 +819,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         communications,
         staff,
         payrollPayouts,
+        attendanceRecords,
         stockPurchases,
         stockItemStatuses,
         stockMovements,
@@ -801,7 +833,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Cache write warning:', e);
     }
-  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, creditNotes, enquiries, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
+  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, creditNotes, enquiries, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, attendanceRecords, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
 
   // Helper to sanitize payload and remove all undefined values recursively for Firestore compatibility
   const sanitizeForCloud = (obj: any): any => {
@@ -960,10 +992,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCommunications(cleaned.communications);
     }
     if (Array.isArray(cleaned.staff) && (respectEmptyArrays || cleaned.staff.length > 0)) {
+      staffRef.current = cleaned.staff;
       setStaff(cleaned.staff);
     }
     if (Array.isArray(cleaned.payrollPayouts) && (respectEmptyArrays || cleaned.payrollPayouts.length > 0)) {
       setPayrollPayouts(cleaned.payrollPayouts);
+    }
+    if (Array.isArray(cleaned.attendanceRecords) && (respectEmptyArrays || cleaned.attendanceRecords.length > 0)) {
+      attendanceRecordsRef.current = cleaned.attendanceRecords;
+      setAttendanceRecords(cleaned.attendanceRecords);
     }
     if (Array.isArray(cleaned.stockPurchases) && (respectEmptyArrays || cleaned.stockPurchases.length > 0)) {
       setStockPurchases(cleaned.stockPurchases);
@@ -3524,6 +3561,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       communications: [],
       staff: [],
       payrollPayouts: [],
+      attendanceRecords: [],
       stockPurchases: [],
       stockItemStatuses: [],
       stockMovements: [],
@@ -3584,8 +3622,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       usersRef.current = importedDb.users;
       setUsers(importedDb.users);
     }
-    if (importedDb.staff) setStaff(importedDb.staff);
+    if (importedDb.staff) {
+      staffRef.current = importedDb.staff;
+      setStaff(importedDb.staff);
+    }
     if (importedDb.payrollPayouts) setPayrollPayouts(importedDb.payrollPayouts);
+    if (importedDb.attendanceRecords) {
+      attendanceRecordsRef.current = importedDb.attendanceRecords;
+      setAttendanceRecords(importedDb.attendanceRecords);
+    }
     if (importedDb.stockPurchases) setStockPurchases(importedDb.stockPurchases);
     if (importedDb.stockItemStatuses) {
       stockItemStatusesRef.current = importedDb.stockItemStatuses;
@@ -3750,6 +3795,258 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPayrollPayouts(nextPayouts);
     persistToLocal({ payrollPayouts: nextPayouts });
     await syncToCloud({ payrollPayouts: nextPayouts });
+  };
+
+  // ----------------------------------------------------
+  // Worker QR Clock-In / Clock-Out Attendance Methods (SAST)
+  // ----------------------------------------------------
+  const mergeAttendanceLists = (
+    primary: AttendanceRecord[],
+    secondary: AttendanceRecord[]
+  ): AttendanceRecord[] => {
+    const byId = new Map<string, AttendanceRecord>();
+    for (const rec of secondary) {
+      if (rec?.id) byId.set(rec.id, rec);
+    }
+    for (const rec of primary) {
+      if (!rec?.id) continue;
+      const existing = byId.get(rec.id);
+      if (
+        !existing ||
+        new Date(rec.updatedAt || rec.createdAt || 0).getTime() >=
+          new Date(existing.updatedAt || existing.createdAt || 0).getTime()
+      ) {
+        byId.set(rec.id, rec);
+      }
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.clockInIso).getTime() - new Date(a.clockInIso).getTime()
+    );
+  };
+
+  const refreshAttendanceFromServer = useCallback(async () => {
+    const res = await safeFetchJson<{ records?: AttendanceRecord[] }>('/api/attendance', {
+      cache: 'no-store',
+    });
+    if (res.ok && Array.isArray(res.data?.records)) {
+      const merged = mergeAttendanceLists(res.data.records, attendanceRecordsRef.current);
+      const changed =
+        merged.length !== attendanceRecordsRef.current.length ||
+        JSON.stringify(merged.slice(0, 10)) !==
+          JSON.stringify(attendanceRecordsRef.current.slice(0, 10));
+      if (changed) {
+        attendanceRecordsRef.current = merged;
+        setAttendanceRecords(merged);
+        persistToLocal({ attendanceRecords: merged });
+        syncToCloud({ attendanceRecords: merged }).catch(() => {});
+      }
+    }
+  }, [persistToLocal, syncToCloud]);
+
+  const recordWorkerClockAction = async (params: {
+    employeeId: string;
+    action: 'in' | 'out';
+    note?: string;
+  }): Promise<{
+    ok: boolean;
+    record?: AttendanceRecord;
+    error?: string;
+    pushNotifiedDevices?: number;
+  }> => {
+    const cleanId = params.employeeId.trim();
+    if (!cleanId) {
+      return { ok: false, error: 'Please enter your Employee ID.' };
+    }
+
+    const localStaffMatch = findStaffByEmployeeId(staffRef.current, cleanId);
+
+    const apiRes = await safeFetchJson<{
+      success?: boolean;
+      record?: AttendanceRecord;
+      pushNotifiedDevices?: number;
+      error?: string;
+    }>('/api/attendance/clock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: cleanId,
+        action: params.action,
+        note: params.note || '',
+        staffFallback: localStaffMatch
+          ? {
+              id: localStaffMatch.id,
+              employeeCode: localStaffMatch.employeeCode,
+              name: localStaffMatch.name,
+              role: localStaffMatch.role,
+              department: localStaffMatch.department || 'Production',
+              phone: localStaffMatch.phone,
+              employmentType: localStaffMatch.employmentType,
+              basicSalary: localStaffMatch.basicSalary,
+              hourlyRate: localStaffMatch.hourlyRate,
+              overtimeHourlyRate: localStaffMatch.overtimeHourlyRate,
+              status: localStaffMatch.status,
+            }
+          : undefined,
+      }),
+    });
+
+    if (apiRes.ok && apiRes.data?.record) {
+      const savedRecord = apiRes.data.record;
+      const merged = mergeAttendanceLists([savedRecord], attendanceRecordsRef.current);
+      attendanceRecordsRef.current = merged;
+      setAttendanceRecords(merged);
+      persistToLocal({ attendanceRecords: merged });
+      await syncToCloud({ attendanceRecords: merged });
+      return {
+        ok: true,
+        record: savedRecord,
+        pushNotifiedDevices: apiRes.data.pushNotifiedDevices || 0,
+      };
+    }
+
+    if (apiRes.status >= 400 && apiRes.status < 500) {
+      return { ok: false, error: apiRes.error || 'Could not record attendance.' };
+    }
+
+    if (!localStaffMatch) {
+      return {
+        ok: false,
+        error: `Employee ID "${cleanId}" was not found. Please check your Employee ID (e.g. STF-001) or ask your manager.`,
+      };
+    }
+    if (localStaffMatch.status === 'Terminated') {
+      return { ok: false, error: `${localStaffMatch.name} is inactive and cannot clock in or out.` };
+    }
+
+    const saNow = getSouthAfricaTimestamp();
+    const existingList = attendanceRecordsRef.current;
+    const openIdx = existingList.findIndex(
+      (r) =>
+        r.status === 'CLOCKED_IN' &&
+        (r.staffId === localStaffMatch.id ||
+          r.employeeCode.toUpperCase() === localStaffMatch.employeeCode.toUpperCase())
+    );
+
+    if (params.action === 'in') {
+      if (openIdx !== -1) {
+        const open = existingList[openIdx];
+        return {
+          ok: false,
+          error: `${localStaffMatch.name} is already clocked in since ${open.clockInSaTime.slice(0, 5)} SAST on ${open.clockInSaDateDisplay}.`,
+        };
+      }
+      const newRec: AttendanceRecord = {
+        id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        staffId: localStaffMatch.id,
+        employeeCode: localStaffMatch.employeeCode,
+        staffName: localStaffMatch.name,
+        role: localStaffMatch.role,
+        department: localStaffMatch.department || 'Production',
+        saDate: saNow.saDate,
+        saMonth: saNow.saMonth,
+        clockInIso: saNow.iso,
+        clockInSaTime: saNow.saTime,
+        clockInSaDateDisplay: saNow.saDateDisplay,
+        status: 'CLOCKED_IN',
+        source: 'QR_CLOCK_IN',
+        clockInNote: params.note?.trim() || undefined,
+        createdAt: saNow.iso,
+        updatedAt: saNow.iso,
+      };
+      const next = [newRec, ...existingList];
+      attendanceRecordsRef.current = next;
+      setAttendanceRecords(next);
+      persistToLocal({ attendanceRecords: next });
+      await syncToCloud({ attendanceRecords: next });
+      dispatchAppPushEvent({
+        audience: 'admin',
+        eventType: 'staff_attendance',
+        title: `Clock In: ${localStaffMatch.name} (${localStaffMatch.employeeCode})`,
+        body: `${localStaffMatch.department || localStaffMatch.role} · ${saNow.saTimeShort} SAST · ${saNow.saDateDisplay}`,
+        url: '/?view=admin&module=attendance&sub=live-register',
+      });
+      return { ok: true, record: newRec };
+    }
+
+    if (openIdx === -1) {
+      return {
+        ok: false,
+        error: `No active Clock-In found for ${localStaffMatch.name}. Please scan the Clock-In QR code first.`,
+      };
+    }
+
+    const openShift = existingList[openIdx];
+    const durationMinutes = Math.max(
+      1,
+      Math.round((new Date(saNow.iso).getTime() - new Date(openShift.clockInIso).getTime()) / 60000)
+    );
+    const { regularMinutes, overtimeMinutes } = splitRegularAndOvertime(durationMinutes);
+    const completedRec: AttendanceRecord = {
+      ...openShift,
+      clockOutIso: saNow.iso,
+      clockOutSaTime: saNow.saTime,
+      clockOutSaDateDisplay: saNow.saDateDisplay,
+      durationMinutes,
+      regularMinutes,
+      overtimeMinutes,
+      status: 'COMPLETED',
+      source: 'QR_CLOCK_OUT',
+      clockOutNote: params.note?.trim() || undefined,
+      updatedAt: saNow.iso,
+    };
+    const next = existingList.map((r, idx) => (idx === openIdx ? completedRec : r));
+    attendanceRecordsRef.current = next;
+    setAttendanceRecords(next);
+    persistToLocal({ attendanceRecords: next });
+    await syncToCloud({ attendanceRecords: next });
+    dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'staff_attendance',
+      title: `Clock Out: ${localStaffMatch.name} (${localStaffMatch.employeeCode})`,
+      body: `Clocked out at ${saNow.saTimeShort} SAST · Shift: ${formatDurationHM(durationMinutes)} · ${saNow.saDateDisplay}`,
+      url: '/?view=admin&module=attendance&sub=live-register',
+    });
+    return { ok: true, record: completedRec };
+  };
+
+  const adminManualClockOut = async (recordId: string, note?: string) => {
+    const target = attendanceRecordsRef.current.find((r) => r.id === recordId);
+    if (!target || target.status === 'COMPLETED') return;
+
+    const saNow = getSouthAfricaTimestamp();
+    const durationMinutes = Math.max(
+      1,
+      Math.round((new Date(saNow.iso).getTime() - new Date(target.clockInIso).getTime()) / 60000)
+    );
+    const { regularMinutes, overtimeMinutes } = splitRegularAndOvertime(durationMinutes);
+
+    const updatedRec: AttendanceRecord = {
+      ...target,
+      clockOutIso: saNow.iso,
+      clockOutSaTime: saNow.saTime,
+      clockOutSaDateDisplay: saNow.saDateDisplay,
+      durationMinutes,
+      regularMinutes,
+      overtimeMinutes,
+      status: 'COMPLETED',
+      source: 'ADMIN_MANUAL',
+      clockOutNote: note?.trim() || 'Closed manually by manager',
+      updatedAt: saNow.iso,
+    };
+
+    const next = attendanceRecordsRef.current.map((r) => (r.id === recordId ? updatedRec : r));
+    attendanceRecordsRef.current = next;
+    setAttendanceRecords(next);
+    persistToLocal({ attendanceRecords: next });
+    await syncToCloud({ attendanceRecords: next });
+  };
+
+  const deleteAttendanceRecord = async (recordId: string) => {
+    const next = attendanceRecordsRef.current.filter((r) => r.id !== recordId);
+    attendanceRecordsRef.current = next;
+    setAttendanceRecords(next);
+    persistToLocal({ attendanceRecords: next });
+    await syncToCloud({ attendanceRecords: next });
   };
 
   // Stock Capturing, Slips & Inventory Management
@@ -4871,12 +5168,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         communications,
         staff,
         payrollPayouts,
+        attendanceRecords,
         createStaffMember,
         updateStaffMember,
         deleteStaffMember,
         createPayrollPayout,
         updatePayrollPayout,
         deletePayrollPayout,
+        recordWorkerClockAction,
+        adminManualClockOut,
+        deleteAttendanceRecord,
+        refreshAttendanceFromServer,
         stockPurchases,
         stockItemStatuses,
         stockMovements,

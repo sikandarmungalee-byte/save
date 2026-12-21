@@ -84,7 +84,8 @@ import {
   ProductionBatch,
   MerchantPortalSettings,
   CreditNote,
-  CustomerEnquiry
+  CustomerEnquiry,
+  AttendanceRecord
 } from '../../types/erp';
 import { checkMerchantPortalAccess } from '../../utils/merchantRules';
 
@@ -107,6 +108,7 @@ export interface ERPContextState {
   stockMovements: StockMovement[];
   staff: StaffMember[];
   payrollPayouts: PayrollPayout[];
+  attendanceRecords?: AttendanceRecord[];
   leads: Lead[];
   users: User[];
   company: CompanySettings;
@@ -1854,6 +1856,54 @@ export const ERP_MODULES: ERPModule[] = [
         icon: Plus,
         actionType: 'modal',
         targetConfig: { initialOpenCreate: true }
+      }
+    ]
+  },
+
+  // 26. Worker QR Clock-In & Monthly Attendance Reports (South African Time)
+  {
+    id: 'attendance',
+    number: 26,
+    title: 'Worker QR Clock-In & Attendance',
+    shortTitle: 'QR Clock-In',
+    subtitle: 'QR Codes, SAST Shifts & Monthly Reports',
+    description: 'Two dedicated QR codes for Worker Clock-In and Clock-Out using Employee IDs and South African time (SAST), with instant Owner push alerts and monthly reports.',
+    icon: QrCode,
+    badge: (ctx) => {
+      const onShift = (ctx.attendanceRecords || []).filter((r) => r.status === 'CLOCKED_IN').length;
+      if (onShift > 0) return `${onShift} on shift`;
+      const total = (ctx.attendanceRecords || []).length;
+      return total > 0 ? `${total} shifts` : '2 QR codes';
+    },
+    subcategories: [
+      {
+        id: 'live-register',
+        title: 'Live Shift Register (SAST)',
+        subtitle: 'See who is currently clocked in and inspect shift history',
+        icon: Clock,
+        actionType: 'tab',
+        badge: (ctx) => {
+          const onShift = (ctx.attendanceRecords || []).filter((r) => r.status === 'CLOCKED_IN').length;
+          return onShift > 0 ? `${onShift} live` : undefined;
+        },
+        targetConfig: { initialTab: 'live-register' }
+      },
+      {
+        id: 'qr-codes',
+        title: 'Clock-In & Clock-Out QR Posters',
+        subtitle: 'Two scannable QR codes (In & Out) with PNG download & A4 print',
+        icon: QrCode,
+        actionType: 'tab',
+        badge: () => '2 QRs',
+        targetConfig: { initialTab: 'qr-codes' }
+      },
+      {
+        id: 'monthly-reports',
+        title: 'Owner Monthly Reports',
+        subtitle: 'SAST monthly hours, SA BCEA overtime, CSV export, PDF print & owner push',
+        icon: BarChart3,
+        actionType: 'tab',
+        targetConfig: { initialTab: 'monthly-reports' }
       }
     ]
   }

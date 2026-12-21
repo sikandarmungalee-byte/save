@@ -94,6 +94,8 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
         return Boolean(perms.websiteShowcase ?? (currentUser.role === 'sales'));
       case 'payroll':
         return Boolean(perms.payroll);
+      case 'attendance':
+        return Boolean(perms.attendance ?? perms.payroll ?? perms.manageUsers);
       case 'accounting':
         return Boolean(perms.accounting);
       case 'reports':

@@ -81,6 +81,7 @@ export function getCleanEmptyDatabase(): ERPDatabase {
     communications: [],
     staff: [],
     payrollPayouts: [],
+    attendanceRecords: [],
     stockPurchases: [],
     stockItemStatuses: [],
     stockMovements: [],

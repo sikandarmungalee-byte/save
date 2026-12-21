@@ -14,6 +14,7 @@ export interface UserPermissions {
   merchantOrders?: boolean;
   websiteShowcase?: boolean;
   payroll?: boolean;
+  attendance?: boolean;
   accounting?: boolean;
   merchants?: boolean;
   pos?: boolean;
@@ -500,6 +501,35 @@ export interface PayrollPayout {
   createdAt: string;
 }
 
+export type AttendanceStatus = 'CLOCKED_IN' | 'COMPLETED';
+
+export interface AttendanceRecord {
+  id: string;
+  staffId: string;
+  employeeCode: string;
+  staffName: string;
+  role: string;
+  department: string;
+  saDate: string; // South African YYYY-MM-DD (Africa/Johannesburg)
+  saMonth: string; // South African YYYY-MM
+  clockInIso: string;
+  clockInSaTime: string; // HH:MM:SS SAST
+  clockInSaDateDisplay: string; // e.g. "21 Dec 2026"
+  clockOutIso?: string;
+  clockOutSaTime?: string; // HH:MM:SS SAST
+  clockOutSaDateDisplay?: string;
+  durationMinutes?: number;
+  regularMinutes?: number;
+  overtimeMinutes?: number;
+  status: AttendanceStatus;
+  source: 'QR_CLOCK_IN' | 'QR_CLOCK_OUT' | 'ADMIN_MANUAL';
+  clockInNote?: string;
+  clockOutNote?: string;
+  deviceInfo?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 // ------------------------------------------------------------------
 // Stock Purchases, Slips & Inventory Status
 // ------------------------------------------------------------------
@@ -931,6 +961,7 @@ export interface ERPDatabase {
   communications: CommunicationLog[];
   staff?: StaffMember[];
   payrollPayouts?: PayrollPayout[];
+  attendanceRecords?: AttendanceRecord[];
   stockPurchases?: StockPurchase[];
   stockItemStatuses?: StockItemStatus[];
   stockMovements?: StockMovement[];

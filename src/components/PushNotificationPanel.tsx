@@ -62,6 +62,11 @@ const ADMIN_EVENT_OPTIONS: Array<{
     description: 'Client messages, CRM notes, and merchant reports',
   },
   {
+    key: 'staff_attendance',
+    label: 'Staff Clock-In & Clock-Out',
+    description: 'Real-time QR worker clock-ins, clock-outs, and monthly attendance reports (SAST)',
+  },
+  {
     key: 'new_registration',
     label: 'New Registrations',
     description: 'New merchant or staff accounts added to the system',

@@ -27,6 +27,8 @@ import { ProductionLineModuleView } from './components/ProductionLineModuleView'
 import { MerchantControlsView } from './components/MerchantControlsView';
 import { CreditNotesView } from './components/CreditNotesView';
 import { EnquiriesView } from './components/EnquiriesView';
+import { AttendanceClockView } from './components/AttendanceClockView';
+import { WorkerClockStationView } from './components/WorkerClockStationView';
 import { ShowcaseApp } from './components/showcase/ShowcaseApp';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ShieldCheck } from 'lucide-react';
@@ -42,12 +44,14 @@ import { AdminLiveNewsFooter } from './components/dashboard/AdminLiveNewsFooter'
 
 interface MainLayoutProps {
   onGoToWebsite?: () => void;
+  onOpenClockStation?: (action: 'in' | 'out') => void;
   initialModuleId?: string | null;
   initialSubcategoryId?: string | null;
 }
 
 const MainLayout: React.FC<MainLayoutProps> = ({
   onGoToWebsite,
+  onOpenClockStation,
   initialModuleId = null,
   initialSubcategoryId = null,
 }) => {
@@ -158,6 +162,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({
         return Boolean(perms.websiteShowcase ?? (currentUser.role === 'sales'));
       case 'payroll':
         return Boolean(perms.payroll);
+      case 'attendance':
+        return Boolean(perms.attendance ?? perms.payroll ?? perms.manageUsers);
       case 'accounting':
         return Boolean(perms.accounting);
       case 'reports':
@@ -441,6 +447,16 @@ const MainLayout: React.FC<MainLayoutProps> = ({
           />
         );
 
+      case 'attendance':
+        return (
+          <AttendanceClockView
+            key={currentSubcategoryId || 'attendance'}
+            initialTab={targetConfig.initialTab || 'live-register'}
+            onOpenKiosk={onOpenClockStation}
+            onNavigateToStaff={() => handleSelectSubcategory('payroll', 'staff-directory')}
+          />
+        );
+
       default:
         return <DashboardOverview onNavigate={(tab) => handleSelectModule(tab)} />;
     }
@@ -559,15 +575,20 @@ const AppContent: React.FC = () => {
       const moduleParam = parsed.searchParams.get('module');
       const subParam = parsed.searchParams.get('sub');
       const tabParam = parsed.searchParams.get('tab');
-      return { view, moduleParam, subParam, tabParam };
+      const actionParam = parsed.searchParams.get('action');
+      return { view, moduleParam, subParam, tabParam, actionParam };
     } catch {
-      return { view: null, moduleParam: null, subParam: null, tabParam: null };
+      return { view: null, moduleParam: null, subParam: null, tabParam: null, actionParam: null };
     }
   };
 
-  const initialDeepLink = typeof window !== 'undefined' ? parseDeepLinkTarget(window.location.href) : { view: null, moduleParam: null, subParam: null, tabParam: null };
+  const initialDeepLink =
+    typeof window !== 'undefined'
+      ? parseDeepLinkTarget(window.location.href)
+      : { view: null, moduleParam: null, subParam: null, tabParam: null, actionParam: null };
 
-  const [viewMode, setViewMode] = useState<'website' | 'admin'>(() => {
+  const [viewMode, setViewMode] = useState<'website' | 'admin' | 'clock'>(() => {
+    if (initialDeepLink.view === 'clock') return 'clock';
     if (initialDeepLink.view === 'admin') return 'admin';
     if (initialDeepLink.view === 'merchant') return 'website';
     try {
@@ -576,6 +597,10 @@ const AppContent: React.FC = () => {
     } catch {}
     return 'website';
   });
+
+  const [clockStationAction, setClockStationAction] = useState<'in' | 'out'>(() =>
+    initialDeepLink.actionParam === 'out' ? 'out' : 'in'
+  );
 
   const [deepLinkAdminModule, setDeepLinkAdminModule] = useState<string | null>(() => {
     if (initialDeepLink.view === 'admin' && initialDeepLink.moduleParam) {
@@ -601,7 +626,10 @@ const AppContent: React.FC = () => {
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'PUSH_NAVIGATE' && typeof event.data.url === 'string') {
         const target = parseDeepLinkTarget(event.data.url);
-        if (target.view === 'admin') {
+        if (target.view === 'clock') {
+          setClockStationAction(target.actionParam === 'out' ? 'out' : 'in');
+          setViewMode('clock');
+        } else if (target.view === 'admin') {
           setViewMode('admin');
           setDeepLinkAdminModule(target.moduleParam || 'dashboard');
           setDeepLinkAdminSub(target.subParam || null);
@@ -619,13 +647,41 @@ const AppContent: React.FC = () => {
     setViewMode(mode);
     try {
       localStorage.setItem('savoure_view_mode', mode);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('view') === 'clock') {
+        url.searchParams.delete('view');
+        url.searchParams.delete('action');
+        window.history.replaceState({}, '', url.toString());
+      }
     } catch {}
   };
+
+  const handleOpenClockStation = (action: 'in' | 'out') => {
+    setClockStationAction(action);
+    setViewMode('clock');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'clock');
+      url.searchParams.set('action', action);
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  };
+
+  if (viewMode === 'clock') {
+    return (
+      <WorkerClockStationView
+        initialAction={clockStationAction}
+        onBackToWebsite={() => handleSetViewMode('website')}
+        onOpenAdmin={() => handleSetViewMode('admin')}
+      />
+    );
+  }
 
   if (viewMode === 'admin') {
     return (
       <MainLayout
         onGoToWebsite={() => handleSetViewMode('website')}
+        onOpenClockStation={handleOpenClockStation}
         initialModuleId={deepLinkAdminModule}
         initialSubcategoryId={deepLinkAdminSub}
       />

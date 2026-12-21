@@ -203,6 +203,7 @@
         "communications": { "type": "array" },
         "staff": { "type": "array" },
         "payrollPayouts": { "type": "array" },
+        "attendanceRecords": { "type": "array" },
         "stockPurchases": { "type": "array" },
         "stockItemStatuses": { "type": "array" },
         "stockMovements": { "type": "array" },
@@ -211,6 +212,26 @@
         "liveNews": { "type": "array" },
         "lastUpdated": { "type": "string" }
       }
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Worker QR clock-in and clock-out attendance log using South African time (SAST)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "staffId": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "staffName": { "type": "string" },
+        "saDate": { "type": "string" },
+        "saMonth": { "type": "string" },
+        "clockInIso": { "type": "string" },
+        "clockInSaTime": { "type": "string" },
+        "clockOutIso": { "type": "string" },
+        "clockOutSaTime": { "type": "string" },
+        "durationMinutes": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "staffId", "employeeCode", "staffName", "saDate", "clockInIso", "status"]
     }
   },
   "firestore": {

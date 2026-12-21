@@ -58,6 +58,7 @@ const MODULE_CATEGORY_MAP: Record<string, Exclude<CategoryFilterId, 'all'>> = {
   'production-line': 'production',
 
   payroll: 'admin',
+  attendance: 'admin',
   accounting: 'admin',
   reports: 'admin',
   users: 'admin',
@@ -283,6 +284,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         return Boolean(perms.websiteShowcase ?? currentUser.role === 'sales');
       case 'payroll':
         return Boolean(perms.payroll);
+      case 'attendance':
+        return Boolean(perms.attendance ?? perms.payroll ?? perms.manageUsers);
       case 'accounting':
         return Boolean(perms.accounting);
       case 'reports':
