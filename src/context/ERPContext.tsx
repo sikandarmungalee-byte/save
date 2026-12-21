@@ -47,6 +47,7 @@ import { db, testFirebaseConnection, handleFirestoreError, isFirestoreOfflineErr
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { LEGACY_SHOWCASE_IDS, SHOWCASE_COLLECTION, ShowcaseProductItem } from '../components/showcase/showcaseData';
 import { dispatchOrderPushNotification } from '../lib/fcmNotifications';
+import { dispatchAppPushEvent } from '../lib/pushClient';
 import {
   DEFAULT_MERCHANT_PORTAL_SETTINGS,
   normalizeMerchantSettings,
@@ -1516,6 +1517,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await syncToCloud({ users: nextUsers });
     console.log('[UserRegistration] New user account successfully persisted to cloud:', newUser.name, `(${newUser.email})`);
 
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'new_registration',
+      title: `New ${newUser.role === 'merchant' ? 'Merchant' : 'User'} Registration`,
+      body: `${newUser.name}${newUser.merchantStoreName ? ` (${newUser.merchantStoreName})` : ''} joined as ${newUser.role.replace('_', ' ')}.`,
+      url: newUser.role === 'merchant' ? '/?view=admin&module=merchants' : '/?view=admin&module=users',
+      tag: `reg-${newUser.id}`,
+    });
+
     return newUser;
   };
 
@@ -2016,6 +2026,20 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setInvoices(nextInvoices);
     persistToLocal({ invoices: nextInvoices });
     await syncToCloud({ invoices: nextInvoices, deliveryNotes: nextDeliveryNotes });
+
+    // Send personalised Client Push Notification to the specific merchant/customer account
+    if (newInv.merchantId || newInv.merchantEmail) {
+      void dispatchAppPushEvent({
+        audience: 'client',
+        eventType: 'invoices',
+        title: `New Invoice ${newInv.invoiceNumber}`,
+        body: `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued (due ${newInv.dueDate}). Tap to view.`,
+        url: '/?view=merchant&tab=invoices',
+        tag: `inv-${newInv.id}`,
+        targetUserIds: newInv.merchantId ? [newInv.merchantId] : undefined,
+        targetEmails: newInv.merchantEmail ? [newInv.merchantEmail] : undefined,
+      });
+    }
 
     try {
       safeFetchJson('/api/invoices', {
@@ -2551,6 +2575,62 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistToLocal({ payments: nextPayments, invoices: nextInvoices });
     await syncToCloud({ payments: nextPayments, invoices: nextInvoices });
 
+    const paymentNoteLower = `${newPay.notes || ''} ${newPay.referenceNumber || ''} ${data.status || ''}`.toLowerCase();
+    const isFailedPayment =
+      newPay.amount <= 0 ||
+      paymentNoteLower.includes('fail') ||
+      paymentNoteLower.includes('bounc') ||
+      paymentNoteLower.includes('revers') ||
+      paymentNoteLower.includes('declin');
+
+    // Admin push notification (payment received or failed payment)
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: isFailedPayment ? 'payment_failed' : 'payment_received',
+      title: isFailedPayment
+        ? `Payment Issue: ${newPay.customerName || newPay.invoiceNumber || newPay.paymentNumber}`
+        : `Payment Received: ${company.currency || 'R'}${newPay.amount.toFixed(2)}`,
+      body: isFailedPayment
+        ? `Flagged payment (${newPay.paymentNumber}) for ${newPay.customerName || 'Client'}. Tap to review.`
+        : `${newPay.customerName || 'Client'} paid via ${newPay.paymentMethod}${newPay.invoiceNumber ? ` (${newPay.invoiceNumber})` : ''}.`,
+      url: '/?view=admin&module=payments',
+      tag: `pay-${newPay.id}`,
+    });
+
+    // Personalised Client push notification to the specific customer/merchant account
+    if (!isFailedPayment) {
+      const targetIds: string[] = [];
+      const targetEmails: string[] = [];
+      if (inv?.merchantId) targetIds.push(inv.merchantId);
+      if (inv?.merchantEmail) targetEmails.push(inv.merchantEmail);
+      usersRef.current.forEach((u) => {
+        if (u.role !== 'merchant') return;
+        const matchById =
+          (newPay.customerId && (u.customerId === newPay.customerId || u.id === newPay.customerId)) ||
+          (inv?.customerId && (u.customerId === inv.customerId || u.id === inv.customerId));
+        const matchByName =
+          newPay.customerName &&
+          ((u.merchantStoreName && u.merchantStoreName.toLowerCase() === newPay.customerName.toLowerCase()) ||
+            (u.customerName && u.customerName.toLowerCase() === newPay.customerName.toLowerCase()));
+        if (matchById || matchByName) {
+          if (!targetIds.includes(u.id)) targetIds.push(u.id);
+          if (u.email && !targetEmails.includes(u.email)) targetEmails.push(u.email);
+        }
+      });
+      if (targetIds.length > 0 || targetEmails.length > 0) {
+        void dispatchAppPushEvent({
+          audience: 'client',
+          eventType: 'payments',
+          title: `Payment Confirmed: ${company.currency || 'R'}${newPay.amount.toFixed(2)}`,
+          body: `Thank you! Your ${newPay.paymentMethod} payment${newPay.invoiceNumber ? ` for ${newPay.invoiceNumber}` : ''} has been recorded.`,
+          url: '/?view=merchant&tab=invoices',
+          tag: `client-pay-${newPay.id}`,
+          targetUserIds: targetIds,
+          targetEmails,
+        });
+      }
+    }
+
     return newPay;
   };
 
@@ -2922,6 +3002,40 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     persistToLocal(payload);
     await syncToCloud(payload);
+
+    // Personalised Client push notification for Credit Note / Refund
+    {
+      const targetIds: string[] = [];
+      const targetEmails: string[] = [];
+      const linkedInv = linkedInvId ? invoicesRef.current.find((i) => i.id === linkedInvId) : undefined;
+      if (linkedInv?.merchantId) targetIds.push(linkedInv.merchantId);
+      if (linkedInv?.merchantEmail) targetEmails.push(linkedInv.merchantEmail);
+      usersRef.current.forEach((u) => {
+        if (u.role !== 'merchant') return;
+        const matchId = data.customerId && (u.customerId === data.customerId || u.id === data.customerId);
+        const matchName =
+          data.customerName &&
+          ((u.merchantStoreName && u.merchantStoreName.toLowerCase() === data.customerName.toLowerCase()) ||
+            (u.customerName && u.customerName.toLowerCase() === data.customerName.toLowerCase()));
+        if (matchId || matchName) {
+          if (!targetIds.includes(u.id)) targetIds.push(u.id);
+          if (u.email && !targetEmails.includes(u.email)) targetEmails.push(u.email);
+        }
+      });
+      if (targetIds.length > 0 || targetEmails.length > 0) {
+        void dispatchAppPushEvent({
+          audience: 'client',
+          eventType: 'credit_notes',
+          title: `${isDirectRefund ? 'Refund' : 'Credit Note'} Issued: ${newCN.creditNoteNumber}`,
+          body: `${company.currency || 'R'}${newCN.grandTotal.toFixed(2)} (${newCN.reason})${newCN.invoiceNumber ? ` on ${newCN.invoiceNumber}` : ''}. Tap to view.`,
+          url: '/?view=merchant&tab=credit-notes',
+          tag: `cn-${newCN.id}`,
+          targetUserIds: targetIds,
+          targetEmails,
+        });
+      }
+    }
+
     return newCN;
   };
 
@@ -3141,6 +3255,39 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistToLocal({ communications: nextComms });
     await syncToCloud({ communications: nextComms });
 
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'message',
+      title: `New Message: ${newComm.subject || newComm.type}`,
+      body: `${newComm.targetName || 'Client'}: ${(newComm.content || '').slice(0, 140)}`,
+      url: '/?view=admin&module=crm',
+      tag: `comm-${newComm.id}`,
+    });
+
+    // If outbound message targets a linked merchant, also notify that specific client
+    if (newComm.direction === 'Outbound' && (newComm.targetId || newComm.targetName)) {
+      const targetMerchants = usersRef.current.filter(
+        (u) =>
+          u.role === 'merchant' &&
+          ((newComm.targetId && (u.id === newComm.targetId || u.customerId === newComm.targetId)) ||
+            (newComm.targetName &&
+              (u.merchantStoreName?.toLowerCase() === newComm.targetName.toLowerCase() ||
+                u.name.toLowerCase() === newComm.targetName.toLowerCase())))
+      );
+      if (targetMerchants.length > 0) {
+        void dispatchAppPushEvent({
+          audience: 'client',
+          eventType: 'messages',
+          title: `Message from Savouré: ${newComm.subject || 'Account Update'}`,
+          body: (newComm.content || 'You have a new update from the Savouré team.').slice(0, 160),
+          url: '/?view=merchant&tab=my-orders',
+          tag: `client-msg-${newComm.id}`,
+          targetUserIds: targetMerchants.map((m) => m.id),
+          targetEmails: targetMerchants.map((m) => m.email).filter(Boolean),
+        });
+      }
+    }
+
     return newComm;
   };
 
@@ -3241,6 +3388,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEnquiries(nextEnquiries);
     persistToLocal({ enquiries: nextEnquiries });
     await syncToCloud({ enquiries: nextEnquiries });
+
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'client_request',
+      title: `New Client Request: ${newEnquiry.enquiryNumber}`,
+      body: `${newEnquiry.companyName || newEnquiry.customerName}${newEnquiry.totalPacks > 0 ? ` requested ${newEnquiry.totalPacks} packs` : ' submitted a trade enquiry'}. Tap to open.`,
+      url: '/?view=admin&module=enquiries',
+      tag: `enq-${newEnquiry.id}`,
+    });
 
     return newEnquiry;
   };
@@ -4043,7 +4199,31 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setMerchantOrders(nextOrders);
     persistToLocal({ merchantOrders: nextOrders });
     await syncToCloud({ merchantOrders: nextOrders });
-    return updated || (merchantOrders.find((o) => o.id === id)!);
+
+    const finalOrder = updated || merchantOrders.find((o) => o.id === id);
+    if (finalOrder && (finalOrder.merchantId || finalOrder.merchantEmail)) {
+      const statusLabelMap: Record<string, string> = {
+        ACCEPTED: 'Accepted & Confirmed',
+        PREPARING: 'In Bakery Production',
+        DISPATCHED: 'Dispatched for Delivery',
+        DELIVERED: 'Delivered',
+        CANCELLED: 'Cancelled',
+        PENDING: 'Pending Review',
+      };
+      const friendlyStatus = statusLabelMap[status] || status;
+      void dispatchAppPushEvent({
+        audience: 'client',
+        eventType: 'order_updates',
+        title: `Order ${finalOrder.orderNumber}: ${friendlyStatus}`,
+        body: `Your order for ${company.currency || 'R'}${finalOrder.total.toFixed(2)} is now ${friendlyStatus.toLowerCase()}. Tap to track.`,
+        url: '/?view=merchant&tab=my-orders',
+        tag: `ord-status-${finalOrder.id}-${status}`,
+        targetUserIds: finalOrder.merchantId ? [finalOrder.merchantId] : undefined,
+        targetEmails: finalOrder.merchantEmail ? [finalOrder.merchantEmail] : undefined,
+      });
+    }
+
+    return finalOrder!;
   };
 
   const deleteMerchantOrder = async (id: string): Promise<void> => {
@@ -4145,6 +4325,16 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('savoure_merchant_reports', JSON.stringify(nextReports));
     } catch (e) {}
     await syncToCloud({ merchantReports: nextReports });
+
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'message',
+      title: `Merchant Report: ${newReport.merchantStoreName}`,
+      body: `${newReport.merchantName} generated ${newReport.periodLabel} (${newReport.reportNumber}).`,
+      url: '/?view=admin&module=merchant-orders',
+      tag: `rpt-${newReport.id}`,
+    });
+
     return newReport;
   };
 

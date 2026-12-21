@@ -14,6 +14,17 @@ import type {
   ERPDatabase
 } from '../src/types/erp.js';
 import { checkMerchantPortalAccess, normalizeMerchantSettings } from '../src/utils/merchantRules.js';
+import {
+  getPublicVapidConfig,
+  validatePushSubscription,
+  registerPushDevice,
+  unregisterPushDevice,
+  getPushStatusForUser,
+  updateUserPushPreferences,
+  dispatchRealWebPush,
+  type PushAudience,
+  type PushEventType,
+} from './pushService.js';
 
 const app = express();
 
@@ -1323,55 +1334,354 @@ app.post('/api/sync', (req: Request, res: Response) => {
   }
 });
 
-// In-memory store for registered FCM device tokens & push notification logs
-const registeredDeviceTokens = new Map<string, { token: string; userId?: string; isMobile?: boolean; timestamp: string }>();
-const orderNotificationsHistory: Array<{ id: string; orderId: string; orderNumber: string; merchantName: string; total: number; title: string; body: string; timestamp: string }> = [];
+// ----------------------------------------------------
+// Real Device Web Push Notifications (W3C Push API + VAPID)
+// Strict Admin vs Client isolation, multi-device per user, auto-pruning of expired tokens
+// ----------------------------------------------------
+function sanitizeRelativePushUrl(rawUrl: unknown, fallback: string): string {
+  if (typeof rawUrl !== 'string') return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return fallback;
+  return trimmed.slice(0, 300);
+}
 
-// FCM Token Registration Endpoint
-app.post('/api/fcm/register-token', (req: Request, res: Response) => {
-  try {
-    const { token, userId, isMobile } = req.body;
-    if (!token) {
-      return res.status(400).json({ error: 'FCM Token is required.' });
+function verifyAudienceAccess(userId: string, audience: PushAudience): { ok: boolean; user?: User; error?: string } {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) {
+    return { ok: false, error: 'Authenticated userId is required.' };
+  }
+  const db = getDatabase();
+  const matched = db.users.find((u) => u.id === cleanId);
+  if (matched) {
+    if (matched.status === 'inactive') {
+      return { ok: false, error: 'Account is inactive.' };
     }
-    registeredDeviceTokens.set(token, {
-      token,
-      userId: userId || 'anonymous',
-      isMobile: Boolean(isMobile),
-      timestamp: new Date().toISOString(),
-    });
-    console.log(`[FCM Server] Device registered for push notifications. Total devices: ${registeredDeviceTokens.size}`);
-    return res.json({ success: true, registeredCount: registeredDeviceTokens.size });
+    if (audience === 'admin' && matched.role === 'merchant') {
+      return { ok: false, error: 'Merchant accounts cannot register for administrator push notifications.' };
+    }
+    if (audience === 'client' && matched.role !== 'merchant') {
+      return { ok: false, error: 'Administrator accounts must use administrator push notifications.' };
+    }
+    return { ok: true, user: matched };
+  }
+  // Allow Firestore-synced users not yet flushed to local JSON, except explicit merchant IDs cannot claim admin
+  if (audience === 'admin' && cleanId.toLowerCase().startsWith('mch_')) {
+    return { ok: false, error: 'Merchant accounts cannot register for administrator push notifications.' };
+  }
+  return { ok: true };
+}
+
+// Public VAPID key (never exposes private key)
+app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
+  try {
+    const cfg = getPublicVapidConfig();
+    return res.json(cfg);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err?.message || 'Failed to load VAPID public key.' });
   }
 });
 
-// FCM Order Notification Broadcast Endpoint
-app.post('/api/fcm/send-order-notification', (req: Request, res: Response) => {
+// Register or refresh a device push subscription for an authenticated Admin or Client user
+app.post('/api/push/subscribe', (req: Request, res: Response) => {
   try {
-    const { orderId, orderNumber, merchantName, total, title, body } = req.body;
+    const {
+      userId,
+      userName,
+      userEmail,
+      audience,
+      deviceId,
+      deviceLabel,
+      platform,
+      isMobile,
+      isStandalone,
+      subscription,
+    } = req.body || {};
+
+    if (audience !== 'admin' && audience !== 'client') {
+      return res.status(400).json({ error: 'Invalid audience. Must be "admin" or "client".' });
+    }
+
+    const access = verifyAudienceAccess(userId, audience);
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+
+    const validSub = validatePushSubscription(subscription);
+    if (!validSub) {
+      return res.status(400).json({ error: 'Invalid Web Push subscription payload. HTTPS endpoint and encryption keys are required.' });
+    }
+
+    const result = registerPushDevice({
+      userId: String(userId).trim(),
+      userName: access.user?.name || (typeof userName === 'string' ? userName.slice(0, 100) : undefined),
+      userEmail: access.user?.email || (typeof userEmail === 'string' ? userEmail.slice(0, 120) : undefined),
+      audience,
+      deviceId: typeof deviceId === 'string' ? deviceId.slice(0, 100) : undefined,
+      deviceLabel: typeof deviceLabel === 'string' ? deviceLabel : undefined,
+      platform: typeof platform === 'string' ? platform : undefined,
+      isMobile: Boolean(isMobile),
+      isStandalone: Boolean(isStandalone),
+      subscription: validSub,
+    });
+
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to register push device.' });
+  }
+});
+
+// Remove a registered device push subscription
+app.post('/api/push/unsubscribe', (req: Request, res: Response) => {
+  try {
+    const { userId, audience, deviceId, recordId, endpoint, allowAnyAdminDevice } = req.body || {};
+    if (audience !== 'admin' && audience !== 'client') {
+      return res.status(400).json({ error: 'Invalid audience.' });
+    }
+    const access = verifyAudienceAccess(userId, audience);
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+    const isSuperAdmin = access.user?.role === 'super_admin';
+    const result = unregisterPushDevice({
+      userId: String(userId).trim(),
+      audience,
+      deviceId: typeof deviceId === 'string' ? deviceId : undefined,
+      recordId: typeof recordId === 'string' ? recordId : undefined,
+      endpoint: typeof endpoint === 'string' ? endpoint : undefined,
+      allowAnyAdminDevice: Boolean(allowAnyAdminDevice && isSuperAdmin),
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to unregister push device.' });
+  }
+});
+
+// Get device list, preferences, and delivery history for a user (isolated by audience)
+app.get('/api/push/status', (req: Request, res: Response) => {
+  try {
+    const userId = String(req.query.userId || '').trim();
+    const audience = String(req.query.audience || '').trim() as PushAudience;
+    const currentDeviceId = String(req.query.deviceId || '').trim() || undefined;
+
+    if (audience !== 'admin' && audience !== 'client') {
+      return res.status(400).json({ error: 'Invalid audience query parameter.' });
+    }
+    const access = verifyAudienceAccess(userId, audience);
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+
+    const status = getPushStatusForUser({ userId, audience, currentDeviceId });
+    return res.json(status);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to fetch push notification status.' });
+  }
+});
+
+// Update per-user event preferences (Admin or Client)
+app.put('/api/push/preferences', (req: Request, res: Response) => {
+  try {
+    const { userId, audience, preferences } = req.body || {};
+    if (audience !== 'admin' && audience !== 'client') {
+      return res.status(400).json({ error: 'Invalid audience.' });
+    }
+    const access = verifyAudienceAccess(userId, audience);
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+    if (!preferences || typeof preferences !== 'object') {
+      return res.status(400).json({ error: 'Preferences object is required.' });
+    }
+    const updated = updateUserPushPreferences(audience, String(userId).trim(), preferences);
+    return res.json({ success: true, preferences: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to save push preferences.' });
+  }
+});
+
+// Dispatch real OS push notifications for application events (Admin or specific Client)
+app.post('/api/push/dispatch', async (req: Request, res: Response) => {
+  try {
+    const {
+      audience,
+      eventType,
+      title,
+      body,
+      url,
+      tag,
+      targetUserIds,
+      targetEmails,
+      data,
+    } = req.body || {};
+
+    if (audience !== 'admin' && audience !== 'client') {
+      return res.status(400).json({ error: 'Invalid audience.' });
+    }
+    if (!title || typeof title !== 'string' || !body || typeof body !== 'string') {
+      return res.status(400).json({ error: 'Notification title and body are required.' });
+    }
+
+    const safeUrl = sanitizeRelativePushUrl(
+      url,
+      audience === 'admin' ? '/?view=admin&module=dashboard' : '/?view=merchant&tab=my-orders'
+    );
+
+    const result = await dispatchRealWebPush({
+      audience,
+      eventType: (eventType || 'message') as PushEventType,
+      title: title.slice(0, 120),
+      body: body.slice(0, 260),
+      url: safeUrl,
+      tag: typeof tag === 'string' ? tag.slice(0, 80) : undefined,
+      targetUserIds: Array.isArray(targetUserIds) ? targetUserIds.map(String) : undefined,
+      targetEmails: Array.isArray(targetEmails) ? targetEmails.map(String) : undefined,
+      data: data && typeof data === 'object' ? data : undefined,
+    });
+
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Push dispatch failed.' });
+  }
+});
+
+// REAL Admin Test Push Notification (no simulation — sends actual OS push via Web Push gateway)
+app.post('/api/push/test-admin', async (req: Request, res: Response) => {
+  try {
+    const { userId, includeAllAdminDevices } = req.body || {};
+    const access = verifyAudienceAccess(userId, 'admin');
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+
+    const status = getPushStatusForUser({ userId: String(userId).trim(), audience: 'admin' });
+    const targetIds = includeAllAdminDevices ? undefined : [String(userId).trim()];
+    const candidateCount = includeAllAdminDevices
+      ? (status.allAdminDevices?.length || 0)
+      : status.devices.length;
+
+    if (candidateCount === 0) {
+      return res.status(400).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        pruned: 0,
+        totalTargeted: 0,
+        error: 'No registered administrator device found. Tap "Enable Push on This Device" on your phone or browser first.',
+      });
+    }
+
+    const nowTime = new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const result = await dispatchRealWebPush({
+      audience: 'admin',
+      eventType: 'test',
+      title: 'Savouré Admin — Real Push Verified',
+      body: `Live device push delivered at ${nowTime}. Tap to open your Savouré ERP dashboard.`,
+      url: '/?view=admin&module=dashboard',
+      tag: `savoure-admin-test-${Date.now()}`,
+      targetUserIds: targetIds,
+      bypassPreferences: true,
+      data: { isTest: true, sentAt: new Date().toISOString() },
+    });
+
+    return res.json({
+      ...result,
+      message:
+        result.sent > 0
+          ? `Real OS push notification sent to ${result.sent} registered administrator device${result.sent === 1 ? '' : 's'}.`
+          : 'Push delivery failed. Check the device errors below or re-enable notifications on your phone.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to send test admin push notification.' });
+  }
+});
+
+// REAL Client Test Push Notification (strictly only to that client's registered devices)
+app.post('/api/push/test-client', async (req: Request, res: Response) => {
+  try {
+    const { userId } = req.body || {};
+    const access = verifyAudienceAccess(userId, 'client');
+    if (!access.ok) {
+      return res.status(403).json({ error: access.error });
+    }
+
+    const status = getPushStatusForUser({ userId: String(userId).trim(), audience: 'client' });
+    if (status.devices.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        sent: 0,
+        failed: 0,
+        pruned: 0,
+        totalTargeted: 0,
+        error: 'No registered device found for your merchant account. Enable push notifications on this device first.',
+      });
+    }
+
+    const nowTime = new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const result = await dispatchRealWebPush({
+      audience: 'client',
+      eventType: 'test',
+      title: 'Savouré Merchant — Push Alerts Active',
+      body: `Real device notification delivered at ${nowTime}. You will receive your order & invoice updates here.`,
+      url: '/?view=merchant&tab=my-orders',
+      tag: `savoure-client-test-${Date.now()}`,
+      targetUserIds: [String(userId).trim()],
+      bypassPreferences: true,
+      data: { isTest: true, sentAt: new Date().toISOString() },
+    });
+
+    return res.json({
+      ...result,
+      message:
+        result.sent > 0
+          ? `Real push notification sent to ${result.sent} of your registered device${result.sent === 1 ? '' : 's'}.`
+          : 'Push delivery failed. Please re-enable notifications on your device.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to send test client push notification.' });
+  }
+});
+
+// Legacy /api/fcm/* compatibility layer (routes order alerts through real Web Push engine)
+const orderNotificationsHistory: Array<{ id: string; orderId: string; orderNumber: string; merchantName: string; total: number; title: string; body: string; timestamp: string }> = [];
+
+app.post('/api/fcm/register-token', (req: Request, res: Response) => {
+  const { token } = req.body || {};
+  if (!token) return res.status(400).json({ error: 'Token is required.' });
+  return res.json({ success: true });
+});
+
+app.post('/api/fcm/send-order-notification', async (req: Request, res: Response) => {
+  try {
+    const { orderId, orderNumber, merchantName, total, title, body } = req.body || {};
     const notificationItem = {
       id: 'notif_' + Date.now(),
       orderId: orderId || '',
       orderNumber: orderNumber || 'ORD',
       merchantName: merchantName || 'Merchant',
       total: Number(total) || 0,
-      title: title || `🔔 New Order: ${orderNumber}`,
+      title: title || `New Order: ${orderNumber}`,
       body: body || `${merchantName} placed an order.`,
       timestamp: new Date().toISOString(),
     };
     orderNotificationsHistory.unshift(notificationItem);
     if (orderNotificationsHistory.length > 50) orderNotificationsHistory.pop();
 
-    console.log(`[FCM Server] Order Notification Broadcasted: ${notificationItem.orderNumber} from ${notificationItem.merchantName} (Total devices: ${registeredDeviceTokens.size})`);
-    return res.json({ success: true, deliveredToCount: registeredDeviceTokens.size, notification: notificationItem });
+    const delivery = await dispatchRealWebPush({
+      audience: 'admin',
+      eventType: 'new_order',
+      title: notificationItem.title,
+      body: notificationItem.body,
+      url: '/?view=admin&module=merchant-orders',
+      tag: `order-${notificationItem.orderId || notificationItem.orderNumber}`,
+      data: { orderId: notificationItem.orderId, orderNumber: notificationItem.orderNumber },
+    });
+
+    return res.json({ success: true, deliveredToCount: delivery.sent, delivery, notification: notificationItem });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
 });
 
-// Retrieve Order Push Notifications
 app.get('/api/fcm/notifications', (_req: Request, res: Response) => {
   res.json({ notifications: orderNotificationsHistory });
 });

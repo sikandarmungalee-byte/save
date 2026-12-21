@@ -24,11 +24,14 @@ const CART_STORAGE_KEY = 'savoure_website_enquiry_cart_v1';
 
 interface ShowcaseAppProps {
   onOpenAdmin: () => void;
+  initialMerchantTab?: string | null;
 }
 
-export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
+export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin, initialMerchantTab }) => {
   const { currentUser, products, showcaseProducts, categories } = useERP();
-  const [currentPage, setCurrentPage] = useState<string>('home');
+  const [currentPage, setCurrentPage] = useState<string>(() =>
+    initialMerchantTab ? 'merchant-login' : 'home'
+  );
   const [selectedCollection, setSelectedCollection] = useState<string>('ALL');
   const [productSearchQuery, setProductSearchQuery] = useState<string>('');
   const [isEnquiryModalOpen, setIsEnquiryModalOpen] = useState(false);
@@ -75,12 +78,25 @@ export const ShowcaseApp: React.FC<ShowcaseAppProps> = ({ onOpenAdmin }) => {
   }, [enquiryCart]);
 
   // Allow merchants to view either their portal or browse the public website
-  const [isViewingPortal, setIsViewingPortal] = useState<boolean>(false);
+  const [isViewingPortal, setIsViewingPortal] = useState<boolean>(() => Boolean(initialMerchantTab));
+
+  useEffect(() => {
+    if (initialMerchantTab) {
+      if (currentUser && currentUser.role === 'merchant') {
+        setIsViewingPortal(true);
+      } else {
+        setCurrentPage('merchant-login');
+      }
+    }
+  }, [initialMerchantTab, currentUser]);
 
   // If merchant explicitly chooses to view their ordering desk, show MerchantPortal
   if (isViewingPortal && currentUser && currentUser.role === 'merchant') {
+    const validTabs = ['place-order', 'my-orders', 'reports', 'invoices', 'credit-notes', 'delivery-notes'] as const;
+    const resolvedTab = validTabs.find((t) => t === initialMerchantTab);
     return (
       <MerchantPortal
+        initialTab={resolvedTab}
         onBackToWebsite={() => {
           setIsViewingPortal(false);
           setCurrentPage('home');

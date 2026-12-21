@@ -14,8 +14,10 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 
+import { PushNotificationPanel } from './PushNotificationPanel';
+
 export const CompanySettingsView: React.FC = () => {
-  const { company, updateCompany } = useERP();
+  const { company, updateCompany, currentUser } = useERP();
 
   const [form, setForm] = useState<CompanySettings>({ ...company });
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -410,6 +412,17 @@ export const CompanySettingsView: React.FC = () => {
           </button>
         </div>
       </form>
+
+      {/* Real Device Push Notifications (Admin Devices, Event Preferences & TEST PUSH NOTIFICATION) */}
+      {currentUser && currentUser.role !== 'merchant' && (
+        <PushNotificationPanel
+          audience="admin"
+          userId={currentUser.id}
+          userName={currentUser.name}
+          userEmail={currentUser.email}
+          theme="dark"
+        />
+      )}
     </div>
   );
 };

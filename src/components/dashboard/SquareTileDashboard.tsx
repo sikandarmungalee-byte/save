@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { InstallAppBanner } from '../InstallAppBanner';
 import { openUniversalInstallModal } from '../UniversalInstallModal';
+import { PushNotificationModal } from '../PushNotificationPanel';
 
 interface SquareTileDashboardProps {
   onSelectModule: (moduleId: string) => void;
@@ -41,6 +42,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showPushModal, setShowPushModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
   // Formatted current date
@@ -416,9 +418,38 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                       ))
                     )}
                   </div>
+
+                  {/* Real Device Push Notification Settings & Test Push Shortcut */}
+                  <div className="pt-2.5 mt-2.5 border-t border-stone-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNotifications(false);
+                        setShowPushModal(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] text-[#FFF9F0] text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Smartphone className="w-3.5 h-3.5 text-[#DE9E74]" />
+                        <span>Phone Push Alerts &amp; Test Push</span>
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#DE9E74]" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
+
+            {currentUser && currentUser.role !== 'merchant' && (
+              <PushNotificationModal
+                isOpen={showPushModal}
+                onClose={() => setShowPushModal(false)}
+                audience="admin"
+                userId={currentUser.id}
+                userName={currentUser.name}
+                userEmail={currentUser.email}
+              />
+            )}
 
             {/* User Profile Menu */}
             <div className="relative">

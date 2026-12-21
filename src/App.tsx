@@ -42,14 +42,37 @@ import { AdminLiveNewsFooter } from './components/dashboard/AdminLiveNewsFooter'
 
 interface MainLayoutProps {
   onGoToWebsite?: () => void;
+  initialModuleId?: string | null;
+  initialSubcategoryId?: string | null;
 }
 
-const MainLayout: React.FC<MainLayoutProps> = ({ onGoToWebsite }) => {
+const MainLayout: React.FC<MainLayoutProps> = ({
+  onGoToWebsite,
+  initialModuleId = null,
+  initialSubcategoryId = null,
+}) => {
   const { currentUser } = useERP();
 
   // Navigation State: null means home launcher with 18 square tiles
-  const [currentModuleId, setCurrentModuleId] = useState<string | null>(null);
-  const [currentSubcategoryId, setCurrentSubcategoryId] = useState<string | null>(null);
+  const [currentModuleId, setCurrentModuleId] = useState<string | null>(initialModuleId);
+  const [currentSubcategoryId, setCurrentSubcategoryId] = useState<string | null>(initialSubcategoryId);
+
+  // Sync deep-link updates (e.g. clicking an OS push notification while app is open)
+  useEffect(() => {
+    if (initialModuleId !== undefined) {
+      if (initialModuleId === 'dashboard') {
+        setCurrentModuleId(null);
+        setCurrentSubcategoryId(null);
+      } else if (initialModuleId) {
+        const mod = ERP_MODULES.find((m) => m.id === initialModuleId);
+        if (mod) {
+          setCurrentModuleId(mod.id);
+          setCurrentSubcategoryId(initialSubcategoryId || mod.subcategories?.[0]?.id || null);
+        }
+      }
+    }
+  }, [initialModuleId, initialSubcategoryId]);
+
   const [creditNotePreselect, setCreditNotePreselect] = useState<{
     invoiceId?: string;
     merchantOrderId?: string;
@@ -529,13 +552,68 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener('wheel', handleWheel);
   }, []);
 
+  const parseDeepLinkTarget = (rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl, window.location.origin);
+      const view = parsed.searchParams.get('view');
+      const moduleParam = parsed.searchParams.get('module');
+      const subParam = parsed.searchParams.get('sub');
+      const tabParam = parsed.searchParams.get('tab');
+      return { view, moduleParam, subParam, tabParam };
+    } catch {
+      return { view: null, moduleParam: null, subParam: null, tabParam: null };
+    }
+  };
+
+  const initialDeepLink = typeof window !== 'undefined' ? parseDeepLinkTarget(window.location.href) : { view: null, moduleParam: null, subParam: null, tabParam: null };
+
   const [viewMode, setViewMode] = useState<'website' | 'admin'>(() => {
+    if (initialDeepLink.view === 'admin') return 'admin';
+    if (initialDeepLink.view === 'merchant') return 'website';
     try {
       const saved = localStorage.getItem('savoure_view_mode');
       if (saved === 'admin' || saved === 'website') return saved;
     } catch {}
     return 'website';
   });
+
+  const [deepLinkAdminModule, setDeepLinkAdminModule] = useState<string | null>(() => {
+    if (initialDeepLink.view === 'admin' && initialDeepLink.moduleParam) {
+      return initialDeepLink.moduleParam;
+    }
+    if (initialDeepLink.view === 'pos') return 'pos';
+    if (initialDeepLink.view === 'scanner') return 'barcode-scanner';
+    if (initialDeepLink.view === 'stock') return 'stock';
+    return null;
+  });
+
+  const [deepLinkAdminSub, setDeepLinkAdminSub] = useState<string | null>(() => {
+    return initialDeepLink.view === 'admin' ? initialDeepLink.subParam : null;
+  });
+
+  const [deepLinkMerchantTab, setDeepLinkMerchantTab] = useState<string | null>(() => {
+    return initialDeepLink.view === 'merchant' ? (initialDeepLink.tabParam || 'my-orders') : null;
+  });
+
+  // Listen for Service Worker notification clicks while app is open
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'PUSH_NAVIGATE' && typeof event.data.url === 'string') {
+        const target = parseDeepLinkTarget(event.data.url);
+        if (target.view === 'admin') {
+          setViewMode('admin');
+          setDeepLinkAdminModule(target.moduleParam || 'dashboard');
+          setDeepLinkAdminSub(target.subParam || null);
+        } else if (target.view === 'merchant') {
+          setViewMode('website');
+          setDeepLinkMerchantTab(target.tabParam || 'my-orders');
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+  }, []);
 
   const handleSetViewMode = (mode: 'website' | 'admin') => {
     setViewMode(mode);
@@ -545,10 +623,21 @@ const AppContent: React.FC = () => {
   };
 
   if (viewMode === 'admin') {
-    return <MainLayout onGoToWebsite={() => handleSetViewMode('website')} />;
+    return (
+      <MainLayout
+        onGoToWebsite={() => handleSetViewMode('website')}
+        initialModuleId={deepLinkAdminModule}
+        initialSubcategoryId={deepLinkAdminSub}
+      />
+    );
   }
 
-  return <ShowcaseApp onOpenAdmin={() => handleSetViewMode('admin')} />;
+  return (
+    <ShowcaseApp
+      onOpenAdmin={() => handleSetViewMode('admin')}
+      initialMerchantTab={deepLinkMerchantTab}
+    />
+  );
 };
 
 export default function App() {

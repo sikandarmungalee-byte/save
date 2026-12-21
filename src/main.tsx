@@ -4,12 +4,12 @@ import './index.css';
 
 createRoot(document.getElementById('root')!).render(<App />);
 
-// Register PWA service worker for offline support and cross-platform installation
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Register unified PWA & Web Push service worker on secure contexts (HTTPS / localhost)
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
-      .then((reg) => console.log('[PWA] ServiceWorker registered with scope:', reg.scope))
-      .catch((err) => console.warn('[PWA] ServiceWorker registration warning:', err));
+      .register('/sw.js', { scope: '/' })
+      .then((reg) => console.log('[PWA/Push] ServiceWorker registered with scope:', reg.scope))
+      .catch((err) => console.warn('[PWA/Push] ServiceWorker registration warning:', err));
   });
 }

@@ -28,10 +28,10 @@ import {
   Snowflake
 } from 'lucide-react';
 import {
-  requestPushNotificationPermission,
   playOrderNotificationChime,
   triggerMobileVibration
 } from '../lib/fcmNotifications';
+import { registerDeviceForPush, sendAdminTestPush } from '../lib/pushClient';
 
 interface MerchantOrdersViewProps {
   initialStatusFilter?: string;
@@ -43,6 +43,7 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
   onIssueCreditNote,
 }) => {
   const {
+    currentUser,
     merchantOrders,
     creditNotes,
     updateMerchantOrderStatus,
@@ -85,29 +86,36 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
   const handleTestChimeAndNotification = async () => {
     playOrderNotificationChime();
     triggerMobileVibration();
-
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      try {
-        new Notification('🔔 Savouré FCM Test Alert', {
-          body: 'Push notifications and audio chime are actively connected on this device.',
-          icon: '/showcase/savoure-logo.png',
-        });
-      } catch (e) {}
+    try {
+      const res = await sendAdminTestPush({
+        userId: currentUser?.id || 'usr_master_savoure',
+        includeAllAdminDevices: true,
+      });
+      if (res.ok) {
+        setNotificationStatus(`✅ ${res.message || `Real OS push notification sent to ${res.sent} registered admin device(s)!`}`);
+      } else {
+        setNotificationStatus(`⚠️ ${res.error || res.message || 'No admin device registered yet. Enable Push first.'}`);
+      }
+    } catch (e: any) {
+      setNotificationStatus(`⚠️ Test push failed: ${e?.message}`);
     }
-
-    setNotificationStatus('🔊 Test chime played & vibration triggered successfully!');
-    setTimeout(() => setNotificationStatus(null), 4000);
+    setTimeout(() => setNotificationStatus(null), 6000);
   };
 
   const handleEnablePushNotifications = async () => {
     setIsRequestingPermission(true);
     try {
-      const res = await requestPushNotificationPermission('admin');
-      if (res.granted) {
+      const res = await registerDeviceForPush({
+        userId: currentUser?.id || 'usr_master_savoure',
+        userName: currentUser?.name,
+        userEmail: currentUser?.email,
+        audience: 'admin',
+      });
+      if (res.ok) {
         playOrderNotificationChime();
-        setNotificationStatus('✅ Push notifications enabled on this device! You will receive live alerts for merchant orders.');
+        setNotificationStatus(`✅ Real device push notifications enabled (${res.deviceLabel || 'This device'})!`);
       } else {
-        setNotificationStatus(`⚠️ Notification permission: ${res.error || 'Denied'}`);
+        setNotificationStatus(`⚠️ ${res.error || 'Notification permission denied'}`);
       }
     } catch (e: any) {
       setNotificationStatus(`Error: ${e?.message}`);

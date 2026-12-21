@@ -21,6 +21,7 @@ import {
   Download
 } from 'lucide-react';
 import { openUniversalInstallModal } from '../UniversalInstallModal';
+import { PushNotificationModal } from '../PushNotificationPanel';
 
 interface CompactTopNavProps {
   currentModule: ERPModule;
@@ -48,6 +49,7 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showModuleSwitcher, setShowModuleSwitcher] = useState(false);
+  const [showPushModal, setShowPushModal] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -320,6 +322,29 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
             <span className="font-serif tracking-wide hidden sm:inline">Download App</span>
             <span className="sm:hidden text-[11px]">App</span>
           </button>
+
+          {/* Admin Real Device Push Notifications Button */}
+          {currentUser && currentUser.role !== 'merchant' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowPushModal(true)}
+                className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl bg-white hover:bg-stone-50 text-[#391E0F] border border-stone-200 hover:border-[#CC8468] text-xs flex items-center gap-1.5 transition-colors shadow-2xs font-medium cursor-pointer"
+                title="Administrator Device Push Notifications & Test Push"
+              >
+                <Bell className="w-3.5 h-3.5 text-[#CC8468]" />
+                <span className="hidden lg:inline text-[11px]">Push Alerts</span>
+              </button>
+              <PushNotificationModal
+                isOpen={showPushModal}
+                onClose={() => setShowPushModal(false)}
+                audience="admin"
+                userId={currentUser.id}
+                userName={currentUser.name}
+                userEmail={currentUser.email}
+              />
+            </>
+          )}
 
           {/* Profile Button */}
           <div className="relative">

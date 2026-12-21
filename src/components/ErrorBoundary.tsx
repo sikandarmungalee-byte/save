@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertCircle, RefreshCw, Home } from 'lucide-react';
+import { dispatchAppPushEvent } from '../lib/pushClient';
 
 interface Props {
   children: ReactNode;
@@ -22,6 +23,14 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Savouré ERP Caught Error:', error, errorInfo);
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'system_error',
+      title: 'Savouré System Error Alert',
+      body: (error?.message || 'An unexpected application error occurred.').slice(0, 180),
+      url: '/?view=admin&module=dashboard',
+      tag: `sys-err-${Date.now()}`,
+    });
   }
 
   private handleReset = () => {

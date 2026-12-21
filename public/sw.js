@@ -3,7 +3,7 @@
 // Offline Caching, Network-First Sync, and Standalone App Gateway
 // ============================================================================
 
-const CACHE_VERSION = 'savoure-erp-v1.2.0';
+const CACHE_VERSION = 'savoure-erp-v1.3.0';
 const STATIC_CACHE_NAME = `static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE_NAME = `dynamic-${CACHE_VERSION}`;
 
@@ -40,7 +40,6 @@ self.addEventListener('activate', (event) => {
       return Promise.all(
         keys.map((key) => {
           if (key !== STATIC_CACHE_NAME && key !== DYNAMIC_CACHE_NAME) {
-            console.log('[Service Worker] Removing old cache partition:', key);
             return caches.delete(key);
           }
         })
@@ -127,6 +126,97 @@ self.addEventListener('fetch', (event) => {
         .catch(() => cachedRes);
 
       return cachedRes || fetchPromise;
+    })
+  );
+});
+
+// ============================================================================
+// REAL DEVICE WEB PUSH HANDLER (Android Chrome, iPhone Home Screen Safari, Desktop)
+// Works in background and when browser/app is closed
+// ============================================================================
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Savouré Alert',
+    body: 'You have a new update in Savouré.',
+    url: '/?view=admin&module=dashboard',
+    tag: 'savoure-push',
+    icon: '/icons/icon-192x192.png',
+    badge: '/icons/icon-192x192.png',
+    eventType: 'message',
+    audience: 'admin',
+    data: {},
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      try {
+        payload.body = event.data.text() || payload.body;
+      } catch {}
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: payload.icon || '/icons/icon-192x192.png',
+    badge: payload.badge || '/icons/icon-192x192.png',
+    tag: payload.tag || `savoure-${payload.audience || 'app'}-${Date.now()}`,
+    renotify: true,
+    vibrate: [200, 100, 200],
+    requireInteraction: payload.eventType === 'system_error' || payload.eventType === 'payment_failed',
+    data: {
+      url: payload.url || '/',
+      eventType: payload.eventType || 'message',
+      audience: payload.audience || 'admin',
+      ...(payload.data || {}),
+    },
+  };
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, options).then(() => {
+      // Also notify any open tabs so they can optionally play an audio chime or refresh
+      return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+        for (const client of windowClients) {
+          client.postMessage({
+            type: 'PUSH_RECEIVED',
+            payload,
+          });
+        }
+      });
+    })
+  );
+});
+
+// Handle tapping/clicking a real OS push notification — opens the exact relevant page
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const rawTargetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/';
+  const safePath =
+    typeof rawTargetUrl === 'string' && rawTargetUrl.startsWith('/') && !rawTargetUrl.startsWith('//')
+      ? rawTargetUrl
+      : '/';
+  const fullTargetUrl = new URL(safePath, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.location.origin)) {
+          client.postMessage({
+            type: 'PUSH_NAVIGATE',
+            url: safePath,
+            data: event.notification.data || {},
+          });
+          if ('focus' in client) {
+            return client.focus();
+          }
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(fullTargetUrl);
+      }
     })
   );
 });

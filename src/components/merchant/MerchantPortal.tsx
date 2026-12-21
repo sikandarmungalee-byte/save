@@ -66,6 +66,7 @@ import {
   findLinkedCustomerForMerchant,
   resolveMerchantProductRate,
 } from '../../utils/merchantPricing';
+import { PushNotificationModal } from '../PushNotificationPanel';
 
 // Helper to map bakery product to showcase photography
 export function getProductImage(prod: Product): string {
@@ -108,11 +109,14 @@ export function getProductSizes(prod: Product): ProductSizeOption[] {
   ];
 }
 
+type MerchantPortalTab = 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes';
+
 interface MerchantPortalProps {
   onBackToWebsite: () => void;
+  initialTab?: MerchantPortalTab;
 }
 
-export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite }) => {
+export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite, initialTab }) => {
   const {
     currentUser,
     users,
@@ -137,7 +141,14 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
   } = useERP();
 
   // Navigation tab: 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes'
-  const [activeTab, setActiveTab] = useState<'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes'>('place-order');
+  const [activeTab, setActiveTab] = useState<MerchantPortalTab>(initialTab || 'place-order');
+  const [showClientPushModal, setShowClientPushModal] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Search & filter states
   const [search, setSearch] = useState('');
@@ -982,6 +993,18 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
               )}
             </button>
 
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => setShowClientPushModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#CC8468]/25 hover:bg-[#CC8468]/40 text-[#FFE8D6] border border-[#CC8468]/50 text-xs font-semibold transition-all cursor-pointer"
+                title="Configure Real Phone Push Alerts for Your Account"
+              >
+                <Bell className="w-3.5 h-3.5 text-[#E0A282]" />
+                <span className="hidden sm:inline">Push Alerts</span>
+              </button>
+            )}
+
             <button
               onClick={onBackToWebsite}
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-all cursor-pointer"
@@ -998,6 +1021,17 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
             </button>
+
+            {currentUser && (
+              <PushNotificationModal
+                isOpen={showClientPushModal}
+                onClose={() => setShowClientPushModal(false)}
+                audience="client"
+                userId={currentUser.id}
+                userName={currentUser.merchantStoreName || currentUser.name}
+                userEmail={currentUser.email}
+              />
+            )}
           </div>
         </div>
 

@@ -1,0 +1,628 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { createRequire } from 'module';
+import type * as WebPushTypes from 'web-push';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as typeof WebPushTypes;
+
+export type PushAudience = 'admin' | 'client';
+
+export type AdminPushEventType =
+  | 'new_registration'
+  | 'payment_received'
+  | 'payment_failed'
+  | 'client_request'
+  | 'message'
+  | 'new_order'
+  | 'system_error';
+
+export type ClientPushEventType =
+  | 'order_updates'
+  | 'invoices'
+  | 'credit_notes'
+  | 'payments'
+  | 'messages';
+
+export type PushEventType = AdminPushEventType | ClientPushEventType | 'test';
+
+export interface AdminPushPreferences {
+  new_registration: boolean;
+  payment_received: boolean;
+  payment_failed: boolean;
+  client_request: boolean;
+  message: boolean;
+  new_order: boolean;
+  system_error: boolean;
+}
+
+export interface ClientPushPreferences {
+  order_updates: boolean;
+  invoices: boolean;
+  credit_notes: boolean;
+  payments: boolean;
+  messages: boolean;
+}
+
+export const DEFAULT_ADMIN_PUSH_PREFERENCES: AdminPushPreferences = {
+  new_registration: true,
+  payment_received: true,
+  payment_failed: true,
+  client_request: true,
+  message: true,
+  new_order: true,
+  system_error: true,
+};
+
+export const DEFAULT_CLIENT_PUSH_PREFERENCES: ClientPushPreferences = {
+  order_updates: true,
+  invoices: true,
+  credit_notes: true,
+  payments: true,
+  messages: true,
+};
+
+export interface WebPushSubscriptionPayload {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+export interface StoredPushDevice {
+  id: string; // Unique device record ID
+  deviceId: string; // Client-generated stable browser/device UUID
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+  deviceLabel: string;
+  platform: string;
+  isMobile: boolean;
+  isStandalone: boolean;
+  subscription: WebPushSubscriptionPayload;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface SafePushDevice {
+  id: string;
+  deviceId: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+  deviceLabel: string;
+  platform: string;
+  isMobile: boolean;
+  isStandalone: boolean;
+  endpointHost: string;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface PushDeliveryRecord {
+  id: string;
+  timestamp: string;
+  audience: PushAudience;
+  eventType: PushEventType;
+  title: string;
+  body: string;
+  url: string;
+  targetUserIds?: string[];
+  totalTargeted: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  errors?: string[];
+}
+
+interface PushStoreFile {
+  vapid: {
+    publicKey: string;
+    privateKey: string;
+    subject: string;
+  };
+  devices: StoredPushDevice[];
+  preferences: Record<string, AdminPushPreferences | ClientPushPreferences>;
+  deliveryLog: PushDeliveryRecord[];
+}
+
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL ? path.resolve('/tmp', 'savoure-data') : path.resolve(process.cwd(), 'data');
+const PUSH_STORE_FILE = path.resolve(DATA_DIR, 'push-store.json');
+
+let vapidConfigured = false;
+
+function buildPrefKey(audience: PushAudience, userId: string): string {
+  return `${audience}::${String(userId || '').trim().toLowerCase()}`;
+}
+
+function ensureStore(): PushStoreFile {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+
+  let store: PushStoreFile | null = null;
+  if (fs.existsSync(PUSH_STORE_FILE)) {
+    try {
+      const raw = fs.readFileSync(PUSH_STORE_FILE, 'utf-8');
+      store = JSON.parse(raw) as PushStoreFile;
+    } catch (err) {
+      console.warn('[PushService] Could not parse existing push store, initializing fresh store:', err);
+      store = null;
+    }
+  }
+
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const envSubject = (process.env.VAPID_SUBJECT || 'mailto:info@savoure.co.za').trim();
+
+  let changed = false;
+  if (!store || typeof store !== 'object') {
+    const generated = envPub && envPriv ? { publicKey: envPub, privateKey: envPriv } : webpush.generateVAPIDKeys();
+    store = {
+      vapid: {
+        publicKey: generated.publicKey,
+        privateKey: generated.privateKey,
+        subject: envSubject,
+      },
+      devices: [],
+      preferences: {},
+      deliveryLog: [],
+    };
+    changed = true;
+  } else {
+    if (!store.vapid || !store.vapid.publicKey || !store.vapid.privateKey) {
+      const generated = envPub && envPriv ? { publicKey: envPub, privateKey: envPriv } : webpush.generateVAPIDKeys();
+      store.vapid = {
+        publicKey: generated.publicKey,
+        privateKey: generated.privateKey,
+        subject: envSubject,
+      };
+      changed = true;
+    } else if (envPub && envPriv && (store.vapid.publicKey !== envPub || store.vapid.privateKey !== envPriv)) {
+      store.vapid = {
+        publicKey: envPub,
+        privateKey: envPriv,
+        subject: envSubject,
+      };
+      changed = true;
+    }
+    if (!Array.isArray(store.devices)) {
+      store.devices = [];
+      changed = true;
+    }
+    if (!store.preferences || typeof store.preferences !== 'object') {
+      store.preferences = {};
+      changed = true;
+    }
+    if (!Array.isArray(store.deliveryLog)) {
+      store.deliveryLog = [];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    saveStore(store);
+  }
+
+  if (!vapidConfigured) {
+    webpush.setVapidDetails(store.vapid.subject, store.vapid.publicKey, store.vapid.privateKey);
+    vapidConfigured = true;
+  }
+
+  return store;
+}
+
+function saveStore(store: PushStoreFile): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  fs.writeFileSync(PUSH_STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
+}
+
+export function getPublicVapidConfig(): { publicKey: string; subject: string; configured: boolean } {
+  const store = ensureStore();
+  return {
+    publicKey: store.vapid.publicKey,
+    subject: store.vapid.subject,
+    configured: Boolean(store.vapid.publicKey && store.vapid.privateKey),
+  };
+}
+
+export function validatePushSubscription(sub: any): WebPushSubscriptionPayload | null {
+  if (!sub || typeof sub !== 'object') return null;
+  if (typeof sub.endpoint !== 'string' || !sub.endpoint.trim()) return null;
+  try {
+    const parsed = new URL(sub.endpoint);
+    if (parsed.protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  if (!sub.keys || typeof sub.keys !== 'object') return null;
+  if (typeof sub.keys.p256dh !== 'string' || sub.keys.p256dh.length < 16) return null;
+  if (typeof sub.keys.auth !== 'string' || sub.keys.auth.length < 8) return null;
+
+  return {
+    endpoint: sub.endpoint.trim(),
+    expirationTime: sub.expirationTime ?? null,
+    keys: {
+      p256dh: sub.keys.p256dh.trim(),
+      auth: sub.keys.auth.trim(),
+    },
+  };
+}
+
+function toSafeDevice(d: StoredPushDevice): SafePushDevice {
+  let endpointHost = 'push-gateway';
+  try {
+    endpointHost = new URL(d.subscription.endpoint).hostname;
+  } catch {}
+  return {
+    id: d.id,
+    deviceId: d.deviceId,
+    userId: d.userId,
+    userName: d.userName,
+    userEmail: d.userEmail,
+    audience: d.audience,
+    deviceLabel: d.deviceLabel,
+    platform: d.platform,
+    isMobile: d.isMobile,
+    isStandalone: d.isStandalone,
+    endpointHost,
+    createdAt: d.createdAt,
+    lastSeenAt: d.lastSeenAt,
+  };
+}
+
+export function registerPushDevice(params: {
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+  deviceId?: string;
+  deviceLabel?: string;
+  platform?: string;
+  isMobile?: boolean;
+  isStandalone?: boolean;
+  subscription: WebPushSubscriptionPayload;
+}): { device: SafePushDevice; totalForUser: number; totalForAudience: number } {
+  const store = ensureStore();
+  const now = new Date().toISOString();
+  const cleanUserId = String(params.userId).trim();
+  const cleanDeviceId =
+    (params.deviceId || '').trim() ||
+    'dev_' + crypto.createHash('sha256').update(params.subscription.endpoint).digest('hex').slice(0, 16);
+
+  // Deduplicate by endpoint OR same (audience + userId + deviceId)
+  // Also enforce strict audience separation: if the same browser endpoint re-registers under a different audience or user, replace it so alerts never leak across accounts.
+  const existingIdx = store.devices.findIndex(
+    (d) =>
+      d.subscription.endpoint === params.subscription.endpoint ||
+      (d.audience === params.audience && d.userId === cleanUserId && d.deviceId === cleanDeviceId)
+  );
+
+  // Remove any other stale entry matching the same endpoint
+  store.devices = store.devices.filter((d, idx) => idx === existingIdx || d.subscription.endpoint !== params.subscription.endpoint);
+
+  const record: StoredPushDevice = {
+    id: existingIdx >= 0 ? store.devices[existingIdx].id : 'pdev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+    deviceId: cleanDeviceId,
+    userId: cleanUserId,
+    userName: params.userName || undefined,
+    userEmail: params.userEmail || undefined,
+    audience: params.audience,
+    deviceLabel: (params.deviceLabel || 'Web Browser').slice(0, 80),
+    platform: (params.platform || 'Unknown').slice(0, 60),
+    isMobile: Boolean(params.isMobile),
+    isStandalone: Boolean(params.isStandalone),
+    subscription: params.subscription,
+    createdAt: existingIdx >= 0 ? store.devices[existingIdx].createdAt : now,
+    lastSeenAt: now,
+  };
+
+  if (existingIdx >= 0) {
+    store.devices[existingIdx] = record;
+  } else {
+    store.devices.unshift(record);
+  }
+
+  // Ensure default preferences exist for this user
+  const prefKey = buildPrefKey(params.audience, cleanUserId);
+  if (!store.preferences[prefKey]) {
+    store.preferences[prefKey] =
+      params.audience === 'admin'
+        ? { ...DEFAULT_ADMIN_PUSH_PREFERENCES }
+        : { ...DEFAULT_CLIENT_PUSH_PREFERENCES };
+  }
+
+  saveStore(store);
+
+  const totalForUser = store.devices.filter((d) => d.audience === params.audience && d.userId === cleanUserId).length;
+  const totalForAudience = store.devices.filter((d) => d.audience === params.audience).length;
+
+  return {
+    device: toSafeDevice(record),
+    totalForUser,
+    totalForAudience,
+  };
+}
+
+export function unregisterPushDevice(params: {
+  userId: string;
+  audience: PushAudience;
+  deviceId?: string;
+  recordId?: string;
+  endpoint?: string;
+  allowAnyAdminDevice?: boolean;
+}): { removedCount: number } {
+  const store = ensureStore();
+  const cleanUserId = String(params.userId).trim();
+  const before = store.devices.length;
+
+  store.devices = store.devices.filter((d) => {
+    if (d.audience !== params.audience) return true;
+    const ownerMatches = d.userId === cleanUserId || (params.audience === 'admin' && params.allowAnyAdminDevice);
+    if (!ownerMatches) return true;
+    if (params.recordId && d.id === params.recordId) return false;
+    if (params.deviceId && d.deviceId === params.deviceId) return false;
+    if (params.endpoint && d.subscription.endpoint === params.endpoint) return false;
+    return true;
+  });
+
+  const removedCount = before - store.devices.length;
+  if (removedCount > 0) {
+    saveStore(store);
+  }
+  return { removedCount };
+}
+
+export function getUserPushPreferences(
+  audience: PushAudience,
+  userId: string
+): AdminPushPreferences | ClientPushPreferences {
+  const store = ensureStore();
+  const key = buildPrefKey(audience, userId);
+  const existing = store.preferences[key];
+  if (audience === 'admin') {
+    return { ...DEFAULT_ADMIN_PUSH_PREFERENCES, ...(existing as Partial<AdminPushPreferences> | undefined) };
+  }
+  return { ...DEFAULT_CLIENT_PUSH_PREFERENCES, ...(existing as Partial<ClientPushPreferences> | undefined) };
+}
+
+export function updateUserPushPreferences(
+  audience: PushAudience,
+  userId: string,
+  partial: Record<string, unknown>
+): AdminPushPreferences | ClientPushPreferences {
+  const store = ensureStore();
+  const key = buildPrefKey(audience, userId);
+
+  if (audience === 'admin') {
+    const current = { ...DEFAULT_ADMIN_PUSH_PREFERENCES, ...(store.preferences[key] as Partial<AdminPushPreferences> | undefined) };
+    const allowed: (keyof AdminPushPreferences)[] = [
+      'new_registration',
+      'payment_received',
+      'payment_failed',
+      'client_request',
+      'message',
+      'new_order',
+      'system_error',
+    ];
+    for (const k of allowed) {
+      if (typeof partial[k] === 'boolean') {
+        current[k] = partial[k] as boolean;
+      }
+    }
+    store.preferences[key] = current;
+    saveStore(store);
+    return current;
+  } else {
+    const current = { ...DEFAULT_CLIENT_PUSH_PREFERENCES, ...(store.preferences[key] as Partial<ClientPushPreferences> | undefined) };
+    const allowed: (keyof ClientPushPreferences)[] = [
+      'order_updates',
+      'invoices',
+      'credit_notes',
+      'payments',
+      'messages',
+    ];
+    for (const k of allowed) {
+      if (typeof partial[k] === 'boolean') {
+        current[k] = partial[k] as boolean;
+      }
+    }
+    store.preferences[key] = current;
+    saveStore(store);
+    return current;
+  }
+}
+
+export function getPushStatusForUser(params: { userId: string; audience: PushAudience; currentDeviceId?: string }) {
+  const store = ensureStore();
+  const cleanUserId = String(params.userId).trim();
+
+  const userDevices = store.devices
+    .filter((d) => d.audience === params.audience && d.userId === cleanUserId)
+    .map(toSafeDevice);
+
+  // For admins, also return all registered admin devices across admin accounts so multi-admin setup is visible
+  const allAdminDevices =
+    params.audience === 'admin'
+      ? store.devices.filter((d) => d.audience === 'admin').map(toSafeDevice)
+      : undefined;
+
+  const isCurrentDeviceRegistered = Boolean(
+    params.currentDeviceId &&
+      userDevices.some((d) => d.deviceId === params.currentDeviceId)
+  );
+
+  const recentDeliveries = store.deliveryLog
+    .filter((entry) => {
+      if (entry.audience !== params.audience) return false;
+      if (params.audience === 'client') {
+        return Array.isArray(entry.targetUserIds) && entry.targetUserIds.includes(cleanUserId);
+      }
+      return true;
+    })
+    .slice(0, 15);
+
+  return {
+    vapidPublicKey: store.vapid.publicKey,
+    audience: params.audience,
+    userId: cleanUserId,
+    isCurrentDeviceRegistered,
+    devices: userDevices,
+    allAdminDevices,
+    preferences: getUserPushPreferences(params.audience, cleanUserId),
+    recentDeliveries,
+  };
+}
+
+export interface DispatchPushParams {
+  audience: PushAudience;
+  eventType: PushEventType;
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  targetUserIds?: string[]; // Required for 'client'; optional for 'admin' (omit to target all opted-in admins)
+  targetEmails?: string[]; // Optional fallback match for client accounts
+  data?: Record<string, string | number | boolean>;
+  bypassPreferences?: boolean; // Only true for explicit manual TEST PUSH NOTIFICATION
+}
+
+export interface DispatchPushResult {
+  ok: boolean;
+  totalTargeted: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  errors: string[];
+  deliveryId: string;
+}
+
+export async function dispatchRealWebPush(params: DispatchPushParams): Promise<DispatchPushResult> {
+  const store = ensureStore();
+  const now = new Date().toISOString();
+
+  // Strict audience isolation
+  let candidates = store.devices.filter((d) => d.audience === params.audience);
+
+  if (params.audience === 'client') {
+    const idSet = new Set((params.targetUserIds || []).map((id) => String(id).trim()).filter(Boolean));
+    const emailSet = new Set((params.targetEmails || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean));
+    if (idSet.size === 0 && emailSet.size === 0) {
+      // Never broadcast a client notification to all clients!
+      return {
+        ok: false,
+        totalTargeted: 0,
+        sent: 0,
+        failed: 0,
+        pruned: 0,
+        errors: ['No target client user specified.'],
+        deliveryId: 'dlv_' + Date.now(),
+      };
+    }
+    candidates = candidates.filter(
+      (d) =>
+        idSet.has(d.userId) ||
+        (d.userEmail ? emailSet.has(d.userEmail.trim().toLowerCase()) : false)
+    );
+  } else if (params.targetUserIds && params.targetUserIds.length > 0) {
+    const idSet = new Set(params.targetUserIds.map((id) => String(id).trim()).filter(Boolean));
+    candidates = candidates.filter((d) => idSet.has(d.userId));
+  }
+
+  // Filter by per-user event preference (unless explicit test push)
+  if (!params.bypassPreferences && params.eventType !== 'test') {
+    candidates = candidates.filter((device) => {
+      const prefs = getUserPushPreferences(params.audience, device.userId) as unknown as Record<string, boolean>;
+      return prefs[params.eventType] !== false;
+    });
+  }
+
+  const payloadJson = JSON.stringify({
+    title: params.title,
+    body: params.body,
+    url: params.url || '/',
+    tag: params.tag || `savoure-${params.audience}-${params.eventType}`,
+    eventType: params.eventType,
+    audience: params.audience,
+    icon: '/icons/icon-192x192.png',
+    badge: '/icons/icon-192x192.png',
+    timestamp: Date.now(),
+    data: params.data || {},
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const expiredDeviceIds = new Set<string>();
+  const errors: string[] = [];
+
+  await Promise.all(
+    candidates.map(async (device) => {
+      try {
+        await webpush.sendNotification(device.subscription, payloadJson, {
+          TTL: 60 * 60 * 12, // 12 hours delivery window for offline/asleep phones
+          urgency: params.eventType === 'system_error' || params.eventType === 'payment_failed' || params.eventType === 'new_order' ? 'high' : 'normal',
+        });
+        sent += 1;
+        device.lastSeenAt = now;
+      } catch (err: any) {
+        failed += 1;
+        const statusCode = Number(err?.statusCode || 0);
+        const msg = err?.body || err?.message || `HTTP ${statusCode || 'error'}`;
+        // 404 Not Found or 410 Gone means subscription expired / user revoked / browser reset -> auto-prune
+        if (statusCode === 404 || statusCode === 410) {
+          expiredDeviceIds.add(device.id);
+          errors.push(`Removed expired device "${device.deviceLabel}" (HTTP ${statusCode})`);
+        } else {
+          errors.push(`Device "${device.deviceLabel}": ${String(msg).slice(0, 140)}`);
+        }
+      }
+    })
+  );
+
+  const pruned = expiredDeviceIds.size;
+  if (pruned > 0) {
+    store.devices = store.devices.filter((d) => !expiredDeviceIds.has(d.id));
+  }
+
+  const deliveryId = 'dlv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const logEntry: PushDeliveryRecord = {
+    id: deliveryId,
+    timestamp: now,
+    audience: params.audience,
+    eventType: params.eventType,
+    title: params.title,
+    body: params.body,
+    url: params.url || '/',
+    targetUserIds: params.targetUserIds,
+    totalTargeted: candidates.length,
+    sent,
+    failed,
+    pruned,
+    errors: errors.length > 0 ? errors.slice(0, 5) : undefined,
+  };
+
+  store.deliveryLog.unshift(logEntry);
+  if (store.deliveryLog.length > 100) {
+    store.deliveryLog = store.deliveryLog.slice(0, 100);
+  }
+
+  saveStore(store);
+
+  return {
+    ok: sent > 0,
+    totalTargeted: candidates.length,
+    sent,
+    failed,
+    pruned,
+    errors,
+    deliveryId,
+  };
+}

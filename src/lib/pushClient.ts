@@ -1,0 +1,509 @@
+// ============================================================================
+// Savouré Real Device Web Push Client (W3C Push API + VAPID)
+// Supports Android Chrome (background/closed), iPhone Safari Home Screen PWAs
+// (iOS 16.4+ standalone mode), and Desktop browsers.
+// Never contains private keys — fetches only the public VAPID key from backend.
+// ============================================================================
+
+export type PushAudience = 'admin' | 'client';
+
+export type AdminPushEventType =
+  | 'new_registration'
+  | 'payment_received'
+  | 'payment_failed'
+  | 'client_request'
+  | 'message'
+  | 'new_order'
+  | 'system_error';
+
+export type ClientPushEventType =
+  | 'order_updates'
+  | 'invoices'
+  | 'credit_notes'
+  | 'payments'
+  | 'messages';
+
+export type PushEventType = AdminPushEventType | ClientPushEventType | 'test';
+
+export interface AdminPushPreferences {
+  new_registration: boolean;
+  payment_received: boolean;
+  payment_failed: boolean;
+  client_request: boolean;
+  message: boolean;
+  new_order: boolean;
+  system_error: boolean;
+}
+
+export interface ClientPushPreferences {
+  order_updates: boolean;
+  invoices: boolean;
+  credit_notes: boolean;
+  payments: boolean;
+  messages: boolean;
+}
+
+export interface SafePushDevice {
+  id: string;
+  deviceId: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+  deviceLabel: string;
+  platform: string;
+  isMobile: boolean;
+  isStandalone: boolean;
+  endpointHost: string;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface PushDeliveryRecord {
+  id: string;
+  timestamp: string;
+  audience: PushAudience;
+  eventType: PushEventType;
+  title: string;
+  body: string;
+  url: string;
+  totalTargeted: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  errors?: string[];
+}
+
+export interface PushStatusResponse {
+  vapidPublicKey: string;
+  audience: PushAudience;
+  userId: string;
+  isCurrentDeviceRegistered: boolean;
+  devices: SafePushDevice[];
+  allAdminDevices?: SafePushDevice[];
+  preferences: AdminPushPreferences | ClientPushPreferences;
+  recentDeliveries: PushDeliveryRecord[];
+}
+
+export interface PushEnvironmentInfo {
+  isSecureContext: boolean;
+  isIOS: boolean;
+  isAndroid: boolean;
+  isMobile: boolean;
+  isStandalone: boolean;
+  hasServiceWorker: boolean;
+  hasPushManager: boolean;
+  hasNotificationApi: boolean;
+  supportsPush: boolean;
+  requiresHomeScreenInstall: boolean;
+  permission: NotificationPermission | 'unsupported';
+  deviceLabel: string;
+  platform: string;
+}
+
+const DEVICE_ID_STORAGE_KEY = 'savoure_push_device_id_v1';
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `dev_${crypto.randomUUID()}`
+        : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function detectPushEnvironment(): PushEnvironmentInfo {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      isSecureContext: false,
+      isIOS: false,
+      isAndroid: false,
+      isMobile: false,
+      isStandalone: false,
+      hasServiceWorker: false,
+      hasPushManager: false,
+      hasNotificationApi: false,
+      supportsPush: false,
+      requiresHomeScreenInstall: false,
+      permission: 'unsupported',
+      deviceLabel: 'Unknown Device',
+      platform: 'Unknown',
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isMobile = isIOS || isAndroid || /Mobile/i.test(ua);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    (navigator as any).standalone === true;
+
+  const isSecureContext = Boolean(window.isSecureContext);
+  const hasServiceWorker = 'serviceWorker' in navigator;
+  const hasPushManager = 'PushManager' in window;
+  const hasNotificationApi = typeof Notification !== 'undefined';
+
+  // iPhone Safari requires Add to Home Screen (standalone PWA mode) before Web Push & Notification APIs activate
+  const requiresHomeScreenInstall = isIOS && !isStandalone;
+  const supportsPush =
+    isSecureContext &&
+    hasServiceWorker &&
+    hasPushManager &&
+    hasNotificationApi &&
+    !requiresHomeScreenInstall;
+
+  const permission: NotificationPermission | 'unsupported' = hasNotificationApi
+    ? Notification.permission
+    : 'unsupported';
+
+  let browserName = 'Browser';
+  if (/Edg\//i.test(ua)) browserName = 'Edge';
+  else if (/SamsungBrowser/i.test(ua)) browserName = 'Samsung Internet';
+  else if (/CriOS/i.test(ua)) browserName = 'Chrome iOS';
+  else if (/Chrome\//i.test(ua)) browserName = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browserName = 'Firefox';
+  else if (/Safari\//i.test(ua)) browserName = 'Safari';
+
+  let osName = 'Desktop';
+  if (isIOS) osName = /iPad/i.test(ua) ? 'iPad' : 'iPhone';
+  else if (isAndroid) osName = 'Android';
+  else if (/Macintosh|Mac OS/i.test(ua)) osName = 'macOS';
+  else if (/Windows/i.test(ua)) osName = 'Windows';
+  else if (/Linux/i.test(ua)) osName = 'Linux';
+
+  const deviceLabel = isIOS && isStandalone
+    ? `${osName} Home Screen App`
+    : isAndroid && isStandalone
+      ? `${osName} Installed App`
+      : `${osName} (${browserName})`;
+
+  return {
+    isSecureContext,
+    isIOS,
+    isAndroid,
+    isMobile,
+    isStandalone,
+    hasServiceWorker,
+    hasPushManager,
+    hasNotificationApi,
+    supportsPush,
+    requiresHomeScreenInstall,
+    permission,
+    deviceLabel,
+    platform: `${osName} · ${browserName}`,
+  };
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function ensurePushServiceWorker(): Promise<ServiceWorkerRegistration> {
+  if (!('serviceWorker' in navigator)) {
+    throw new Error('Service workers are not supported in this browser.');
+  }
+  const existing = await navigator.serviceWorker.getRegistration('/');
+  if (existing) {
+    await existing.update().catch(() => {});
+  } else {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  }
+  return await navigator.serviceWorker.ready;
+}
+
+export async function registerDeviceForPush(params: {
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  audience: PushAudience;
+}): Promise<{ ok: boolean; deviceLabel?: string; error?: string }> {
+  const env = detectPushEnvironment();
+
+  if (!env.isSecureContext) {
+    return {
+      ok: false,
+      error: 'Push notifications require a secure HTTPS connection.',
+    };
+  }
+
+  // Strict iPhone Safari rule: NEVER request notification permission before Add to Home Screen install
+  if (env.requiresHomeScreenInstall) {
+    return {
+      ok: false,
+      error:
+        'On iPhone, tap Share → Add to Home Screen first, open Savouré from your Home Screen icon, then tap Enable Push Notifications.',
+    };
+  }
+
+  if (!env.supportsPush) {
+    return {
+      ok: false,
+      error:
+        'This browser does not support Web Push notifications. Use Chrome/Edge/Samsung Internet on Android, or Safari Home Screen App on iPhone (iOS 16.4+).',
+    };
+  }
+
+  try {
+    // Request permission explicitly on user gesture
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      return {
+        ok: false,
+        error:
+          permission === 'denied'
+            ? 'Notification permission was blocked. Please enable Notifications for this site in your browser or phone Settings, then try again.'
+            : 'Notification permission prompt was dismissed.',
+      };
+    }
+
+    // Fetch public VAPID key from backend
+    const keyRes = await fetch('/api/push/vapid-public-key');
+    const keyData = await keyRes.json();
+    if (!keyRes.ok || !keyData?.publicKey) {
+      throw new Error(keyData?.error || 'Could not retrieve server VAPID public key.');
+    }
+
+    const registration = await ensurePushServiceWorker();
+    const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      // Check if existing subscription uses a different VAPID key; if so, re-subscribe cleanly
+      try {
+        const existingKey = subscription.options?.applicationServerKey;
+        if (existingKey) {
+          const existingBytes = new Uint8Array(existingKey);
+          const sameLength = existingBytes.length === applicationServerKey.length;
+          const sameKey =
+            sameLength && existingBytes.every((b, idx) => b === applicationServerKey[idx]);
+          if (!sameKey) {
+            await subscription.unsubscribe();
+            subscription = null;
+          }
+        }
+      } catch {
+        // Proceed with existing subscription if browser hides options
+      }
+    }
+
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey as BufferSource,
+      });
+    }
+
+    const subJson = subscription.toJSON();
+    const deviceId = getOrCreateDeviceId();
+
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: params.userId,
+        userName: params.userName,
+        userEmail: params.userEmail,
+        audience: params.audience,
+        deviceId,
+        deviceLabel: env.deviceLabel,
+        platform: env.platform,
+        isMobile: env.isMobile,
+        isStandalone: env.isStandalone,
+        subscription: {
+          endpoint: subJson.endpoint,
+          expirationTime: subJson.expirationTime ?? null,
+          keys: subJson.keys,
+        },
+      }),
+    });
+
+    const saveData = await saveRes.json();
+    if (!saveRes.ok) {
+      throw new Error(saveData?.error || 'Failed to register device on server.');
+    }
+
+    return { ok: true, deviceLabel: env.deviceLabel };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Failed to enable push notifications on this device.',
+    };
+  }
+}
+
+export async function unregisterDeviceForPush(params: {
+  userId: string;
+  audience: PushAudience;
+  deviceId?: string;
+  recordId?: string;
+  isCurrentDevice?: boolean;
+  allowAnyAdminDevice?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    let endpoint: string | undefined;
+    if (params.isCurrentDevice && 'serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const sub = await reg?.pushManager?.getSubscription();
+        if (sub) {
+          endpoint = sub.endpoint;
+          await sub.unsubscribe().catch(() => {});
+        }
+      } catch {}
+    }
+
+    const res = await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: params.userId,
+        audience: params.audience,
+        deviceId: params.deviceId,
+        recordId: params.recordId,
+        endpoint,
+        allowAnyAdminDevice: params.allowAnyAdminDevice,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'Failed to remove device.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Failed to remove device.' };
+  }
+}
+
+export async function fetchPushStatus(params: {
+  userId: string;
+  audience: PushAudience;
+}): Promise<PushStatusResponse> {
+  const deviceId = getOrCreateDeviceId();
+  const qs = new URLSearchParams({
+    userId: params.userId,
+    audience: params.audience,
+    deviceId,
+  });
+  const res = await fetch(`/api/push/status?${qs.toString()}`);
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'Failed to load push status.');
+  }
+  return data as PushStatusResponse;
+}
+
+export async function savePushPreferences(params: {
+  userId: string;
+  audience: PushAudience;
+  preferences: Partial<AdminPushPreferences | ClientPushPreferences>;
+}): Promise<AdminPushPreferences | ClientPushPreferences> {
+  const res = await fetch('/api/push/preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'Failed to update notification preferences.');
+  }
+  return data.preferences;
+}
+
+export async function sendAdminTestPush(params: {
+  userId: string;
+  includeAllAdminDevices?: boolean;
+}): Promise<{
+  ok: boolean;
+  sent: number;
+  failed: number;
+  pruned: number;
+  totalTargeted: number;
+  message?: string;
+  error?: string;
+  errors?: string[];
+}> {
+  const res = await fetch('/api/push/test-admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  return {
+    ok: Boolean(res.ok && data?.ok),
+    sent: Number(data?.sent || 0),
+    failed: Number(data?.failed || 0),
+    pruned: Number(data?.pruned || 0),
+    totalTargeted: Number(data?.totalTargeted || 0),
+    message: data?.message,
+    error: data?.error,
+    errors: data?.errors,
+  };
+}
+
+export async function sendClientTestPush(params: {
+  userId: string;
+}): Promise<{
+  ok: boolean;
+  sent: number;
+  failed: number;
+  pruned: number;
+  totalTargeted: number;
+  message?: string;
+  error?: string;
+  errors?: string[];
+}> {
+  const res = await fetch('/api/push/test-client', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  return {
+    ok: Boolean(res.ok && data?.ok),
+    sent: Number(data?.sent || 0),
+    failed: Number(data?.failed || 0),
+    pruned: Number(data?.pruned || 0),
+    totalTargeted: Number(data?.totalTargeted || 0),
+    message: data?.message,
+    error: data?.error,
+    errors: data?.errors,
+  };
+}
+
+export async function dispatchAppPushEvent(params: {
+  audience: PushAudience;
+  eventType: PushEventType;
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  targetUserIds?: string[];
+  targetEmails?: string[];
+  data?: Record<string, string | number | boolean>;
+}): Promise<void> {
+  try {
+    await fetch('/api/push/dispatch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+  } catch (err) {
+    console.warn('[PushClient] Event dispatch notice:', err);
+  }
+}
