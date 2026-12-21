@@ -104,6 +104,43 @@ export interface PushEnvironmentInfo {
 }
 
 const DEVICE_ID_STORAGE_KEY = 'savoure_push_device_id_v1';
+const PUSH_OPTIN_PREFIX = 'savoure_push_opted_in_v1_';
+
+function buildOptInKey(audience: PushAudience, userId: string): string {
+  return `${PUSH_OPTIN_PREFIX}${audience}_${String(userId).trim()}`;
+}
+
+export function setPushOptIn(audience: PushAudience, userId: string, optedIn: boolean): void {
+  try {
+    const key = buildOptInKey(audience, userId);
+    if (optedIn) {
+      localStorage.setItem(key, '1');
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+export function hasPushOptIn(audience: PushAudience, userId: string): boolean {
+  try {
+    return localStorage.getItem(buildOptInKey(audience, userId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function hasAnyOtherPushOptIn(excludeAudience: PushAudience, excludeUserId: string): boolean {
+  try {
+    const excludedKey = buildOptInKey(excludeAudience, excludeUserId);
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(PUSH_OPTIN_PREFIX) && k !== excludedKey && localStorage.getItem(k) === '1') {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
 
 export function getOrCreateDeviceId(): string {
   try {
@@ -378,6 +415,7 @@ export async function registerDeviceForPush(params: {
       throw new Error(saveParsed.data?.error || `Failed to save device registration on server (HTTP ${saveParsed.status}).`);
     }
 
+    setPushOptIn(params.audience, params.userId, true);
     return { ok: true, deviceLabel: env.deviceLabel };
   } catch (err: any) {
     const rawMsg = err?.message || '';
@@ -408,6 +446,10 @@ export async function syncExistingPushSubscription(params: {
 }): Promise<{ synced: boolean }> {
   try {
     if (!params.userId) return { synced: false };
+    // Only auto-sync if this device explicitly opted in for THIS (audience + userId)
+    if (!hasPushOptIn(params.audience, params.userId)) {
+      return { synced: false };
+    }
     const env = detectPushEnvironment();
     if (!env.supportsPush || env.permission !== 'granted') {
       return { synced: false };
@@ -495,13 +537,19 @@ export async function unregisterDeviceForPush(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     let endpoint: string | undefined;
+    if (params.isCurrentDevice) {
+      setPushOptIn(params.audience, params.userId, false);
+    }
     if (params.isCurrentDevice && 'serviceWorker' in navigator) {
       try {
         const reg = await navigator.serviceWorker.getRegistration('/');
         const sub = await reg?.pushManager?.getSubscription();
         if (sub) {
           endpoint = sub.endpoint;
-          await sub.unsubscribe().catch(() => {});
+          // Only tear down the OS browser push subscription if NO other role/account on this device is still opted in
+          if (!hasAnyOtherPushOptIn(params.audience, params.userId)) {
+            await sub.unsubscribe().catch(() => {});
+          }
         }
       } catch {}
     }
@@ -584,6 +632,7 @@ export async function sendAdminTestPush(params: {
   const res = await fetch('/api/push/test-admin', {
     method: 'POST',
     credentials: 'same-origin',
+    keepalive: Boolean(params.delaySeconds && params.delaySeconds > 0),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
@@ -621,6 +670,7 @@ export async function sendClientTestPush(params: {
   const res = await fetch('/api/push/test-client', {
     method: 'POST',
     credentials: 'same-origin',
+    keepalive: Boolean(params.delaySeconds && params.delaySeconds > 0),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });

@@ -257,20 +257,23 @@ export async function ensurePushStoreSynced(force = false): Promise<PushStoreFil
 
       const remoteDevices = Array.isArray(parsed.devices) ? parsed.devices : [];
       if (remoteDevices.length > 0) {
-        const mergedByEndpoint = new Map<string, StoredPushDevice>();
+        // Key by (audience + endpoint) so Admin and Client entries on an owner's test device never overwrite each other
+        const mergedByKey = new Map<string, StoredPushDevice>();
+        const keyOf = (d: StoredPushDevice) => `${d.audience}::${d.subscription.endpoint}`;
         for (const d of remoteDevices) {
           if (d?.subscription?.endpoint) {
-            mergedByEndpoint.set(d.subscription.endpoint, d);
+            mergedByKey.set(keyOf(d), d);
           }
         }
         for (const localDev of store.devices) {
           if (!localDev?.subscription?.endpoint) continue;
-          const existing = mergedByEndpoint.get(localDev.subscription.endpoint);
+          const k = keyOf(localDev);
+          const existing = mergedByKey.get(k);
           if (!existing || new Date(localDev.lastSeenAt || 0).getTime() >= new Date(existing.lastSeenAt || 0).getTime()) {
-            mergedByEndpoint.set(localDev.subscription.endpoint, localDev);
+            mergedByKey.set(k, localDev);
           }
         }
-        store.devices = Array.from(mergedByEndpoint.values()).sort(
+        store.devices = Array.from(mergedByKey.values()).sort(
           (a, b) => new Date(b.lastSeenAt || 0).getTime() - new Date(a.lastSeenAt || 0).getTime()
         );
       }
@@ -283,7 +286,7 @@ export async function ensurePushStoreSynced(force = false): Promise<PushStoreFil
         store.deliveryLog = parsed.deliveryLog.slice(0, 100);
       }
 
-      saveStore(store, false);
+      await saveStore(store, false);
       cloudHydrated = true;
       lastCloudSyncAt = Date.now();
     } catch (err: any) {
@@ -361,7 +364,7 @@ function readStoreFromDisk(): PushStoreFile | null {
   return null;
 }
 
-function saveStore(store: PushStoreFile, syncCloud = true): void {
+async function saveStore(store: PushStoreFile, syncCloud = true): Promise<void> {
   memoryStore = store;
   const serialized = JSON.stringify(store, null, 2);
 
@@ -384,7 +387,7 @@ function saveStore(store: PushStoreFile, syncCloud = true): void {
   }
 
   if (syncCloud) {
-    void persistPushStoreToCloud(store);
+    await persistPushStoreToCloud(store);
   }
 }
 
@@ -541,7 +544,7 @@ function toSafeDevice(d: StoredPushDevice): SafePushDevice {
   };
 }
 
-export function registerPushDevice(params: {
+export async function registerPushDevice(params: {
   userId: string;
   userName?: string;
   userEmail?: string;
@@ -552,7 +555,7 @@ export function registerPushDevice(params: {
   isMobile?: boolean;
   isStandalone?: boolean;
   subscription: WebPushSubscriptionPayload;
-}): { device: SafePushDevice; totalForUser: number; totalForAudience: number } {
+}): Promise<{ device: SafePushDevice; totalForUser: number; totalForAudience: number }> {
   const store = ensureStore();
   const now = new Date().toISOString();
   const cleanUserId = String(params.userId).trim();
@@ -560,19 +563,28 @@ export function registerPushDevice(params: {
     (params.deviceId || '').trim() ||
     'dev_' + crypto.createHash('sha256').update(params.subscription.endpoint).digest('hex').slice(0, 16);
 
-  // Deduplicate by endpoint OR same (audience + userId + deviceId)
-  // Also enforce strict audience separation: if the same browser endpoint re-registers under a different audience or user, replace it so alerts never leak across accounts.
+  // Deduplicate strictly WITHIN the same audience (admin vs client):
+  // - If two different customers share a browser, the newer client registration replaces the old client registration on that endpoint.
+  // - If the bakery owner registers BOTH Admin (ERP) and Client (Merchant Portal) on their own iPhone, BOTH registrations coexist safely without wiping each other out.
   const existingIdx = store.devices.findIndex(
     (d) =>
-      d.subscription.endpoint === params.subscription.endpoint ||
-      (d.audience === params.audience && d.userId === cleanUserId && d.deviceId === cleanDeviceId)
+      d.audience === params.audience &&
+      (d.subscription.endpoint === params.subscription.endpoint ||
+        (d.userId === cleanUserId && d.deviceId === cleanDeviceId))
   );
 
-  // Remove any other stale entry matching the same endpoint
-  store.devices = store.devices.filter((d, idx) => idx === existingIdx || d.subscription.endpoint !== params.subscription.endpoint);
+  // Remove any other stale entry in the SAME audience matching this endpoint or (userId + deviceId)
+  const existingRecord = existingIdx >= 0 ? store.devices[existingIdx] : undefined;
+  store.devices = store.devices.filter((d) => {
+    if (d.audience !== params.audience) return true;
+    if (existingRecord && d.id === existingRecord.id) return true;
+    if (d.subscription.endpoint === params.subscription.endpoint) return false;
+    if (d.userId === cleanUserId && d.deviceId === cleanDeviceId) return false;
+    return true;
+  });
 
   const record: StoredPushDevice = {
-    id: existingIdx >= 0 ? store.devices[existingIdx].id : 'pdev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+    id: existingRecord ? existingRecord.id : 'pdev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
     deviceId: cleanDeviceId,
     userId: cleanUserId,
     userName: params.userName || undefined,
@@ -583,12 +595,13 @@ export function registerPushDevice(params: {
     isMobile: Boolean(params.isMobile),
     isStandalone: Boolean(params.isStandalone),
     subscription: params.subscription,
-    createdAt: existingIdx >= 0 ? store.devices[existingIdx].createdAt : now,
+    createdAt: existingRecord ? existingRecord.createdAt : now,
     lastSeenAt: now,
   };
 
-  if (existingIdx >= 0) {
-    store.devices[existingIdx] = record;
+  const replaceIdx = existingRecord ? store.devices.findIndex((d) => d.id === existingRecord.id) : -1;
+  if (replaceIdx >= 0) {
+    store.devices[replaceIdx] = record;
   } else {
     store.devices.unshift(record);
   }
@@ -602,7 +615,7 @@ export function registerPushDevice(params: {
         : { ...DEFAULT_CLIENT_PUSH_PREFERENCES };
   }
 
-  saveStore(store);
+  await saveStore(store);
 
   const totalForUser = store.devices.filter((d) => d.audience === params.audience && d.userId === cleanUserId).length;
   const totalForAudience = store.devices.filter((d) => d.audience === params.audience).length;
@@ -614,14 +627,14 @@ export function registerPushDevice(params: {
   };
 }
 
-export function unregisterPushDevice(params: {
+export async function unregisterPushDevice(params: {
   userId: string;
   audience: PushAudience;
   deviceId?: string;
   recordId?: string;
   endpoint?: string;
   allowAnyAdminDevice?: boolean;
-}): { removedCount: number } {
+}): Promise<{ removedCount: number }> {
   const store = ensureStore();
   const cleanUserId = String(params.userId).trim();
   const before = store.devices.length;
@@ -638,34 +651,40 @@ export function unregisterPushDevice(params: {
 
   const removedCount = before - store.devices.length;
   if (removedCount > 0) {
-    saveStore(store);
+    await saveStore(store);
   }
   return { removedCount };
 }
 
-export function resubscribePushEndpoint(params: {
+export async function resubscribePushEndpoint(params: {
   oldEndpoint?: string;
   newSubscription: WebPushSubscriptionPayload;
-}): { updated: boolean } {
+}): Promise<{ updated: boolean; updatedCount: number }> {
   const store = ensureStore();
   const now = new Date().toISOString();
   const oldEp = typeof params.oldEndpoint === 'string' ? params.oldEndpoint.trim() : '';
 
-  let idx = oldEp ? store.devices.findIndex((d) => d.subscription.endpoint === oldEp) : -1;
-  if (idx < 0) {
-    idx = store.devices.findIndex((d) => d.subscription.endpoint === params.newSubscription.endpoint);
-  }
-  if (idx < 0) {
-    return { updated: false };
+  let updatedCount = 0;
+  store.devices = store.devices.map((d) => {
+    const matchesOld = Boolean(oldEp && d.subscription.endpoint === oldEp);
+    const matchesNew = d.subscription.endpoint === params.newSubscription.endpoint;
+    if (matchesOld || matchesNew) {
+      updatedCount += 1;
+      return {
+        ...d,
+        subscription: params.newSubscription,
+        lastSeenAt: now,
+      };
+    }
+    return d;
+  });
+
+  if (updatedCount === 0) {
+    return { updated: false, updatedCount: 0 };
   }
 
-  store.devices[idx] = {
-    ...store.devices[idx],
-    subscription: params.newSubscription,
-    lastSeenAt: now,
-  };
-  saveStore(store);
-  return { updated: true };
+  await saveStore(store);
+  return { updated: true, updatedCount };
 }
 
 export function getUserPushPreferences(
@@ -681,11 +700,11 @@ export function getUserPushPreferences(
   return { ...DEFAULT_CLIENT_PUSH_PREFERENCES, ...(existing as Partial<ClientPushPreferences> | undefined) };
 }
 
-export function updateUserPushPreferences(
+export async function updateUserPushPreferences(
   audience: PushAudience,
   userId: string,
   partial: Record<string, unknown>
-): AdminPushPreferences | ClientPushPreferences {
+): Promise<AdminPushPreferences | ClientPushPreferences> {
   const store = ensureStore();
   const key = buildPrefKey(audience, userId);
 
@@ -707,7 +726,7 @@ export function updateUserPushPreferences(
       }
     }
     store.preferences[key] = current;
-    saveStore(store);
+    await saveStore(store);
     return current;
   } else {
     const current = { ...DEFAULT_CLIENT_PUSH_PREFERENCES, ...(store.preferences[key] as Partial<ClientPushPreferences> | undefined) };
@@ -724,7 +743,7 @@ export function updateUserPushPreferences(
       }
     }
     store.preferences[key] = current;
-    saveStore(store);
+    await saveStore(store);
     return current;
   }
 }
@@ -833,15 +852,11 @@ export async function dispatchRealWebPush(params: DispatchPushParams): Promise<D
     });
   }
 
-  // Unique tag per push so iOS & Android always wake the screen and display the new banner
-  const baseTag = params.tag || `savoure-${params.audience}-${params.eventType}`;
-  const uniqueTag = `${baseTag}-${Date.now()}`;
-
+  // Omit `tag` so iOS Notification Centre & Android stack every alert cleanly instead of collapsing/replacing prior notifications
   const payloadJson = JSON.stringify({
     title: params.title,
     body: params.body,
     url: params.url || '/',
-    tag: uniqueTag,
     eventType: params.eventType,
     audience: params.audience,
     icon: '/icons/icon-192x192.png',
@@ -906,7 +921,7 @@ export async function dispatchRealWebPush(params: DispatchPushParams): Promise<D
     store.deliveryLog = store.deliveryLog.slice(0, 100);
   }
 
-  saveStore(store);
+  await saveStore(store);
 
   return {
     ok: sent > 0,

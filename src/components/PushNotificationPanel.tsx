@@ -24,6 +24,7 @@ import {
   ClientPushPreferences,
   detectPushEnvironment,
   getOrCreateDeviceId,
+  setPushOptIn,
   registerDeviceForPush,
   syncExistingPushSubscription,
   unregisterDeviceForPush,
@@ -152,8 +153,10 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
       const currentEnv = detectPushEnvironment();
       setEnv(currentEnv);
       const data = await fetchPushStatus({ userId, audience });
-      // Auto-heal: if OS permission is already granted but this device is missing from server, silently re-sync
-      if (currentEnv.supportsPush && currentEnv.permission === 'granted' && !data.isCurrentDeviceRegistered) {
+      if (data.isCurrentDeviceRegistered) {
+        setPushOptIn(audience, userId, true);
+      } else if (currentEnv.supportsPush && currentEnv.permission === 'granted') {
+        // Auto-heal ONLY if this device previously opted in for THIS audience & user
         const resync = await syncExistingPushSubscription({
           userId,
           userName,
@@ -266,7 +269,15 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
   const handleSendTestPush = async (delaySeconds = 0) => {
     setTesting(true);
-    setFeedback(null);
+    if (delaySeconds > 0) {
+      setCountdownSec(delaySeconds);
+      setFeedback({
+        type: 'info',
+        text: `Background push scheduled in ${delaySeconds}s — close the app or lock your phone now!`,
+      });
+    } else {
+      setFeedback(null);
+    }
     try {
       const res =
         audience === 'admin'
@@ -274,9 +285,6 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           : await sendClientTestPush({ userId, delaySeconds });
 
       if (res.ok) {
-        if (delaySeconds > 0) {
-          setCountdownSec(delaySeconds);
-        }
         setFeedback({
           type: 'success',
           text:
@@ -288,6 +296,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               : undefined,
         });
       } else {
+        setCountdownSec(0);
         setFeedback({
           type: 'error',
           text:
@@ -297,10 +306,9 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           details: res.errors,
         });
       }
-      if (delaySeconds === 0) {
-        await loadStatus();
-      }
+      await loadStatus();
     } catch (err: any) {
+      setCountdownSec(0);
       setFeedback({
         type: 'error',
         text: err?.message || 'Test push request failed.',
@@ -591,11 +599,10 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
         <p>
           <strong>iPhone:</strong> Open <strong>Settings → Notifications → Savouré ERP</strong> and make sure{' '}
           <strong>Allow Notifications</strong>, <strong>Lock Screen</strong>, <strong>Notification Centre</strong>, and{' '}
-          <strong>Banners</strong> are turned ON (and Focus / Do Not Disturb is off). Also tap{' '}
-          <strong>Refresh This Device</strong> once after any update.
+          <strong>Banners</strong> are ON, and set <strong>Banner Style → Persistent</strong> so alerts stay on screen until you read them. You can also enable Admin alerts in ERP and Client alerts in the Merchant Portal on the same phone without one erasing the other.
         </p>
         <p>
-          <strong>Android:</strong> Ensure Chrome / Browser notifications are allowed and Battery Saver is not restricting background activity. Use{' '}
+          <strong>Android &amp; Desktop:</strong> Ensure browser notifications are allowed and Battery Saver is not restricting background activity. Use{' '}
           <strong>10s Close-App Test</strong> above, then immediately close the app and lock your screen to verify.
         </p>
       </div>

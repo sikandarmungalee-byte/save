@@ -3,9 +3,10 @@
 // Offline Caching, Network-First Sync, and Standalone App Gateway
 // ============================================================================
 
-const CACHE_VERSION = 'savoure-erp-v1.6.0';
+const CACHE_VERSION = 'savoure-erp-v1.7.0';
 const STATIC_CACHE_NAME = `static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE_NAME = `dynamic-${CACHE_VERSION}`;
+let unreadBadgeCount = 0;
 
 // Core assets required to run the ERP offline shell
 const PRECACHE_ASSETS = [
@@ -151,7 +152,6 @@ self.addEventListener('push', (event) => {
     title: 'Savouré Alert',
     body: 'You have a new update in Savouré.',
     url: '/?view=admin&module=dashboard',
-    tag: `savoure-push-${Date.now()}`,
     icon: '/icons/icon-192x192.png',
     badge: '/icons/icon-192x192.png',
     eventType: 'message',
@@ -180,13 +180,19 @@ self.addEventListener('push', (event) => {
     ...(payload.data || {}),
   };
 
-  // Safe, cross-platform NotificationOptions compatible with iOS Safari 16.4+ & Android Chrome
+  // Detect desktop browsers (Windows Edge/Chrome/macOS) vs mobile (iOS Safari / Android Chrome)
+  const ua = (self.navigator && self.navigator.userAgent) || '';
+  const isDesktop = !/iPhone|iPad|iPod|Android|Mobile/i.test(ua);
+
+  // IMPORTANT: Omit `tag` so every single notification stacks cleanly in iOS Notification Centre & Android shade
+  // without collapsing or replacing previous alerts. Enable `requireInteraction` on Desktop ONLY so Windows
+  // notifications stay visible until dismissed (never pass requireInteraction on iOS WebKit).
   const richOptions = {
     body: payload.body,
     icon: payload.icon || '/icons/icon-192x192.png',
     badge: payload.badge || '/icons/icon-192x192.png',
-    tag: payload.tag || `savoure-${payload.audience || 'app'}-${Date.now()}`,
     data: notificationData,
+    ...(isDesktop ? { requireInteraction: true } : {}),
   };
 
   // CRITICAL FOR iOS: Always resolve showNotification cleanly so WebKit never penalizes or revokes the subscription
@@ -203,10 +209,11 @@ self.addEventListener('push', (event) => {
       } catch {}
     }
 
-    // Set Home Screen icon badge dot on iOS 16.4+ / Android / Desktop when supported
+    // Increment Home Screen icon badge counter on iOS 16.4+ / Android / Desktop when supported
     try {
+      unreadBadgeCount = Math.min(99, unreadBadgeCount + 1);
       if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-        await self.navigator.setAppBadge(1);
+        await self.navigator.setAppBadge(unreadBadgeCount);
       }
     } catch {}
 
@@ -289,6 +296,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     (async () => {
       try {
+        unreadBadgeCount = 0;
         if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
           await self.navigator.clearAppBadge();
         }
@@ -325,5 +333,13 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+  if (event.data && event.data.type === 'CLEAR_BADGE') {
+    unreadBadgeCount = 0;
+    try {
+      if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+        void self.navigator.clearAppBadge().catch(() => {});
+      }
+    } catch {}
   }
 });

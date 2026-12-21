@@ -89,6 +89,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({
       if (typeof navigator !== 'undefined' && typeof (navigator as any).clearAppBadge === 'function') {
         void (navigator as any).clearAppBadge().catch(() => {});
       }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_BADGE' });
+      }
     } catch {}
 
     if (!currentUser || currentUser.role === 'merchant') return;

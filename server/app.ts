@@ -51,6 +51,16 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
+// Never cache Service Worker or Web App Manifest so installed iPhone/Android PWAs always pull updates immediately
+app.use((req: Request, res: Response, next) => {
+  if (req.path === '/sw.js' || req.path === '/manifest.json') {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
+  next();
+});
+
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -1773,7 +1783,7 @@ app.post('/api/push/subscribe', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid Web Push subscription payload. HTTPS endpoint and encryption keys are required.' });
     }
 
-    const result = registerPushDevice({
+    const result = await registerPushDevice({
       userId: String(userId).trim(),
       userName: access.user?.name || (typeof userName === 'string' ? userName.slice(0, 100) : undefined),
       userEmail: access.user?.email || (typeof userEmail === 'string' ? userEmail.slice(0, 120) : undefined),
@@ -1801,7 +1811,7 @@ app.post('/api/push/resubscribe', async (req: Request, res: Response) => {
     if (!validSub) {
       return res.status(400).json({ error: 'Invalid new subscription payload.' });
     }
-    const result = resubscribePushEndpoint({
+    const result = await resubscribePushEndpoint({
       oldEndpoint: typeof oldEndpoint === 'string' ? oldEndpoint : undefined,
       newSubscription: validSub,
     });
@@ -1824,7 +1834,7 @@ app.post('/api/push/unsubscribe', async (req: Request, res: Response) => {
       return res.status(403).json({ error: access.error });
     }
     const isSuperAdmin = access.user?.role === 'super_admin';
-    const result = unregisterPushDevice({
+    const result = await unregisterPushDevice({
       userId: String(userId).trim(),
       audience,
       deviceId: typeof deviceId === 'string' ? deviceId : undefined,
@@ -1876,7 +1886,7 @@ app.put('/api/push/preferences', async (req: Request, res: Response) => {
     if (!preferences || typeof preferences !== 'object') {
       return res.status(400).json({ error: 'Preferences object is required.' });
     }
-    const updated = updateUserPushPreferences(audience, String(userId).trim(), preferences);
+    const updated = await updateUserPushPreferences(audience, String(userId).trim(), preferences);
     return res.json({ success: true, preferences: updated });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to save push preferences.' });
@@ -1958,51 +1968,32 @@ app.post('/api/push/test-admin', async (req: Request, res: Response) => {
 
     const safeDelay = Math.max(0, Math.min(30, Math.round(Number(delaySeconds) || 0)));
     if (safeDelay > 0) {
-      setTimeout(() => {
-        const saNow = getSouthAfricaTimestamp();
-        void dispatchRealWebPush({
-          audience: 'admin',
-          eventType: 'test',
-          title: 'Savouré Background Push Verified',
-          body: `Delivered while app closed at ${saNow.saTime} SAST. Tap to open Savouré ERP.`,
-          url: '/?view=admin&module=dashboard',
-          tag: `savoure-admin-bg-test`,
-          targetUserIds: targetIds,
-          bypassPreferences: true,
-          data: { isTest: true, backgroundTest: true, sentAt: saNow.iso },
-        });
-      }, safeDelay * 1000);
-
-      return res.json({
-        ok: true,
-        scheduled: true,
-        delaySeconds: safeDelay,
-        sent: candidateCount,
-        failed: 0,
-        pruned: 0,
-        totalTargeted: candidateCount,
-        message: `Background push scheduled in ${safeDelay}s for ${candidateCount} device${candidateCount === 1 ? '' : 's'}. Close the app or lock your phone now!`,
-      });
+      // Wait inside the active request so Cloud Run keeps full CPU allocated until APNs/FCM delivery completes
+      await new Promise<void>((resolve) => setTimeout(resolve, safeDelay * 1000));
     }
 
     const saNow = getSouthAfricaTimestamp();
     const result = await dispatchRealWebPush({
       audience: 'admin',
       eventType: 'test',
-      title: 'Savouré Admin — Real Push Verified',
-      body: `Live device push delivered at ${saNow.saTime} SAST. Tap to open your Savouré ERP dashboard.`,
+      title: safeDelay > 0 ? 'Savouré Background Push Verified' : 'Savouré Admin — Real Push Verified',
+      body:
+        safeDelay > 0
+          ? `Delivered while app closed at ${saNow.saTime} SAST. Tap to open Savouré ERP.`
+          : `Live device push delivered at ${saNow.saTime} SAST. Tap to open your Savouré ERP dashboard.`,
       url: '/?view=admin&module=dashboard',
-      tag: `savoure-admin-test`,
       targetUserIds: targetIds,
       bypassPreferences: true,
-      data: { isTest: true, sentAt: saNow.iso },
+      data: { isTest: true, backgroundTest: safeDelay > 0, sentAt: saNow.iso },
     });
 
     return res.json({
       ...result,
+      scheduled: safeDelay > 0,
+      delaySeconds: safeDelay > 0 ? safeDelay : undefined,
       message:
         result.sent > 0
-          ? `Real OS push notification sent to ${result.sent} registered administrator device${result.sent === 1 ? '' : 's'}.`
+          ? `Real OS push notification delivered to ${result.sent} registered administrator device${result.sent === 1 ? '' : 's'}.`
           : 'Push delivery failed. Check the device errors below or re-enable notifications on your phone.',
     });
   } catch (err: any) {
@@ -2034,51 +2025,32 @@ app.post('/api/push/test-client', async (req: Request, res: Response) => {
 
     const safeDelay = Math.max(0, Math.min(30, Math.round(Number(delaySeconds) || 0)));
     if (safeDelay > 0) {
-      setTimeout(() => {
-        const saNow = getSouthAfricaTimestamp();
-        void dispatchRealWebPush({
-          audience: 'client',
-          eventType: 'test',
-          title: 'Savouré Background Push Verified',
-          body: `Delivered while app closed at ${saNow.saTime} SAST. Tap to view your orders.`,
-          url: '/?view=merchant&tab=my-orders',
-          tag: `savoure-client-bg-test`,
-          targetUserIds: [String(userId).trim()],
-          bypassPreferences: true,
-          data: { isTest: true, backgroundTest: true, sentAt: saNow.iso },
-        });
-      }, safeDelay * 1000);
-
-      return res.json({
-        ok: true,
-        scheduled: true,
-        delaySeconds: safeDelay,
-        sent: status.devices.length,
-        failed: 0,
-        pruned: 0,
-        totalTargeted: status.devices.length,
-        message: `Background push scheduled in ${safeDelay}s. Close the app or lock your phone now!`,
-      });
+      // Wait inside the active request so Cloud Run keeps full CPU allocated until APNs/FCM delivery completes
+      await new Promise<void>((resolve) => setTimeout(resolve, safeDelay * 1000));
     }
 
     const saNow = getSouthAfricaTimestamp();
     const result = await dispatchRealWebPush({
       audience: 'client',
       eventType: 'test',
-      title: 'Savouré Merchant — Push Alerts Active',
-      body: `Real device notification delivered at ${saNow.saTime} SAST. You will receive your order & invoice updates here.`,
+      title: safeDelay > 0 ? 'Savouré Background Push Verified' : 'Savouré Merchant — Push Alerts Active',
+      body:
+        safeDelay > 0
+          ? `Delivered while app closed at ${saNow.saTime} SAST. Tap to view your orders.`
+          : `Real device notification delivered at ${saNow.saTime} SAST. You will receive your order & invoice updates here.`,
       url: '/?view=merchant&tab=my-orders',
-      tag: `savoure-client-test`,
       targetUserIds: [String(userId).trim()],
       bypassPreferences: true,
-      data: { isTest: true, sentAt: saNow.iso },
+      data: { isTest: true, backgroundTest: safeDelay > 0, sentAt: saNow.iso },
     });
 
     return res.json({
       ...result,
+      scheduled: safeDelay > 0,
+      delaySeconds: safeDelay > 0 ? safeDelay : undefined,
       message:
         result.sent > 0
-          ? `Real push notification sent to ${result.sent} of your registered device${result.sent === 1 ? '' : 's'}.`
+          ? `Real push notification delivered to ${result.sent} of your registered device${result.sent === 1 ? '' : 's'}.`
           : 'Push delivery failed. Please re-enable notifications on your device.',
     });
   } catch (err: any) {

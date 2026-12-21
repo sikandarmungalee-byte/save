@@ -4,7 +4,222 @@
     "privateKey": "C9Y0jJI2jcTQIHjKBf_AAV-punaFjvflvbxnRCX7I0g",
     "subject": "mailto:info@savoure.co.za"
   },
-  "devices": [],
-  "preferences": {},
-  "deliveryLog": []
+  "devices": [
+    {
+      "id": "pdev_1797866155938_lde9q",
+      "deviceId": "dev_91bafce6-8f52-446e-86b0-b1bcad325097",
+      "userId": "usr_1797794278212_70cj",
+      "userName": "ace",
+      "userEmail": "ace@gmail.com",
+      "audience": "client",
+      "deviceLabel": "iPhone Home Screen App",
+      "platform": "iPhone · Safari",
+      "isMobile": true,
+      "isStandalone": true,
+      "subscription": {
+        "endpoint": "https://web.push.apple.com/QLYEOJ5RC6qnKF0S-2V22-zmRf7Fn7qoHo9jjj8O3FJMsSUdAIS7-6ZD1ypQ5sC30pwgGRA-C1DgxNgpn-1pKMJf8No07OfOCSzy1m3zEEqi1MLOo_gxjzcQzb7HnXUIZ15Mnwr2dLjkA_OD42ixZZpPK_dGeG_pRygtn7e23cI",
+        "expirationTime": null,
+        "keys": {
+          "p256dh": "BJ8YFWvVPu_KMpjAeN0tXc0W8rNqHI1iIZqjY3v_tF_QZxZVIb4-j_Yg56WayQqcfkA6dpmvYkl8VRYwqz940LE",
+          "auth": "gmHzg2x9icqx1fzO1r9ghw"
+        }
+      },
+      "createdAt": "2026-12-21T15:15:55.938Z",
+      "lastSeenAt": "2026-12-21T15:26:07.739Z"
+    },
+    {
+      "id": "pdev_1797866208276_266vp",
+      "deviceId": "dev_af92278f-6b63-4e9b-be65-51906c0d6b56",
+      "userId": "usr_master_savoure",
+      "userName": "Master Admin",
+      "userEmail": "admin@savoure.co.za",
+      "audience": "admin",
+      "deviceLabel": "Windows (Edge)",
+      "platform": "Windows · Edge",
+      "isMobile": false,
+      "isStandalone": true,
+      "subscription": {
+        "endpoint": "https://wns2-db5p.notify.windows.com/w/?token=BQYAAAAVbmLABJ5bSv0l4mhD4yKbpDm6UDOLuFD%2f6HmmguxleQd8NCRsNhuF5j8ehJI9jtt7KElx3yLVgs%2b3XerKz7peDDETgfGds7o85s4ArksfIaZiPVStBgkC8zYc9xDkcT9tl5bMifgqI2JypePvV7l%2fC52tAMteKkZ8ay7oVESJAyW%2bNm5D8KE9dlXdHXGdqBOB2NVzD2BoSmgjUhfDpQgFumn0ORRBN0kiU%2bQPz1Ryu0AJ6dtFNQ4t%2fzBoZGzE2zC5TUclKXnA847YBDVAuThHPgrJQZGcV%2bZua4l%2fEtL%2bxGZOG8PFSmaOMfsi2pznkRM%3d",
+        "expirationTime": null,
+        "keys": {
+          "p256dh": "BPHrcRsdfziHB4zcLf3gJtKoMHO_ix3GRFpErBVjbqxVbSYSKmLFL_DnplpmKPOljY84pvbMZnJLvVnycct9KHY",
+          "auth": "x4w-yWc0iBamzF3TZXeqdQ"
+        }
+      },
+      "createdAt": "2026-12-21T15:16:48.276Z",
+      "lastSeenAt": "2026-12-21T15:21:46.942Z"
+    }
+  ],
+  "preferences": {
+    "client::usr_1797794278212_70cj": {
+      "order_updates": true,
+      "invoices": true,
+      "credit_notes": true,
+      "payments": true,
+      "messages": true
+    },
+    "admin::usr_master_savoure": {
+      "new_registration": true,
+      "payment_received": true,
+      "payment_failed": true,
+      "client_request": true,
+      "message": true,
+      "new_order": true,
+      "staff_attendance": true,
+      "system_error": true
+    }
+  },
+  "deliveryLog": [
+    {
+      "id": "dlv_1797866767811_1go6",
+      "timestamp": "2026-12-21T15:26:07.739Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0010: Delivered",
+      "body": "Your order for R9000.00 is now delivered. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866761819_pg78",
+      "timestamp": "2026-12-21T15:26:01.636Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0010: Dispatched for Delivery",
+      "body": "Your order for R9000.00 is now dispatched for delivery. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866754194_9qta",
+      "timestamp": "2026-12-21T15:25:54.014Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0010: In Bakery Production",
+      "body": "Your order for R9000.00 is now in bakery production. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866736473_x13u",
+      "timestamp": "2026-12-21T15:25:36.283Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0006: Accepted & Confirmed",
+      "body": "Your order for R100.00 is now accepted & confirmed. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866571472_tj67",
+      "timestamp": "2026-12-21T15:22:51.411Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0010: Accepted & Confirmed",
+      "body": "Your order for R9000.00 is now accepted & confirmed. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866507201_xiz4",
+      "timestamp": "2026-12-21T15:21:46.942Z",
+      "audience": "admin",
+      "eventType": "new_order",
+      "title": "New Order: ORD-2026-0010",
+      "body": "Test Group placed an order for R9000.00 (1 items).",
+      "url": "/?view=admin&module=merchant-orders",
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866267819_moup",
+      "timestamp": "2026-12-21T15:17:47.565Z",
+      "audience": "admin",
+      "eventType": "new_order",
+      "title": "New Order: ORD-2026-0009",
+      "body": "Test Group placed an order for R8100.00 (1 items).",
+      "url": "/?view=admin&module=merchant-orders",
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866220892_lk1c",
+      "timestamp": "2026-12-21T15:17:00.830Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0007: Accepted & Confirmed",
+      "body": "Your order for R750.00 is now accepted & confirmed. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866218842_mttq",
+      "timestamp": "2026-12-21T15:16:58.649Z",
+      "audience": "client",
+      "eventType": "order_updates",
+      "title": "Order ORD-2026-0008: Accepted & Confirmed",
+      "body": "Your order for R270.00 is now accepted & confirmed. Tap to track.",
+      "url": "/?view=merchant&tab=my-orders",
+      "targetUserIds": [
+        "usr_1797794278212_70cj"
+      ],
+      "totalTargeted": 1,
+      "sent": 1,
+      "failed": 0,
+      "pruned": 0
+    },
+    {
+      "id": "dlv_1797866199224_kda9",
+      "timestamp": "2026-12-21T15:16:39.224Z",
+      "audience": "admin",
+      "eventType": "new_order",
+      "title": "New Order: ORD-2026-0008",
+      "body": "Test Group placed an order for R270.00 (1 items).",
+      "url": "/?view=admin&module=merchant-orders",
+      "totalTargeted": 0,
+      "sent": 0,
+      "failed": 0,
+      "pruned": 0
+    }
+  ]
 }

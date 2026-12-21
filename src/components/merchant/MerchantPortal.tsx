@@ -11,6 +11,7 @@ import {
   Filter,
   CheckCircle,
   Clock,
+  ArrowLeft,
   ArrowRight,
   Building2,
   Phone,
@@ -67,6 +68,7 @@ import {
   resolveMerchantProductRate,
 } from '../../utils/merchantPricing';
 import { PushNotificationModal } from '../PushNotificationPanel';
+import { MerchantPortalHome } from './MerchantPortalHome';
 
 // Helper to map bakery product to showcase photography
 export function getProductImage(prod: Product): string {
@@ -109,7 +111,14 @@ export function getProductSizes(prod: Product): ProductSizeOption[] {
   ];
 }
 
-type MerchantPortalTab = 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes';
+type MerchantPortalTab =
+  | 'home'
+  | 'place-order'
+  | 'my-orders'
+  | 'reports'
+  | 'invoices'
+  | 'credit-notes'
+  | 'delivery-notes';
 
 interface MerchantPortalProps {
   onBackToWebsite: () => void;
@@ -140,15 +149,26 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     merchantSettings,
   } = useERP();
 
-  // Navigation tab: 'place-order' | 'my-orders' | 'reports' | 'invoices' | 'credit-notes' | 'delivery-notes'
-  const [activeTab, setActiveTab] = useState<MerchantPortalTab>(initialTab || 'place-order');
+  // Navigation tab: defaults to executive 'home' welcome & subcategory tiles hub unless deep-linked
+  const [activeTab, setActiveTab] = useState<MerchantPortalTab>(initialTab || 'home');
   const [showClientPushModal, setShowClientPushModal] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowAccountMenu(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Search & filter states
   const [search, setSearch] = useState('');
@@ -936,91 +956,257 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     }
   };
 
+  const unpaidInvoicesCount = merchantInvoices.filter((i) => (Number(i.balanceDue) || 0) > 0 && i.status !== 'Paid').length;
+  const overdueInvoicesCount = merchantInvoices.filter((i) => i.status === 'Overdue').length;
+  const unsignedPodCount = merchantDeliveryNotes.filter((n) => !n.podSignature).length;
+
+  const navigateToTab = (tab: MerchantPortalTab) => {
+    setActiveTab(tab);
+    setShowAccountMenu(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenOrderDeskFromHome = (options?: {
+    layout?: 'cards' | 'matrix';
+    supplyFormat?: 'Fresh' | 'Frozen (Retail Distribution)';
+    repeatLatest?: boolean;
+  }) => {
+    if (options?.layout) {
+      setCatalogLayout(options.layout);
+    }
+    if (options?.supplyFormat) {
+      handleSwitchDefaultSupplyFormat(options.supplyFormat);
+    }
+    if (options?.repeatLatest && latestPreviousOrder) {
+      handleRepeatPreviousOrder(latestPreviousOrder);
+    }
+    navigateToTab('place-order');
+  };
+
+  const handleOpenMyOrdersFromHome = (filter?: 'ALL' | 'PENDING') => {
+    setOrderStatusFilter(filter || 'ALL');
+    navigateToTab('my-orders');
+  };
+
+  const handleOpenInvoicesFromHome = (filter?: 'ALL' | 'Pending' | 'Overdue') => {
+    setInvoiceStatusFilter(filter || 'ALL');
+    navigateToTab('invoices');
+  };
+
+  const WORKSPACE_TABS: Array<{
+    id: Exclude<MerchantPortalTab, 'home'>;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+  }> = [
+    { id: 'place-order', label: 'Order Desk', shortLabel: 'Order Desk', icon: ShoppingBag },
+    { id: 'my-orders', label: 'My Orders', shortLabel: 'Orders', icon: Package, count: myOrdersList.length },
+    { id: 'delivery-notes', label: 'Delivery Notes & POD', shortLabel: 'Deliveries', icon: Truck, count: merchantDeliveryNotes.length },
+    { id: 'invoices', label: 'Tax Invoices', shortLabel: 'Invoices', icon: FileText, count: merchantInvoices.length },
+    { id: 'credit-notes', label: 'Credit Notes', shortLabel: 'Credits', icon: RotateCcw, count: merchantCreditNotes.length },
+    { id: 'reports', label: 'Reports & Statements', shortLabel: 'Reports', icon: BarChart3, count: merchantReports.length },
+  ];
+
+  const activeWorkspaceMeta = WORKSPACE_TABS.find((t) => t.id === activeTab);
+
   return (
-    <div className="min-h-screen bg-[#FBF7F1] text-[#2B150A] flex flex-col font-sans">
-      {/* 1. TOP EXECUTIVE HEADER (Admin Portal Styling) */}
-      <header className="sticky top-0 z-40 bg-[#1E0F07] text-white border-b border-[#3A2215] shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <img
-              src="/showcase/savoure-logo.png"
-              alt="Savouré Logo"
-              className="w-10 h-10 rounded-full object-contain bg-white/10 p-1 border border-[#CC8468]/40 shrink-0"
-            />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-serif text-lg font-bold tracking-tight text-white">
-                  Savouré Commercial Merchant Portal
-                </span>
-              </div>
-              <div className="text-xs text-[#C5B7AC] flex items-center gap-2">
-                <Store className="w-3.5 h-3.5 text-[#CC8468]" />
-                <span className="font-semibold text-white">{customerDisplayName}</span>
-                <span>·</span>
-                <span>Branch: {currentBranch}</span>
-              </div>
+    <div className="min-h-screen bg-[#FAF7F2] text-[#23140C] flex flex-col font-sans selection:bg-[#B86643] selection:text-white">
+      {/* Backdrop for open account popover */}
+      {showAccountMenu && (
+        <div
+          className="fixed inset-0 z-30 bg-black/20 sm:bg-transparent"
+          onClick={() => setShowAccountMenu(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* ===================================================================== */}
+      {/* 1. CLEAN SINGLE-ROW EXECUTIVE TOP BAR (3-ZONE CONTRACT)               */}
+      {/* ===================================================================== */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200/90 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-[1360px] mx-auto h-14 sm:h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
+          {/* Zone 1: Single-Line Brand Wordmark (returns to Executive Home) */}
+          <button
+            type="button"
+            onClick={() => navigateToTab('home')}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer group"
+            aria-label="Savouré Merchant Portal Home"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#391E0F] to-[#1A0F0A] border border-[#CC8468]/45 flex items-center justify-center shrink-0">
+              <span className="font-serif font-bold text-lg text-[#E5A983] leading-none">S</span>
             </div>
-          </div>
+            <span className="font-serif text-lg font-bold tracking-tight text-[#23140C] group-hover:text-[#9D4D32] transition-colors">
+              Savouré
+            </span>
+          </button>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            {/* Real-time Cloud Sync indicator */}
-            <button
-              type="button"
-              onClick={() => refreshData()}
-              title="Real-time Cloud Firestore & Backend Live Sync Active. Tap to refresh."
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/25 hover:bg-black/40 border border-[#CC8468]/30 text-white text-xs font-semibold transition-all cursor-pointer"
-            >
-              {syncStatus === 'synced' ? (
-                <>
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                  <span className="font-semibold text-emerald-400 text-[11px]">Cloud Live</span>
-                  <span className="text-[#A69385] text-[10px] hidden md:inline">({lastSynced || 'Active'})</span>
-                  <RefreshCw className="w-2.5 h-2.5 text-[#C5B7AC] hover:text-[#E0A282]" />
-                </>
-              ) : syncStatus === 'syncing' ? (
-                <>
-                  <RefreshCw className="w-3 h-3 text-[#E0A282] animate-spin" />
-                  <span className="text-[#E0A282] text-[11px]">Syncing...</span>
-                </>
-              ) : (
-                <>
-                  <AlertCircle className="w-3 h-3 text-amber-400" />
-                  <span className="text-amber-300 text-[11px]">Offline</span>
-                </>
-              )}
-            </button>
+          {/* Zone 2: 5 Clean Single-Line Text Navigation Links (Desktop) */}
+          <nav
+            aria-label="Primary Merchant Navigation"
+            className="hidden md:flex items-center gap-6 lg:gap-7 text-sm font-medium"
+          >
+            {[
+              { id: 'home' as const, label: 'Home' },
+              { id: 'place-order' as const, label: 'Order Desk' },
+              { id: 'my-orders' as const, label: 'My Orders' },
+              { id: 'invoices' as const, label: 'Invoices' },
+              { id: 'reports' as const, label: 'Reports' },
+            ].map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateToTab(item.id)}
+                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-[#23140C] font-semibold'
+                      : 'text-stone-500 hover:text-[#23140C]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 -bottom-[19px] h-[2px] bg-[#B86643]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
+          {/* Zone 3: Focused Utility & Account Controls */}
+          <div className="flex items-center gap-2 shrink-0">
             {currentUser && (
               <button
                 type="button"
-                onClick={() => setShowClientPushModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#CC8468]/25 hover:bg-[#CC8468]/40 text-[#FFE8D6] border border-[#CC8468]/50 text-xs font-semibold transition-all cursor-pointer"
-                title="Configure Real Phone Push Alerts for Your Account"
+                onClick={() => {
+                  setShowAccountMenu(false);
+                  setShowClientPushModal(true);
+                }}
+                className="min-w-[42px] min-h-[42px] sm:min-w-0 sm:min-h-0 px-2.5 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#B86643] text-[#23140C] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Phone Push Alerts"
+                aria-label="Phone Push Alerts"
               >
-                <Bell className="w-3.5 h-3.5 text-[#E0A282]" />
+                <Bell className="w-4 h-4 text-[#B86643] shrink-0" />
                 <span className="hidden sm:inline">Push Alerts</span>
               </button>
             )}
 
-            <button
-              onClick={onBackToWebsite}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-all cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>Public Website</span>
-            </button>
+            {/* Account Profile Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((prev) => !prev)}
+                aria-label="Merchant account menu"
+                aria-expanded={showAccountMenu}
+                className={`flex items-center gap-2 min-h-[42px] sm:min-h-0 px-1.5 sm:px-2.5 py-1 rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  showAccountMenu
+                    ? 'bg-[#23140C] border-[#23140C] text-white'
+                    : 'bg-white border-stone-200 hover:border-[#B86643] text-[#23140C]'
+                }`}
+              >
+                <div className="w-7 h-7 rounded-lg bg-[#23140C] border border-[#CC8468]/45 flex items-center justify-center font-serif font-bold text-xs text-[#E5A983] uppercase shrink-0">
+                  {customerDisplayName.charAt(0)}
+                </div>
+                <span className="hidden lg:inline text-xs font-semibold max-w-[140px] truncate">
+                  {customerDisplayName}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    showAccountMenu ? 'text-[#E5A983]' : 'text-stone-400'
+                  }`}
+                />
+              </button>
 
-            <button
-              onClick={() => logout()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30 text-xs font-semibold transition-all cursor-pointer"
-              title="Sign Out of Merchant Account"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
+              {showAccountMenu && (
+                <div className="fixed inset-x-3 top-[calc(4rem+env(safe-area-inset-top))] sm:absolute sm:inset-auto sm:right-0 sm:mt-2 sm:w-64 bg-white border border-stone-200 rounded-2xl shadow-xl py-2 z-50">
+                  <div className="px-4 py-2.5 border-b border-stone-100">
+                    <div className="font-serif font-bold text-sm text-[#23140C] truncate">
+                      {customerDisplayName}
+                    </div>
+                    <div className="text-xs text-stone-500 truncate mt-0.5">
+                      {currentBranch}
+                      {currentUser?.email ? ` · ${currentUser.email}` : ''}
+                    </div>
+                  </div>
+
+                  <div className="p-1.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('home')}
+                      className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#23140C] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
+                    >
+                      <LayoutGrid className="w-4 h-4 text-[#B86643]" />
+                      <span>Portal Home &amp; Subcategories</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        refreshData();
+                      }}
+                      className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#23140C] hover:bg-stone-50 rounded-xl flex items-center justify-between gap-2 font-medium cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <RefreshCw
+                          className={`w-4 h-4 text-[#B86643] ${
+                            syncStatus === 'syncing' ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>Refresh Account Data</span>
+                      </span>
+                      {lastSynced && (
+                        <span className="text-[10px] font-mono text-stone-400">{lastSynced}</span>
+                      )}
+                    </button>
+
+                    {currentUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAccountMenu(false);
+                          setShowClientPushModal(true);
+                        }}
+                        className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#23140C] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
+                      >
+                        <Bell className="w-4 h-4 text-[#B86643]" />
+                        <span>Phone Push Alerts</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        onBackToWebsite();
+                      }}
+                      className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#23140C] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
+                    >
+                      <Globe className="w-4 h-4 text-[#B86643]" />
+                      <span>Public Storefront</span>
+                    </button>
+
+                    <div className="pt-1 mt-1 border-t border-stone-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAccountMenu(false);
+                          logout();
+                        }}
+                        className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-xl flex items-center gap-2.5 font-semibold cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4 text-rose-500" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {currentUser && (
               <PushNotificationModal
@@ -1034,53 +1220,17 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
             )}
           </div>
         </div>
-
-        {/* 2. SUB-BAR NAVIGATION TABS */}
-        <div className="bg-[#2B150A] border-t border-[#3A2215] px-4 sm:px-8">
-          <div className="max-w-7xl mx-auto flex items-center gap-2 overflow-x-auto py-2">
-            {[
-              { id: 'place-order', label: 'Place New Order', icon: ShoppingBag, badge: 'Direct Desk' },
-              { id: 'my-orders', label: 'My Orders', icon: Package, badge: myOrdersList.length ? String(myOrdersList.length) : undefined },
-              { id: 'reports', label: 'Reports & Statements', icon: BarChart3, badge: merchantReports.length ? String(merchantReports.length) : 'New' },
-              { id: 'invoices', label: 'Invoices & Statements', icon: FileText, badge: merchantInvoices.length ? String(merchantInvoices.length) : undefined },
-              { id: 'credit-notes', label: 'Credit Notes', icon: RotateCcw, badge: merchantCreditNotes.length ? String(merchantCreditNotes.length) : undefined },
-              { id: 'delivery-notes', label: 'Delivery Notes & PODs', icon: Truck, badge: merchantDeliveryNotes.length ? String(merchantDeliveryNotes.length) : undefined },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                    isActive
-                      ? 'bg-[#CC8468] text-[#1E0F07] shadow-sm'
-                      : 'text-[#C5B7AC] hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                  {tab.badge && (
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isActive ? 'bg-[#1E0F07] text-[#E0A282]' : 'bg-white/10 text-stone-300'}`}>
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl mx-auto w-full p-4 sm:p-8 space-y-6">
+      {/* Main Workspace Container */}
+      <main className="flex-1 max-w-[1360px] mx-auto w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-12 space-y-6">
         {/* Portal Ordering Window Alert Banner (portal stays open 24/7 for browsing, invoices, PODs & draft carts) */}
         {!portalAccess.orderingAllowed && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-sm font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
               <div>
-                <div className="font-bold">
+                <div className="font-semibold">
                   {portalAccess.reasonCode === 'MANUAL_LOCKDOWN'
                     ? 'New Order Submissions Temporarily Paused — Portal Access Open 24/7'
                     : 'Ordering Window Currently Closed — Portal & Cart Preparation Open'}
@@ -1091,7 +1241,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-mono font-bold px-3 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 shrink-0">
+            <span className="text-xs font-mono tabular-nums font-semibold text-amber-900 shrink-0">
               {portalAccess.currentDayLabel}: {portalAccess.todayWindowText}
             </span>
           </div>
@@ -1099,65 +1249,136 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
 
         {/* Success Banner */}
         {orderSuccessBanner && (
-          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 shadow-sm animate-fade-in">
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
               <span>{orderSuccessBanner}</span>
             </div>
-            <button onClick={() => setOrderSuccessBanner(null)} className="text-emerald-700 hover:text-emerald-900">
+            <button
+              type="button"
+              onClick={() => setOrderSuccessBanner(null)}
+              aria-label="Dismiss notice"
+              className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* 3. EXECUTIVE KPI SUMMARY CARDS */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-2xl bg-white border border-[#E8D9CD] shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-[#8D5037] flex items-center gap-1.5">
-              <ShoppingBag className="w-3.5 h-3.5 text-[#CC8468]" />
-              <span>Pending Orders</span>
-            </span>
-            <div className="text-2xl font-serif font-bold text-[#2B150A] mt-2">
-              {pendingOrdersCount}
-            </div>
-            <span className="text-[11px] text-[#7A6458] mt-1">In bakery oven queue</span>
-          </div>
+        {/* ===================================================================== */}
+        {/* HOME VIEW: EXECUTIVE WELCOME HERO + ACCOUNT SUMMARY + SUBCATEGORY TILES */}
+        {/* ===================================================================== */}
+        {activeTab === 'home' && (
+          <MerchantPortalHome
+            customerDisplayName={customerDisplayName}
+            contactPersonName={currentUser?.name}
+            currentBranch={currentBranch}
+            currencySymbol={currencySymbol}
+            portalAccess={portalAccess}
+            specialRateCount={specialRateSummary.customRateCount}
+            specialDiscountPercent={specialRateSummary.discountPercent}
+            pendingOrdersCount={pendingOrdersCount}
+            totalOrdersCount={myOrdersList.length}
+            totalBilled={totalBilled}
+            totalPaid={totalPaid}
+            totalBalanceDue={totalBalanceDue}
+            invoicesCount={merchantInvoices.length}
+            unpaidInvoicesCount={unpaidInvoicesCount}
+            overdueInvoicesCount={overdueInvoicesCount}
+            creditNotesCount={merchantCreditNotes.length}
+            totalCreditedValue={totalCreditedValue}
+            deliveryNotesCount={merchantDeliveryNotes.length}
+            unsignedPodCount={unsignedPodCount}
+            reportsCount={merchantReports.length}
+            productCount={orderableProducts.length}
+            latestPreviousOrder={latestPreviousOrder}
+            onOpenOrderDesk={handleOpenOrderDeskFromHome}
+            onOpenMyOrders={handleOpenMyOrdersFromHome}
+            onOpenDeliveryNotes={() => navigateToTab('delivery-notes')}
+            onOpenInvoices={handleOpenInvoicesFromHome}
+            onOpenCreditNotes={() => navigateToTab('credit-notes')}
+            onOpenReports={() => navigateToTab('reports')}
+            onOpenPushAlerts={() => setShowClientPushModal(true)}
+            onBackToWebsite={onBackToWebsite}
+          />
+        )}
 
-          <div className="p-5 rounded-2xl bg-white border border-[#E8D9CD] shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-[#8D5037] flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-[#CC8468]" />
-              <span>Total Orders Placed</span>
-            </span>
-            <div className="text-2xl font-serif font-bold text-[#2B150A] mt-2">
-              {myOrdersList.length}
-            </div>
-            <span className="text-[11px] text-[#7A6458] mt-1">B2B commercial orders</span>
-          </div>
+        {/* ===================================================================== */}
+        {/* ACTIVE SUBCATEGORY BREADCRUMB & QUICK WORKSPACE SWITCHER              */}
+        {/* ===================================================================== */}
+        {activeTab !== 'home' && (
+          <div className="space-y-3 pb-4 border-b border-stone-200/90">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Left: Back to Home + Breadcrumb */}
+              <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('home')}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 text-[#23140C] border border-stone-200 hover:border-[#B86643] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer group"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-[#B86643] group-hover:-translate-x-0.5 transition-transform" />
+                  <span>Portal Home</span>
+                </button>
+                <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                <span className="font-serif font-bold text-[#23140C] truncate">
+                  {activeWorkspaceMeta?.label || 'Workspace'}
+                </span>
+              </div>
 
-          <div className="p-5 rounded-2xl bg-white border border-[#E8D9CD] shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-[#8D5037] flex items-center gap-1.5">
-              <Receipt className="w-3.5 h-3.5 text-[#CC8468]" />
-              <span>Total Invoiced</span>
-            </span>
-            <div className="text-2xl font-serif font-bold text-[#2B150A] mt-2">
-              R {totalBilled.toFixed(2)}
+              {/* Right: Compact Account Balance / Context Readout */}
+              <div className="hidden lg:flex items-center gap-3 text-xs text-stone-500 whitespace-nowrap shrink-0">
+                <span>{customerDisplayName}</span>
+                <span aria-hidden="true" className="text-stone-300">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums">
+                  Balance:{' '}
+                  <strong className={totalBalanceDue > 0 ? 'text-amber-800' : 'text-emerald-700'}>
+                    {currencySymbol} {totalBalanceDue.toFixed(2)}
+                  </strong>
+                </span>
+              </div>
             </div>
-            <span className="text-[11px] text-emerald-700 mt-1">Settled: R {totalPaid.toFixed(2)}</span>
-          </div>
 
-          <div className="p-5 rounded-2xl bg-white border border-[#E8D9CD] shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-[#8D5037] flex items-center gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-              <span>Current Account Balance</span>
-            </span>
-            <div className={`text-2xl font-serif font-bold mt-2 ${totalBalanceDue > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
-              R {totalBalanceDue.toFixed(2)}
+            {/* Clean Segmented Subcategory Switcher */}
+            <div
+              role="tablist"
+              aria-label="Switch Merchant Portal workspace"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1"
+            >
+              {WORKSPACE_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => navigateToTab(tab.id)}
+                    className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#23140C] text-[#FAF7F2]'
+                        : 'bg-white border border-stone-200 text-[#3B2316] hover:border-[#B86643] hover:bg-stone-50'
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#E5A983]' : 'text-[#B86643]'}`} />
+                    <span>{tab.shortLabel}</span>
+                    {typeof tab.count === 'number' && tab.count > 0 && (
+                      <span
+                        className={`font-mono tabular-nums text-[11px] ${
+                          isActive ? 'text-[#E5A983]' : 'text-stone-400'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-[11px] text-[#7A6458] mt-1">
-              {totalBalanceDue > 0 ? 'Pending statement settlement' : 'Account fully paid up'}
-            </span>
           </div>
-        </div>
+        )}
 
         {/* ---------------------------------------------------- */}
         {/* TAB 1: PLACE NEW ORDER (DUAL-VIEW & REFINED LEDGER)  */}
@@ -2396,33 +2617,89 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('place-order')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#CC8468] hover:bg-[#B86643] text-white font-bold text-xs uppercase tracking-wider shadow-xs cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Place New Order</span>
-              </button>
-            </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1 bg-[#FBF7F1] p-1 rounded-xl border border-[#E8D9CD] overflow-x-auto">
+                  {(
+                    [
+                      { id: 'ALL', label: 'All' },
+                      { id: 'PENDING', label: 'Active Queue' },
+                      { id: 'DISPATCHED', label: 'Dispatched' },
+                      { id: 'DELIVERED', label: 'Delivered' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setOrderStatusFilter(st.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                        orderStatusFilter === st.id
+                          ? 'bg-[#23140C] text-white'
+                          : 'text-[#66483B] hover:text-[#2B150A]'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
 
-            {myOrdersList.length === 0 ? (
-              <div className="py-16 text-center space-y-3">
-                <Package className="w-12 h-12 text-stone-300 mx-auto" />
-                <h3 className="font-serif text-lg text-[#2B150A]">No orders placed yet</h3>
-                <p className="text-xs text-[#7A6458] max-w-sm mx-auto">
-                  Ready to restock your store? Switch to the "Place New Order" tab to request fresh batches.
-                </p>
                 <button
+                  type="button"
                   onClick={() => setActiveTab('place-order')}
-                  className="px-5 py-2 rounded-full bg-[#2B150A] text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#B86643] hover:bg-[#9D4D32] text-white font-semibold text-xs whitespace-nowrap cursor-pointer transition-colors"
                 >
-                  Open Order Catalog
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Place New Order</span>
                 </button>
               </div>
-            ) : (
+            </div>
+
+            {(() => {
+              const visibleOrders = myOrdersList.filter((o) => {
+                if (orderStatusFilter === 'ALL') return true;
+                if (orderStatusFilter === 'PENDING') {
+                  return o.status === 'PENDING' || o.status === 'ACCEPTED' || o.status === 'PREPARING';
+                }
+                return o.status === orderStatusFilter;
+              });
+
+              if (visibleOrders.length === 0) {
+                return (
+                  <div className="py-16 text-center space-y-3">
+                    <Package className="w-12 h-12 text-stone-300 mx-auto" />
+                    <h3 className="font-serif text-lg text-[#2B150A]">
+                      {myOrdersList.length === 0
+                        ? 'No orders placed yet'
+                        : 'No orders match this status filter'}
+                    </h3>
+                    <p className="text-xs text-[#7A6458] max-w-sm mx-auto">
+                      {myOrdersList.length === 0
+                        ? 'Ready to restock your store? Open the Wholesale Order Desk to request fresh batches.'
+                        : 'Switch back to All Orders to view your full commercial order history.'}
+                    </p>
+                    {myOrdersList.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('place-order')}
+                        className="px-5 py-2.5 rounded-xl bg-[#23140C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Open Order Catalog
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setOrderStatusFilter('ALL')}
+                        className="px-5 py-2.5 rounded-xl bg-[#23140C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Show All Orders
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
               <div className="space-y-4">
-                {myOrdersList.map((ord) => {
+                {visibleOrders.map((ord) => {
                   const statusColors: Record<string, string> = {
                     PENDING: 'bg-amber-100 text-amber-800 border-amber-300',
                     ACCEPTED: 'bg-blue-100 text-blue-800 border-blue-300',
@@ -2524,7 +2801,8 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
           </div>
         )}
 
@@ -2581,7 +2859,18 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                   </thead>
                   <tbody className="divide-y divide-[#E8D9CD]/50">
                     {merchantInvoices
-                      .filter((i) => invoiceStatusFilter === 'ALL' || i.status === invoiceStatusFilter)
+                      .filter((i) => {
+                        if (invoiceStatusFilter === 'ALL') return true;
+                        if (invoiceStatusFilter === 'Pending') {
+                          return (
+                            i.status === 'Sent' ||
+                            i.status === 'Partial' ||
+                            i.status === 'Draft' ||
+                            ((Number(i.balanceDue) || 0) > 0 && i.status !== 'Paid' && i.status !== 'Overdue')
+                          );
+                        }
+                        return i.status === invoiceStatusFilter;
+                      })
                       .map((inv) => (
                         <tr key={inv.id} className="hover:bg-[#FBF7F1]/60 transition-colors">
                           <td className="py-3.5 px-4 font-mono font-bold text-[#2B150A]">
