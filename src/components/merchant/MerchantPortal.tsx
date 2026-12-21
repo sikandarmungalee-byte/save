@@ -47,7 +47,8 @@ import {
   ChevronRight,
   Scale,
   Snowflake,
-  Leaf
+  Leaf,
+  Tag
 } from 'lucide-react';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { Invoice as LuxuryInvoice } from '../invoice/Invoice';
@@ -60,6 +61,11 @@ import {
   evaluateMerchantOrderMOQ,
   normalizeMerchantSettings,
 } from '../../utils/merchantRules';
+import {
+  countActiveSpecialRates,
+  findLinkedCustomerForMerchant,
+  resolveMerchantProductRate,
+} from '../../utils/merchantPricing';
 
 // Helper to map bakery product to showcase photography
 export function getProductImage(prod: Product): string {
@@ -269,22 +275,23 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
   ]);
 
   // Find linked customer record from ERP database if available
-  const linkedCustomer = useMemo(() => {
-    if (!currentUser) return null;
-    if (currentUser.customerId) {
-      return customers.find((c) => c.id === currentUser.customerId) || null;
-    }
-    if (currentUser.merchantStoreName) {
-      return (
-        customers.find(
-          (c) =>
-            c.registeredName.toLowerCase() === currentUser.merchantStoreName?.toLowerCase() ||
-            c.tradingName.toLowerCase() === currentUser.merchantStoreName?.toLowerCase()
-        ) || null
-      );
-    }
-    return null;
-  }, [customers, currentUser]);
+  const linkedCustomer = useMemo(
+    () => findLinkedCustomerForMerchant(liveCurrentUser, customers),
+    [customers, liveCurrentUser]
+  );
+
+  const specialRateSummary = useMemo(
+    () => countActiveSpecialRates(liveCurrentUser, linkedCustomer),
+    [liveCurrentUser, linkedCustomer]
+  );
+
+  const getMerchantRate = (prod: Product, size?: ProductSizeOption | null) =>
+    resolveMerchantProductRate({
+      product: prod,
+      size,
+      user: liveCurrentUser,
+      customer: linkedCustomer,
+    });
 
   const currencySymbol = company?.currency || 'R';
   const currentBranch = currentUser?.branch || linkedCustomer?.branches?.[0]?.branchName || 'Main Branch';
@@ -514,7 +521,13 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
         if (prod) {
           const sizes = getProductSizes(prod);
           const size = sizes.find((s) => s.id === sizeId) || sizes.find((s) => s.isDefault) || sizes[0];
-          const unitPrice = size ? size.price : (Number(prod.unitPrice) || 0);
+          const resolvedRate = resolveMerchantProductRate({
+            product: prod,
+            size,
+            user: liveCurrentUser,
+            customer: linkedCustomer,
+          });
+          const unitPrice = resolvedRate.effectivePrice;
           const packSize = size ? `${size.shortName || size.name}${size.packSpec && size.packSpec !== size.shortName ? ` [${size.packSpec}]` : ''}` : (prod.packSize || 'Commercial Pack');
           const supplyFormat: SupplyFormatOption = itemSupplyFormats[itemKey] || defaultSupplyFormat;
           list.push({
@@ -523,7 +536,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
             packSize,
             quantity: qty,
             unitPrice,
-            lineTotal: qty * unitPrice,
+            lineTotal: Math.round(qty * unitPrice * 100) / 100,
             supplyFormat,
             notes: [
               size?.dimensions ? `Size: ${size.dimensions}` : '',
@@ -536,7 +549,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
       }
     });
     return list;
-  }, [orderQuantities, orderableProducts, itemSupplyFormats, defaultSupplyFormat]);
+  }, [orderQuantities, orderableProducts, itemSupplyFormats, defaultSupplyFormat, liveCurrentUser, linkedCustomer]);
 
   const orderDistributionMode = useMemo<'Fresh' | 'Frozen (Retail Distribution)' | 'Mixed'>(() => {
     if (selectedOrderItems.length === 0) return defaultSupplyFormat;
@@ -1342,6 +1355,27 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                   </div>
                 </div>
 
+                {/* Special Partner Pricing Banner */}
+                {specialRateSummary.hasAnySpecialPricing && (
+                  <div className="p-3 rounded-2xl bg-emerald-50/90 border border-emerald-200 text-emerald-950 text-xs flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>
+                        <strong>Special Partner Rates Active</strong> for {customerDisplayName}
+                        {specialRateSummary.customRateCount > 0
+                          ? ` · ${specialRateSummary.customRateCount} product ${specialRateSummary.customRateCount === 1 ? 'rate' : 'rates'} customized`
+                          : ''}
+                        {specialRateSummary.discountPercent > 0
+                          ? ` · ${specialRateSummary.discountPercent}% partner discount applied`
+                          : ''}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      Negotiated Pricing
+                    </span>
+                  </div>
+                )}
+
                 {/* Validation Notice if any */}
                 {orderNotice && (
                   <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium flex items-center justify-between gap-2 shadow-2xs animate-fade-in">
@@ -1396,6 +1430,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                       filteredCatalogProducts.map((prod) => {
                         const sizes = getProductSizes(prod);
                         const activeSize = getSelectedSizeForProduct(prod);
+                        const activeRate = getMerchantRate(prod, activeSize);
                         const curQtyForActiveSize = orderQuantities[`${prod.id}___${activeSize.id}`] || 0;
                         const prodImg = getProductImage(prod);
 
@@ -1437,6 +1472,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                     <h3 className="font-serif text-base sm:text-lg font-bold text-[#2B150A]">
                                       {prod.name}
                                     </h3>
+                                    {activeRate.isSpecialRate && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
+                                        <Tag className="w-2.5 h-2.5" />
+                                        <span>Special Rate</span>
+                                      </span>
+                                    )}
                                     {prod.badge && (
                                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#CC8468]/20 text-[#8D5037] font-semibold">
                                         {prod.badge}
@@ -1528,6 +1569,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                   {sizes.map((size) => {
                                     const isSelected = activeSize.id === size.id;
                                     const sizeInCart = orderQuantities[`${prod.id}___${size.id}`] || 0;
+                                    const sizeRate = getMerchantRate(prod, size);
 
                                     return (
                                       <button
@@ -1557,10 +1599,17 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                           </div>
                                         </div>
 
-                                        <div className="mt-2 pt-2 border-t border-[#E8D9CD] flex items-center justify-between">
-                                          <span className="font-mono font-bold text-xs text-[#1E0F07]">
-                                            {currencySymbol} {size.price.toFixed(2)}
-                                          </span>
+                                        <div className="mt-2 pt-2 border-t border-[#E8D9CD] flex items-center justify-between gap-1">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className={`font-mono font-bold text-xs ${sizeRate.isSpecialRate ? 'text-emerald-800' : 'text-[#1E0F07]'}`}>
+                                              {currencySymbol} {sizeRate.effectivePrice.toFixed(2)}
+                                            </span>
+                                            {sizeRate.isSpecialRate && sizeRate.savingsPerUnit > 0 && (
+                                              <span className="font-mono text-[10px] text-[#A69385] line-through">
+                                                {currencySymbol} {sizeRate.standardPrice.toFixed(2)}
+                                              </span>
+                                            )}
+                                          </div>
                                           {sizeInCart > 0 ? (
                                             <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">
                                               {sizeInCart} added
@@ -1609,8 +1658,16 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                     );
                                   })()}
                                 </div>
-                                <div className="text-[11px] text-[#7A6458]">
-                                  {activeSize.dimensions} · {activeSize.packSpec} · <span className="font-mono font-bold text-emerald-800">{currencySymbol} {activeSize.price.toFixed(2)} / unit</span>
+                                <div className="text-[11px] text-[#7A6458] flex items-center gap-1.5 flex-wrap">
+                                  <span>{activeSize.dimensions} · {activeSize.packSpec} ·</span>
+                                  <span className="font-mono font-bold text-emerald-800">
+                                    {currencySymbol} {activeRate.effectivePrice.toFixed(2)} / unit
+                                  </span>
+                                  {activeRate.isSpecialRate && activeRate.savingsPerUnit > 0 && (
+                                    <span className="font-mono text-[10px] text-[#A69385] line-through">
+                                      {currencySymbol} {activeRate.standardPrice.toFixed(2)}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 
@@ -1662,7 +1719,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                 </div>
 
                                 <div className="w-24 text-right font-mono font-bold text-xs text-[#2B150A]">
-                                  {currencySymbol} {(curQtyForActiveSize * activeSize.price).toFixed(2)}
+                                  {currencySymbol} {(curQtyForActiveSize * activeRate.effectivePrice).toFixed(2)}
                                 </div>
                               </div>
                             </div>
@@ -1703,6 +1760,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                           return sizes.map((size, idx) => {
                             const itemKey = `${prod.id}___${size.id}`;
                             const qty = orderQuantities[itemKey] || 0;
+                            const sizeRate = getMerchantRate(prod, size);
 
                             return (
                               <tr
@@ -1723,8 +1781,13 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                       <div className="w-8 h-8" />
                                     )}
                                     <div>
-                                      <div className="font-semibold text-xs text-[#2B150A]">
-                                        {prod.name}
+                                      <div className="font-semibold text-xs text-[#2B150A] flex items-center gap-1.5 flex-wrap">
+                                        <span>{prod.name}</span>
+                                        {sizeRate.isSpecialRate && (
+                                          <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
+                                            Special
+                                          </span>
+                                        )}
                                       </div>
                                       {idx === 0 && (
                                         <div className="text-[10px] text-[#7A6458] flex items-center gap-1.5 flex-wrap">
@@ -1771,8 +1834,15 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                     );
                                   })()}
                                 </td>
-                                <td className="py-3 px-3 text-right font-mono font-semibold text-[#1E0F07]">
-                                  {currencySymbol} {size.price.toFixed(2)}
+                                <td className="py-3 px-3 text-right font-mono font-semibold whitespace-nowrap">
+                                  <div className={sizeRate.isSpecialRate ? 'text-emerald-800 font-bold' : 'text-[#1E0F07]'}>
+                                    {currencySymbol} {sizeRate.effectivePrice.toFixed(2)}
+                                  </div>
+                                  {sizeRate.isSpecialRate && sizeRate.savingsPerUnit > 0 && (
+                                    <div className="text-[10px] text-[#A69385] line-through">
+                                      {currencySymbol} {sizeRate.standardPrice.toFixed(2)}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-3 px-3 text-center">
                                   <div className="inline-flex items-center gap-1">
@@ -1817,7 +1887,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                                   </div>
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono font-bold text-[#2B150A]">
-                                  {currencySymbol} {(qty * size.price).toFixed(2)}
+                                  {currencySymbol} {(qty * sizeRate.effectivePrice).toFixed(2)}
                                 </td>
                               </tr>
                             );
@@ -1858,7 +1928,8 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                     if (!prod) return null;
                     const sizes = getProductSizes(prod);
                     const size = sizes.find((s) => s.id === sizeId) || sizes.find((s) => s.isDefault) || sizes[0];
-                    const unitPrice = size ? size.price : (Number(prod.unitPrice) || 0);
+                    const resolvedRate = getMerchantRate(prod, size);
+                    const unitPrice = resolvedRate.effectivePrice;
                     const prodImg = getProductImage(prod);
 
                     return (
@@ -1880,8 +1951,13 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                             <span className="text-[10px] text-[#7A6458]">
-                              {qty} × R {unitPrice.toFixed(2)} / pack
+                              {qty} × {currencySymbol} {unitPrice.toFixed(2)} / pack
                             </span>
+                            {resolvedRate.isSpecialRate && (
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-bold">
+                                Special Rate
+                              </span>
+                            )}
                             {(() => {
                               const fmt = getItemSupplyFormat(itemKey);
                               const isFrozen = fmt === 'Frozen (Retail Distribution)';
@@ -1910,7 +1986,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite 
 
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <div className="font-mono font-bold text-[#2B150A]">
-                            R {(qty * unitPrice).toFixed(2)}
+                            {currencySymbol} {(qty * unitPrice).toFixed(2)}
                           </div>
                           <div className="flex items-center gap-1">
                             <button

@@ -20,7 +20,13 @@ import {
   Lock,
   Clock,
   Scale,
+  Tag,
 } from 'lucide-react';
+import { SpecialRatesModal } from './SpecialRatesModal';
+import {
+  countActiveSpecialRates,
+  findLinkedCustomerForMerchant,
+} from '../utils/merchantPricing';
 
 interface MerchantsManagementViewProps {
   initialBranchFilter?: string;
@@ -63,6 +69,9 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState(false);
   const [targetUserForReset, setTargetUserForReset] = useState<User | null>(null);
   const [newPassword, setNewPassword] = useState('');
+
+  // Special Rates modal state
+  const [targetMerchantForRates, setTargetMerchantForRates] = useState<User | null>(null);
 
   // Default suggested branches
   const PRESET_BRANCHES = [
@@ -248,6 +257,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           allowedLoginEnd: allowedLoginEnd.trim() || '',
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
+          specialRates: linkedCust?.specialRates,
+          specialDiscountPercent: linkedCust?.specialDiscountPercent,
           permissions: {
             manageUsers: false,
             invoices: true,
@@ -509,12 +520,40 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                               MOQ {m.customMoqUnits}
                             </span>
                           )}
+                          {(() => {
+                            const linkedCust = findLinkedCustomerForMerchant(m, customers);
+                            const summary = countActiveSpecialRates(m, linkedCust);
+                            if (!summary.hasAnySpecialPricing) return null;
+                            return (
+                              <>
+                                {summary.customRateCount > 0 && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">
+                                    {summary.customRateCount} Special {summary.customRateCount === 1 ? 'Rate' : 'Rates'}
+                                  </span>
+                                )}
+                                {summary.discountPercent > 0 && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono">
+                                    -{summary.discountPercent}% Off
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => setTargetMerchantForRates(m)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#C98A5B]/15 hover:bg-[#C98A5B] text-[#DE9E74] hover:text-[#120F0D] border border-[#C98A5B]/35 text-[11px] font-semibold transition-colors cursor-pointer"
+                          title="Set Special Product Rates for this Merchant"
+                        >
+                          <Tag className="w-3 h-3" />
+                          <span>Rates</span>
+                        </button>
+
                         <button
                           onClick={() => {
                             setTargetUserForReset(m);
@@ -833,22 +872,40 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#2C211B]">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white"
-                >
-                  Cancel
-                </button>
+              <div className="flex items-center justify-between gap-3 pt-4 border-t border-[#2C211B]">
+                <div>
+                  {editingMerchant && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsModalOpen(false);
+                        setTargetMerchantForRates(editingMerchant);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] border border-[#C98A5B]/40 text-[#DE9E74] text-xs font-semibold cursor-pointer"
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>Configure Special Rates</span>
+                    </button>
+                  )}
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={formLoading}
-                  className="px-6 py-2 rounded-lg bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md disabled:opacity-60"
-                >
-                  {formLoading ? 'Saving...' : editingMerchant ? 'Save Changes' : 'Create Merchant'}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={formLoading}
+                    className="px-6 py-2 rounded-lg bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md disabled:opacity-60"
+                  >
+                    {formLoading ? 'Saving...' : editingMerchant ? 'Save Changes' : 'Create Merchant'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -901,6 +958,13 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           </div>
         </div>
       )}
+
+      {/* Special Merchant Rates Modal */}
+      <SpecialRatesModal
+        isOpen={Boolean(targetMerchantForRates)}
+        onClose={() => setTargetMerchantForRates(null)}
+        merchant={targetMerchantForRates}
+      />
     </div>
   );
 };

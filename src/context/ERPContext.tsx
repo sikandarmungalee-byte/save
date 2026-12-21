@@ -1465,6 +1465,9 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       allowedLoginEnd: data.allowedLoginEnd || undefined,
       customMoqUnits: data.customMoqUnits !== undefined ? Number(data.customMoqUnits) : undefined,
       customMinOrderValue: data.customMinOrderValue !== undefined ? Number(data.customMinOrderValue) : undefined,
+      specialRates: data.specialRates,
+      specialDiscountPercent:
+        data.specialDiscountPercent !== undefined ? Number(data.specialDiscountPercent) : undefined,
       permissions: data.permissions || (data.role === 'merchant' ? {
         manageUsers: false,
         invoices: true,
@@ -1674,6 +1677,9 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paymentTermsDays: Number(data.paymentTermsDays) || 30,
       branches: data.branches || [],
       documents: data.documents || [],
+      specialRates: data.specialRates,
+      specialDiscountPercent:
+        data.specialDiscountPercent !== undefined ? Number(data.specialDiscountPercent) : undefined,
       notes: data.notes || '',
       createdAt: new Date().toISOString(),
     };

@@ -61,6 +61,8 @@ export interface User {
   allowedLoginEnd?: string;   // Optional custom end time "HH:MM"
   customMoqUnits?: number;    // Optional per-merchant total minimum order quantity (packs/units)
   customMinOrderValue?: number; // Optional per-merchant minimum order amount (R)
+  specialRates?: Record<string, number>; // Custom per-product (or productId___sizeId) unit prices for this merchant
+  specialDiscountPercent?: number; // Optional blanket % discount when no per-product override is set
   avatar?: string;
   createdAt: string;
   lastLogin?: string;
@@ -166,6 +168,8 @@ export interface Customer {
   paymentTermsDays: number;
   branches: CustomerBranch[];
   documents: CustomerDocument[];
+  specialRates?: Record<string, number>; // Custom per-product (or productId___sizeId) unit prices for merchant ordering
+  specialDiscountPercent?: number; // Optional blanket % discount on standard catalog prices
   notes?: string;
   createdAt: string;
 }

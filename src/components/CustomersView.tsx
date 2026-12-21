@@ -18,18 +18,30 @@ import {
   ChevronRight,
   X,
   FileCheck2,
-  Store
+  Store,
+  Tag
 } from 'lucide-react';
+import { SpecialRatesModal } from './SpecialRatesModal';
+import {
+  countActiveSpecialRates,
+  findLinkedMerchantsForCustomer,
+  getMergedSpecialPricing,
+} from '../utils/merchantPricing';
 
 interface CustomersViewProps {
   initialOpenCreate?: boolean;
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate = false }) => {
-  const { customers, company, createCustomer, updateCustomer, deleteCustomer, invoices, creditNotes, users, createUser } = useERP();
+  const { customers, products, company, createCustomer, updateCustomer, deleteCustomer, invoices, creditNotes, users, createUser } = useERP();
 
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [specialRatesCustomer, setSpecialRatesCustomer] = useState<Customer | null>(null);
+
+  const liveSelectedCustomer = selectedCustomer
+    ? customers.find((c) => c.id === selectedCustomer.id) || selectedCustomer
+    : null;
 
   // New Customer Modal
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(initialOpenCreate);
@@ -332,6 +344,26 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                       <span>Branches:</span>{' '}
                       <span className="text-neutral-200 font-medium">{c.branches?.length || 0} locations</span>
                     </div>
+                    {(() => {
+                      const linkedMerch = findLinkedMerchantsForCustomer(c, users)[0] || null;
+                      const summary = countActiveSpecialRates(linkedMerch, c);
+                      if (!summary.hasAnySpecialPricing) return null;
+                      return (
+                        <div className="pt-1 flex flex-wrap gap-1">
+                          {summary.customRateCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800/70 text-emerald-300 text-[10px] font-mono font-semibold">
+                              <Tag className="w-2.5 h-2.5" />
+                              {summary.customRateCount} Special {summary.customRateCount === 1 ? 'Rate' : 'Rates'}
+                            </span>
+                          )}
+                          {summary.discountPercent > 0 && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-800/70 text-amber-300 text-[10px] font-mono font-semibold">
+                              -{summary.discountPercent}% Portal Disc
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="mt-3 pt-2 border-t border-neutral-800/80 flex items-center justify-between text-[11px]">
@@ -437,6 +469,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                             customerName: selectedCustomer.registeredName,
                             merchantStoreName: selectedCustomer.tradingName || selectedCustomer.registeredName,
                             branch: selectedCustomer.branches?.[0]?.branchName || 'Durban Central',
+                            specialRates: liveSelectedCustomer?.specialRates,
+                            specialDiscountPercent: liveSelectedCustomer?.specialDiscountPercent,
                             status: 'active',
                             permissions: {
                               manageUsers: false,
@@ -459,6 +493,82 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                         <Store className="w-3.5 h-3.5" />
                         <span>Enable Merchant Portal Access</span>
                       </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Special Merchant Rates Panel */}
+              {liveSelectedCustomer && (() => {
+                const linkedMerch = findLinkedMerchantsForCustomer(liveSelectedCustomer, users)[0] || null;
+                const merged = getMergedSpecialPricing(linkedMerch, liveSelectedCustomer);
+                const entries = Object.entries(merged.specialRates);
+                const hasSpecial = entries.length > 0 || merged.specialDiscountPercent > 0;
+
+                return (
+                  <div className="p-3.5 rounded-xl bg-[#1E1713] border border-[#C98A5B]/35 space-y-2.5 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <Tag className="w-4 h-4 text-[#DE9E74] shrink-0" />
+                        <div>
+                          <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
+                            <span>Special Merchant Rates</span>
+                            {entries.length > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono text-[10px]">
+                                {entries.length} Custom {entries.length === 1 ? 'Product Rate' : 'Product Rates'}
+                              </span>
+                            )}
+                            {merged.specialDiscountPercent > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 font-mono text-[10px]">
+                                {merged.specialDiscountPercent}% Blanket Discount
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-neutral-400">
+                            {hasSpecial
+                              ? 'Active custom pricing automatically displayed inside this customer’s Merchant Portal.'
+                              : 'Using standard catalog pricing. Configure per-product rates or a percentage discount for this customer.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSpecialRatesCustomer(liveSelectedCustomer)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-xs transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5" />
+                        <span>{hasSpecial ? 'Edit Special Rates' : 'Set Special Rates'}</span>
+                      </button>
+                    </div>
+
+                    {entries.length > 0 && (
+                      <div className="pt-2 border-t border-[#3A2D25] flex flex-wrap gap-1.5">
+                        {entries.slice(0, 6).map(([key, price]) => {
+                          const [prodId, sizeId] = key.includes('___') ? key.split('___') : [key, ''];
+                          const prod = (products || []).find((p) => p.id === prodId);
+                          const size = sizeId ? prod?.sizes?.find((s) => s.id === sizeId) : undefined;
+                          const label = prod
+                            ? `${prod.name}${size ? ` (${size.shortName || size.name})` : ''}`
+                            : key;
+                          return (
+                            <span
+                              key={key}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-neutral-900 border border-neutral-700 text-[11px] text-neutral-200"
+                            >
+                              <span className="truncate max-w-[180px]">{label}</span>
+                              <span className="font-mono font-bold text-emerald-400">
+                                {company.currency} {Number(price).toFixed(2)}
+                              </span>
+                            </span>
+                          );
+                        })}
+                        {entries.length > 6 && (
+                          <span className="inline-flex items-center px-2 py-1 rounded-md bg-neutral-900/70 text-[11px] text-neutral-400 font-mono">
+                            +{entries.length - 6} more
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
@@ -1116,6 +1226,22 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
           </div>
         </div>
       )}
+
+      {/* Special Merchant Rates Modal */}
+      <SpecialRatesModal
+        isOpen={Boolean(specialRatesCustomer)}
+        onClose={() => setSpecialRatesCustomer(null)}
+        customer={specialRatesCustomer}
+        onSaved={({ specialRates, specialDiscountPercent }) => {
+          if (selectedCustomer && specialRatesCustomer && selectedCustomer.id === specialRatesCustomer.id) {
+            setSelectedCustomer({
+              ...selectedCustomer,
+              specialRates,
+              specialDiscountPercent,
+            });
+          }
+        }}
+      />
     </div>
   );
 };
