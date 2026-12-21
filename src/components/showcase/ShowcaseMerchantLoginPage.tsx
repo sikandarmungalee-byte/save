@@ -12,8 +12,9 @@ import {
   Mail,
   MessageCircle,
   CheckCircle2,
-  Clock,
-  Scale
+  Scale,
+  Crown,
+  ShoppingBag,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import { SHOWCASE_CONTACT } from './showcaseData';
@@ -77,9 +78,9 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
   };
 
   return (
-    <section className="min-h-[85vh] bg-gradient-to-b from-[#FBF7F1] via-[#F6EDE2] to-[#ECE1D3] py-12 px-4 sm:px-6 lg:px-8 flex items-center justify-center">
+    <section className="min-h-[85vh] bg-gradient-to-b from-[#FBF7F1] via-[#F6EDE2] to-[#ECE1D3] py-10 sm:py-12 px-4 sm:px-6 lg:px-8 flex items-center justify-center">
       <div className="w-full max-w-4xl bg-white border border-[#E8D9CD] shadow-2xl rounded-3xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 transition-all">
-        {/* Left Column: Brand Heritage & Trust Badges (5 cols) */}
+        {/* Left Column: Brand Heritage & Dual Access Info (5 cols) */}
         <div className="lg:col-span-5 bg-gradient-to-br from-[#2D160A] via-[#221007] to-[#170B05] text-white p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
           {/* Subtle warm ambient glow */}
           <div className="absolute top-0 right-0 w-64 h-64 bg-[#CC8468]/15 rounded-full blur-3xl pointer-events-none" />
@@ -104,48 +105,54 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
             </div>
 
             <div className="space-y-2 pt-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#CC8468]/20 border border-[#CC8468]/40 text-[#E0A282] text-[11px] font-bold uppercase tracking-wider">
+              <div className="flex items-center gap-1.5 text-[#E0A282] text-[11px] font-bold uppercase tracking-wider">
                 <Store className="w-3.5 h-3.5" />
                 <span>Commercial Merchant Desk</span>
-              </span>
+              </div>
               <h2 className="font-serif text-2xl sm:text-3xl font-bold text-white tracking-tight leading-snug">
                 Artisanal wholesale ordering made seamless.
               </h2>
               <p className="text-xs text-[#D8C7BC] leading-relaxed">
-                Direct wholesale order placement, delivery tracking, statements, and digital proof of delivery (POD) for certified food retailers.
+                Sign in with your assigned credentials — CEO logins unlock full ordering, invoices, and statements, while Staff logins open ordering and live order tracking only.
               </p>
             </div>
           </div>
 
-          {/* Middle: Value & Quality Invariants */}
-          <div className="relative z-10 py-8 space-y-3.5 border-y border-white/10 my-6">
+          {/* Middle: Role Access Separation Overview */}
+          <div className="relative z-10 py-7 space-y-3.5 border-y border-white/10 my-6">
+            <div className="flex items-start gap-3">
+              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#E0A282] flex items-center justify-center shrink-0">
+                <Crown className="w-4 h-4 text-[#DE9E74]" />
+              </div>
+              <div className="text-xs">
+                <div className="font-bold text-white">CEO / Owner Access</div>
+                <div className="text-[11px] text-[#C5B7AC]">
+                  Everything: ordering, tracking, invoices, balances, credit notes &amp; reports.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3">
+              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#E0A282] flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4 text-[#DE9E74]" />
+              </div>
+              <div className="text-xs">
+                <div className="font-bold text-white">Staff Ordering Access</div>
+                <div className="text-[11px] text-[#C5B7AC]">
+                  Ordering &amp; live order tracking only. Invoices and balances remain hidden.
+                </div>
+              </div>
+            </div>
+
             <div className="flex items-start gap-3">
               <div className="w-8 h-8 rounded-xl bg-white/10 text-[#E0A282] flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-4 h-4 text-[#DE9E74]" />
               </div>
               <div className="text-xs">
-                <div className="font-bold text-white">100% Halal Certified Kitchen</div>
-                <div className="text-[11px] text-[#C5B7AC]">Pure vegetable shortenings & clarified butter recipe.</div>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#E0A282] flex items-center justify-center shrink-0">
-                <Truck className="w-4 h-4 text-[#DE9E74]" />
-              </div>
-              <div className="text-xs">
-                <div className="font-bold text-white">Nationwide Cold-Chain Fleet</div>
-                <div className="text-[11px] text-[#C5B7AC]">Early morning store dispatch across South Africa.</div>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#E0A282] flex items-center justify-center shrink-0">
-                <CheckCircle2 className="w-4 h-4 text-[#DE9E74]" />
-              </div>
-              <div className="text-xs">
-                <div className="font-bold text-white">Direct Live Oven Queue</div>
-                <div className="text-[11px] text-[#C5B7AC]">Orders push live to head bakery production till.</div>
+                <div className="font-bold text-white">100% Halal Certified · Cold-Chain Fleet</div>
+                <div className="text-[11px] text-[#C5B7AC]">
+                  Orders route live into our bakery production queue across South Africa.
+                </div>
               </div>
             </div>
           </div>
@@ -171,8 +178,8 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
           </div>
         </div>
 
-        {/* Right Column: Refined Authentication Form (7 cols) */}
-        <div className="lg:col-span-7 p-8 sm:p-12 flex flex-col justify-between space-y-6">
+        {/* Right Column: Unified Merchant Sign-In Form (7 cols) */}
+        <div className="lg:col-span-7 p-6 sm:p-10 lg:p-12 flex flex-col justify-between space-y-6">
           <div className="space-y-6">
             {/* Header */}
             <div>
@@ -186,7 +193,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 Welcome back to your wholesale desk
               </h1>
               <p className="text-xs text-[#66483B] mt-1">
-                Enter your approved merchant credentials to place bakery orders and view account statements.
+                Enter your username or email and password. Your account automatically opens the right CEO or Staff workspace.
               </p>
             </div>
 
@@ -194,11 +201,10 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
             <div className="p-3.5 rounded-2xl border text-xs flex flex-col gap-1.5 bg-[#FBF7F1] border-[#E8D9CD] text-[#4C2A1A]">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <Clock className="w-3.5 h-3.5 text-[#8D5037]" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span>Portal Open 24/7</span>
                 </div>
-                <span className="font-mono text-[11px] font-semibold text-[#75412E]">
+                <span className="font-mono text-[11px] font-semibold text-[#75412E] tabular-nums">
                   {portalAccess.reasonCode === 'MANUAL_LOCKDOWN'
                     ? 'Order Submissions Paused'
                     : portalAccess.orderingAllowed
@@ -208,7 +214,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
               </div>
               {!portalAccess.orderingAllowed && (
                 <p className="text-[11px] text-[#66483B] leading-relaxed">
-                  Sign in anytime to view invoices, PODs, statements, or prepare draft carts.
+                  Sign in anytime to track orders, prepare draft carts, or review account documents.
                   {portalAccess.reasonCode !== 'MANUAL_LOCKDOWN' && (
                     <>
                       {' '}Today&apos;s order submission window ({portalAccess.currentDayLabel}):{' '}
@@ -265,9 +271,9 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="merchent@abc.co.xa"
+                    placeholder="Enter your username or email"
                     autoComplete="username"
-                    className="w-full h-12 px-4 rounded-xl bg-[#FBF7F1] border border-stone-200 focus:bg-white focus:border-[#CC8468] text-sm text-[#2B150A] placeholder-stone-400 outline-none transition-all shadow-2xs font-sans"
+                    className="w-full h-12 px-4 rounded-xl bg-[#FBF7F1] border border-stone-200 focus:bg-white focus:border-[#CC8468] text-base sm:text-sm text-[#2B150A] placeholder-stone-400 outline-none transition-all shadow-2xs font-sans"
                   />
                 </div>
               </div>
@@ -303,7 +309,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your confidential merchant password"
                     autoComplete="current-password"
-                    className="w-full h-12 px-4 rounded-xl bg-[#FBF7F1] border border-stone-200 focus:bg-white focus:border-[#CC8468] text-sm text-[#2B150A] placeholder-stone-400 outline-none transition-all shadow-2xs font-sans"
+                    className="w-full h-12 px-4 rounded-xl bg-[#FBF7F1] border border-stone-200 focus:bg-white focus:border-[#CC8468] text-base sm:text-sm text-[#2B150A] placeholder-stone-400 outline-none transition-all shadow-2xs font-sans"
                   />
                 </div>
               </div>
@@ -322,7 +328,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 <button
                   type="button"
                   onClick={() => onNavigate('contact')}
-                  className="text-xs text-[#8D5037] hover:underline font-semibold"
+                  className="text-xs text-[#8D5037] hover:underline font-semibold cursor-pointer"
                 >
                   Forgot password?
                 </button>
@@ -331,7 +337,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-12 rounded-xl bg-gradient-to-r from-[#391E0F] via-[#2B150A] to-[#1C1008] hover:from-[#4C2814] hover:to-[#381B0C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer active:scale-98"
+                className="w-full h-12 rounded-xl bg-gradient-to-r from-[#391E0F] via-[#2B150A] to-[#1C1008] hover:from-[#4C2814] hover:to-[#381B0C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer active:scale-[0.99]"
               >
                 {loading ? (
                   <>
@@ -341,7 +347,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 ) : (
                   <>
                     <Lock className="w-4 h-4 text-[#DE9E74]" />
-                    <span>Access Merchant Portal & Orders</span>
+                    <span>Access Merchant Portal</span>
                   </>
                 )}
               </button>
@@ -354,7 +360,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
               New wholesale account?{' '}
               <button
                 onClick={() => onNavigate('wholesale')}
-                className="font-bold text-[#8D5037] hover:underline"
+                className="font-bold text-[#8D5037] hover:underline cursor-pointer"
               >
                 Apply for wholesale terms
               </button>

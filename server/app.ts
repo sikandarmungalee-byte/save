@@ -237,7 +237,14 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   saveDatabase(db);
 
   const { password: _, ...safeUser } = user;
-  return res.json({ success: true, user: safeUser, token: 'token_' + user.id });
+  const normalizedSafeUser =
+    safeUser.role === 'merchant'
+      ? {
+          ...safeUser,
+          merchantAccessLevel: safeUser.merchantAccessLevel === 'staff' ? 'staff' : 'ceo',
+        }
+      : safeUser;
+  return res.json({ success: true, user: normalizedSafeUser, token: 'token_' + user.id });
 });
 
 app.get('/api/users', (_req: Request, res: Response) => {
@@ -253,11 +260,15 @@ app.post('/api/users', (req: Request, res: Response) => {
     username,
     password,
     role,
+    merchantAccessLevel,
+    linkedCeoUserId,
     permissions,
     status,
     branch,
     merchantStoreName,
     merchantPhone,
+    customerId,
+    customerName,
     bypassLoginHours,
     allowedLoginStart,
     allowedLoginEnd,
@@ -273,6 +284,13 @@ app.post('/api/users', (req: Request, res: Response) => {
   if (existing) {
     return res.status(400).json({ error: 'User with this email already exists.' });
   }
+
+  const validatedMerchantLevel: 'ceo' | 'staff' | undefined =
+    role === 'merchant'
+      ? merchantAccessLevel === 'staff'
+        ? 'staff'
+        : 'ceo'
+      : undefined;
 
   const defaultPerms = role === 'super_admin' ? {
     manageUsers: true,
@@ -293,7 +311,7 @@ app.post('/api/users', (req: Request, res: Response) => {
     companySettings: true,
   } : role === 'merchant' ? {
     manageUsers: false,
-    invoices: true,
+    invoices: validatedMerchantLevel !== 'staff',
     deliveryNotes: false,
     quotations: false,
     payments: false,
@@ -329,11 +347,17 @@ app.post('/api/users', (req: Request, res: Response) => {
     username: username ? username.trim().toLowerCase() : undefined,
     password: password || 'password123',
     role: role || 'sales',
+    merchantAccessLevel: validatedMerchantLevel,
+    linkedCeoUserId: role === 'merchant' && validatedMerchantLevel === 'staff' && typeof linkedCeoUserId === 'string' && linkedCeoUserId.trim()
+      ? linkedCeoUserId.trim()
+      : undefined,
     permissions: permissions || defaultPerms,
     status: status || 'active',
     branch: branch || undefined,
     merchantStoreName: merchantStoreName || undefined,
     merchantPhone: merchantPhone || undefined,
+    customerId: customerId || undefined,
+    customerName: customerName || undefined,
     bypassLoginHours: bypassLoginHours !== undefined ? Boolean(bypassLoginHours) : undefined,
     allowedLoginStart: allowedLoginStart || undefined,
     allowedLoginEnd: allowedLoginEnd || undefined,
@@ -365,11 +389,15 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
     username,
     password,
     role,
+    merchantAccessLevel,
+    linkedCeoUserId,
     permissions,
     status,
     branch,
     merchantStoreName,
     merchantPhone,
+    customerId,
+    customerName,
     bypassLoginHours,
     allowedLoginStart,
     allowedLoginEnd,
@@ -377,18 +405,37 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
     customMinOrderValue,
   } = req.body;
 
+  const effectiveRole = role !== undefined ? role : current.role;
+  const effectiveMerchantAccessLevel: 'ceo' | 'staff' | undefined =
+    effectiveRole === 'merchant'
+      ? merchantAccessLevel !== undefined
+        ? merchantAccessLevel === 'staff'
+          ? 'staff'
+          : 'ceo'
+        : current.merchantAccessLevel || 'ceo'
+      : undefined;
+
   db.users[index] = {
     ...current,
     name: name !== undefined ? name : current.name,
     email: email !== undefined ? email.trim().toLowerCase() : current.email,
     username: username !== undefined ? (username ? username.trim().toLowerCase() : undefined) : current.username,
     password: password ? password : current.password,
-    role: role !== undefined ? role : current.role,
+    role: effectiveRole,
+    merchantAccessLevel: effectiveMerchantAccessLevel,
+    linkedCeoUserId:
+      effectiveRole === 'merchant' && effectiveMerchantAccessLevel === 'staff'
+        ? linkedCeoUserId !== undefined
+          ? (typeof linkedCeoUserId === 'string' && linkedCeoUserId.trim() ? linkedCeoUserId.trim() : undefined)
+          : current.linkedCeoUserId
+        : undefined,
     permissions: permissions !== undefined ? permissions : current.permissions,
     status: status !== undefined ? status : current.status,
     branch: branch !== undefined ? branch : current.branch,
     merchantStoreName: merchantStoreName !== undefined ? merchantStoreName : current.merchantStoreName,
     merchantPhone: merchantPhone !== undefined ? merchantPhone : current.merchantPhone,
+    customerId: customerId !== undefined ? customerId : current.customerId,
+    customerName: customerName !== undefined ? customerName : current.customerName,
     bypassLoginHours: bypassLoginHours !== undefined ? Boolean(bypassLoginHours) : current.bypassLoginHours,
     allowedLoginStart: allowedLoginStart !== undefined ? allowedLoginStart : current.allowedLoginStart,
     allowedLoginEnd: allowedLoginEnd !== undefined ? allowedLoginEnd : current.allowedLoginEnd,

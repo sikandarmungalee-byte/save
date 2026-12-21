@@ -50,6 +50,7 @@ const MODULE_CATEGORY_MAP: Record<string, Exclude<CategoryFilterId, 'all'>> = {
   pos: 'orders',
   merchants: 'orders',
   'merchant-controls': 'orders',
+  'merchant-guide': 'orders',
   'website-showcase': 'orders',
 
   catalog: 'production',
@@ -302,6 +303,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         return Boolean(perms.merchants ?? perms.manageUsers);
       case 'merchant-controls':
         return Boolean(perms.merchantControls ?? perms.merchants ?? perms.manageUsers);
+      case 'merchant-guide':
+        return Boolean(perms.merchants ?? perms.merchantOrders ?? perms.manageUsers ?? true);
       case 'pos':
         return Boolean(perms.pos ?? true);
       case 'production-line':

@@ -25,6 +25,7 @@ import { BarcodeScannerModuleView } from './components/BarcodeScannerModuleView'
 import { POSModuleView } from './components/POSModuleView';
 import { ProductionLineModuleView } from './components/ProductionLineModuleView';
 import { MerchantControlsView } from './components/MerchantControlsView';
+import { MerchantUserGuideView } from './components/MerchantUserGuideView';
 import { CreditNotesView } from './components/CreditNotesView';
 import { EnquiriesView } from './components/EnquiriesView';
 import { AttendanceClockView } from './components/AttendanceClockView';
@@ -199,6 +200,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({
         return Boolean(perms.merchants ?? perms.manageUsers);
       case 'merchant-controls':
         return Boolean(perms.merchantControls ?? perms.merchants ?? perms.manageUsers);
+      case 'merchant-guide':
+        return Boolean(perms.merchants ?? perms.merchantOrders ?? perms.manageUsers ?? true);
       case 'pos':
         return Boolean(perms.pos ?? true);
       case 'production-line':
@@ -456,6 +459,15 @@ const MainLayout: React.FC<MainLayoutProps> = ({
             key={currentSubcategoryId || 'merchant-controls'}
             initialTab={targetConfig.initialTab || 'hours'}
             onNavigateModule={handleSelectModule}
+          />
+        );
+
+      case 'merchant-guide':
+        return (
+          <MerchantUserGuideView
+            key={currentSubcategoryId || 'merchant-guide'}
+            initialEdition={targetConfig.initialEdition || 'complete'}
+            initialFocusDownload={Boolean(targetConfig.initialFocusDownload)}
           />
         );
 

@@ -1903,7 +1903,58 @@ export const ERP_MODULES: ERPModule[] = [
         subtitle: 'SAST monthly hours, SA BCEA overtime, CSV export, PDF print & owner push',
         icon: BarChart3,
         actionType: 'tab',
+        badge: () => 'SAST',
         targetConfig: { initialTab: 'monthly-reports' }
+      }
+    ]
+  },
+
+  // 27. Merchant Portal User Guide & Downloadable Training Pack
+  {
+    id: 'merchant-guide',
+    number: 27,
+    title: 'Merchant User Guide',
+    shortTitle: 'Merchant Guide',
+    subtitle: 'Step-by-Step Manual & Downloads',
+    description: 'Complete step-by-step operating manual for merchants covering login, phone app install, Fresh & Frozen ordering, order tracking, digital PODs, invoices, reports, and push alerts — ready to personalize and download as PDF, Word, HTML, or WhatsApp intro.',
+    icon: BookOpen,
+    badge: () => 'PDF · DOC · HTML',
+    subcategories: [
+      {
+        id: 'complete-manual',
+        title: 'Complete Manual (CEO + Staff)',
+        subtitle: 'Full 12-chapter master guide covering every single screen, tab, and button',
+        icon: BookOpen,
+        actionType: 'view',
+        badge: () => '12 chapters',
+        targetConfig: { initialEdition: 'complete' }
+      },
+      {
+        id: 'ceo-edition',
+        title: 'CEO / Owner Executive Edition',
+        subtitle: 'Tailored guide for store owners & finance managers (ordering + billing + reports)',
+        icon: ShieldCheck,
+        actionType: 'view',
+        badge: () => 'CEO',
+        targetConfig: { initialEdition: 'ceo' }
+      },
+      {
+        id: 'staff-edition',
+        title: 'Staff Ordering Edition',
+        subtitle: 'Clean staff-only handbook for login, ordering, live tracking & order alerts',
+        icon: ShoppingBag,
+        actionType: 'view',
+        badge: () => 'Staff',
+        targetConfig: { initialEdition: 'staff' }
+      },
+      {
+        id: 'download-pack',
+        title: 'Personalize & Download Pack',
+        subtitle: 'Pick a merchant store, include handover box & export PDF, Word (.doc), HTML or WhatsApp',
+        icon: Download,
+        actionType: 'view',
+        badge: () => 'Send',
+        targetConfig: { initialEdition: 'complete', initialFocusDownload: true }
       }
     ]
   }

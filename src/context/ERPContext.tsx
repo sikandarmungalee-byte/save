@@ -1486,6 +1486,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error(`A user with username "${cleanUsername}" already exists.`);
     }
 
+    const resolvedMerchantAccessLevel: 'ceo' | 'staff' | undefined =
+      (data.role || 'sales') === 'merchant'
+        ? data.merchantAccessLevel === 'staff'
+          ? 'staff'
+          : 'ceo'
+        : undefined;
+
     const newUser: User = {
       id: 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       name: data.name || 'Team Member',
@@ -1493,6 +1500,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       username: cleanUsername,
       password: data.password || 'password123',
       role: data.role || 'sales',
+      merchantAccessLevel: resolvedMerchantAccessLevel,
+      linkedCeoUserId:
+        resolvedMerchantAccessLevel === 'staff' && data.linkedCeoUserId
+          ? data.linkedCeoUserId
+          : undefined,
       branch: data.branch || undefined,
       merchantStoreName: data.merchantStoreName || undefined,
       merchantPhone: data.merchantPhone || undefined,
@@ -1508,7 +1520,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         data.specialDiscountPercent !== undefined ? Number(data.specialDiscountPercent) : undefined,
       permissions: data.permissions || (data.role === 'merchant' ? {
         manageUsers: false,
-        invoices: true,
+        invoices: resolvedMerchantAccessLevel !== 'staff',
         deliveryNotes: false,
         quotations: false,
         payments: false,
@@ -1557,8 +1569,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void dispatchAppPushEvent({
       audience: 'admin',
       eventType: 'new_registration',
-      title: `New ${newUser.role === 'merchant' ? 'Merchant' : 'User'} Registration`,
-      body: `${newUser.name}${newUser.merchantStoreName ? ` (${newUser.merchantStoreName})` : ''} joined as ${newUser.role.replace('_', ' ')}.`,
+      title: `New ${newUser.role === 'merchant' ? (resolvedMerchantAccessLevel === 'staff' ? 'Merchant Staff' : 'Merchant CEO') : 'User'} Registration`,
+      body: `${newUser.name}${newUser.merchantStoreName ? ` (${newUser.merchantStoreName})` : ''} joined as ${
+        newUser.role === 'merchant'
+          ? resolvedMerchantAccessLevel === 'staff'
+            ? 'merchant staff (ordering only)'
+            : 'merchant CEO (full access)'
+          : newUser.role.replace('_', ' ')
+      }.`,
       url: newUser.role === 'merchant' ? '/?view=admin&module=merchants' : '/?view=admin&module=users',
       tag: `reg-${newUser.id}`,
     });
@@ -1577,7 +1595,33 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let updatedResult: User | null = null;
     const nextUsers = usersRef.current.map((u) => {
       if (u.id === id) {
-        const mod = { ...u, ...data };
+        const nextRole = data.role !== undefined ? data.role : u.role;
+        const nextAccessLevel: 'ceo' | 'staff' | undefined =
+          nextRole === 'merchant'
+            ? data.merchantAccessLevel !== undefined
+              ? data.merchantAccessLevel === 'staff'
+                ? 'staff'
+                : 'ceo'
+              : u.merchantAccessLevel || 'ceo'
+            : undefined;
+        const mod: User = {
+          ...u,
+          ...data,
+          role: nextRole,
+          merchantAccessLevel: nextAccessLevel,
+          linkedCeoUserId:
+            nextAccessLevel === 'staff'
+              ? data.linkedCeoUserId !== undefined
+                ? data.linkedCeoUserId
+                : u.linkedCeoUserId
+              : undefined,
+        };
+        if (nextRole === 'merchant' && mod.permissions) {
+          mod.permissions = {
+            ...mod.permissions,
+            invoices: nextAccessLevel !== 'staff',
+          };
+        }
         updatedResult = mod;
         return mod;
       }
@@ -2064,18 +2108,44 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistToLocal({ invoices: nextInvoices });
     await syncToCloud({ invoices: nextInvoices, deliveryNotes: nextDeliveryNotes });
 
-    // Send personalised Client Push Notification to the specific merchant/customer account
-    if (newInv.merchantId || newInv.merchantEmail) {
-      void dispatchAppPushEvent({
-        audience: 'client',
-        eventType: 'invoices',
-        title: `New Invoice ${newInv.invoiceNumber}`,
-        body: `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued (due ${newInv.dueDate}). Tap to view.`,
-        url: '/?view=merchant&tab=invoices',
-        tag: `inv-${newInv.id}`,
-        targetUserIds: newInv.merchantId ? [newInv.merchantId] : undefined,
-        targetEmails: newInv.merchantEmail ? [newInv.merchantEmail] : undefined,
+    // Send personalised Client Push Notification strictly to CEO / Full-Access merchant accounts (never Staff-only logins)
+    {
+      const ceoTargetIds: string[] = [];
+      const ceoTargetEmails: string[] = [];
+      const directUser = newInv.merchantId
+        ? usersRef.current.find((u) => u.id === newInv.merchantId)
+        : undefined;
+      if (directUser && directUser.merchantAccessLevel !== 'staff') {
+        ceoTargetIds.push(directUser.id);
+        if (directUser.email) ceoTargetEmails.push(directUser.email);
+      } else if (!directUser && newInv.merchantId) {
+        ceoTargetIds.push(newInv.merchantId);
+        if (newInv.merchantEmail) ceoTargetEmails.push(newInv.merchantEmail);
+      }
+      usersRef.current.forEach((u) => {
+        if (u.role !== 'merchant' || u.merchantAccessLevel === 'staff') return;
+        const matchId = newInv.customerId && (u.customerId === newInv.customerId || u.id === newInv.customerId);
+        const matchName =
+          newInv.customerName &&
+          ((u.merchantStoreName && u.merchantStoreName.toLowerCase() === newInv.customerName.toLowerCase()) ||
+            (u.customerName && u.customerName.toLowerCase() === newInv.customerName.toLowerCase()));
+        if (matchId || matchName) {
+          if (!ceoTargetIds.includes(u.id)) ceoTargetIds.push(u.id);
+          if (u.email && !ceoTargetEmails.includes(u.email)) ceoTargetEmails.push(u.email);
+        }
       });
+      if (ceoTargetIds.length > 0 || ceoTargetEmails.length > 0) {
+        void dispatchAppPushEvent({
+          audience: 'client',
+          eventType: 'invoices',
+          title: `New Invoice ${newInv.invoiceNumber}`,
+          body: `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued (due ${newInv.dueDate}). Tap to view.`,
+          url: '/?view=merchant&tab=invoices',
+          tag: `inv-${newInv.id}`,
+          targetUserIds: ceoTargetIds.length > 0 ? ceoTargetIds : undefined,
+          targetEmails: ceoTargetEmails.length > 0 ? ceoTargetEmails : undefined,
+        });
+      }
     }
 
     try {
@@ -2638,10 +2708,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isFailedPayment) {
       const targetIds: string[] = [];
       const targetEmails: string[] = [];
-      if (inv?.merchantId) targetIds.push(inv.merchantId);
-      if (inv?.merchantEmail) targetEmails.push(inv.merchantEmail);
+      const invDirectMerchant = inv?.merchantId
+        ? usersRef.current.find((u) => u.id === inv.merchantId)
+        : undefined;
+      if (inv?.merchantId && invDirectMerchant?.merchantAccessLevel !== 'staff') {
+        targetIds.push(inv.merchantId);
+      }
+      if (inv?.merchantEmail && invDirectMerchant?.merchantAccessLevel !== 'staff') {
+        targetEmails.push(inv.merchantEmail);
+      }
       usersRef.current.forEach((u) => {
-        if (u.role !== 'merchant') return;
+        if (u.role !== 'merchant' || u.merchantAccessLevel === 'staff') return;
         const matchById =
           (newPay.customerId && (u.customerId === newPay.customerId || u.id === newPay.customerId)) ||
           (inv?.customerId && (u.customerId === inv.customerId || u.id === inv.customerId));
@@ -3045,10 +3122,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetIds: string[] = [];
       const targetEmails: string[] = [];
       const linkedInv = linkedInvId ? invoicesRef.current.find((i) => i.id === linkedInvId) : undefined;
-      if (linkedInv?.merchantId) targetIds.push(linkedInv.merchantId);
-      if (linkedInv?.merchantEmail) targetEmails.push(linkedInv.merchantEmail);
+      const linkedInvMerchant = linkedInv?.merchantId
+        ? usersRef.current.find((u) => u.id === linkedInv.merchantId)
+        : undefined;
+      if (linkedInv?.merchantId && linkedInvMerchant?.merchantAccessLevel !== 'staff') {
+        targetIds.push(linkedInv.merchantId);
+      }
+      if (linkedInv?.merchantEmail && linkedInvMerchant?.merchantAccessLevel !== 'staff') {
+        targetEmails.push(linkedInv.merchantEmail);
+      }
       usersRef.current.forEach((u) => {
-        if (u.role !== 'merchant') return;
+        if (u.role !== 'merchant' || u.merchantAccessLevel === 'staff') return;
         const matchId = data.customerId && (u.customerId === data.customerId || u.id === data.customerId);
         const matchName =
           data.customerName &&
@@ -4508,6 +4592,28 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         PENDING: 'Pending Review',
       };
       const friendlyStatus = statusLabelMap[status] || status;
+      const orderTargetIds: string[] = [];
+      const orderTargetEmails: string[] = [];
+      if (finalOrder.merchantId) orderTargetIds.push(finalOrder.merchantId);
+      if (finalOrder.merchantEmail) orderTargetEmails.push(finalOrder.merchantEmail);
+      const orderCreator = finalOrder.merchantId
+        ? usersRef.current.find((u) => u.id === finalOrder.merchantId)
+        : undefined;
+      usersRef.current.forEach((u) => {
+        if (u.role !== 'merchant') return;
+        const sameCustomer =
+          (orderCreator?.customerId && u.customerId === orderCreator.customerId) ||
+          (orderCreator?.linkedCeoUserId && u.id === orderCreator.linkedCeoUserId) ||
+          (u.linkedCeoUserId && u.linkedCeoUserId === finalOrder.merchantId);
+        const sameStore =
+          finalOrder.merchantStoreName &&
+          ((u.merchantStoreName && u.merchantStoreName.toLowerCase() === finalOrder.merchantStoreName.toLowerCase()) ||
+            (u.customerName && u.customerName.toLowerCase() === finalOrder.merchantStoreName.toLowerCase()));
+        if (sameCustomer || sameStore) {
+          if (!orderTargetIds.includes(u.id)) orderTargetIds.push(u.id);
+          if (u.email && !orderTargetEmails.includes(u.email)) orderTargetEmails.push(u.email);
+        }
+      });
       void dispatchAppPushEvent({
         audience: 'client',
         eventType: 'order_updates',
@@ -4515,8 +4621,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: `Your order for ${company.currency || 'R'}${finalOrder.total.toFixed(2)} is now ${friendlyStatus.toLowerCase()}. Tap to track.`,
         url: '/?view=merchant&tab=my-orders',
         tag: `ord-status-${finalOrder.id}-${status}`,
-        targetUserIds: finalOrder.merchantId ? [finalOrder.merchantId] : undefined,
-        targetEmails: finalOrder.merchantEmail ? [finalOrder.merchantEmail] : undefined,
+        targetUserIds: orderTargetIds.length > 0 ? orderTargetIds : undefined,
+        targetEmails: orderTargetEmails.length > 0 ? orderTargetEmails : undefined,
       });
     }
 

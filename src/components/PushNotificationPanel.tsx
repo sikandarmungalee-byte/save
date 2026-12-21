@@ -120,6 +120,7 @@ export interface PushNotificationPanelProps {
   userEmail?: string;
   theme?: 'light' | 'dark';
   compact?: boolean;
+  restrictedStaffClient?: boolean;
 }
 
 export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
@@ -128,6 +129,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   userName,
   userEmail,
   theme = 'light',
+  restrictedStaffClient = false,
 }) => {
   const [env, setEnv] = useState(() => detectPushEnvironment());
   const [status, setStatus] = useState<PushStatusResponse | null>(null);
@@ -619,7 +621,12 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {(audience === 'admin' ? ADMIN_EVENT_OPTIONS : CLIENT_EVENT_OPTIONS).map((item) => {
+          {(audience === 'admin'
+            ? ADMIN_EVENT_OPTIONS
+            : restrictedStaffClient
+            ? CLIENT_EVENT_OPTIONS.filter((opt) => opt.key === 'order_updates' || opt.key === 'messages')
+            : CLIENT_EVENT_OPTIONS
+          ).map((item) => {
             const prefs = (status?.preferences || {}) as Record<string, boolean>;
             const enabled = prefs[item.key] !== false;
             const isSaving = savingPrefKey === item.key;
@@ -732,6 +739,7 @@ interface PushNotificationModalProps {
   userId: string;
   userName?: string;
   userEmail?: string;
+  restrictedStaffClient?: boolean;
 }
 
 export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
@@ -741,6 +749,7 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
   userId,
   userName,
   userEmail,
+  restrictedStaffClient = false,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -779,7 +788,11 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
               <Bell className="w-4 h-4" />
             </div>
             <span className="font-serif font-bold text-base sm:text-sm text-[#2B150A] truncate">
-              {audience === 'admin' ? 'Admin Push Notification Center' : 'Merchant Push Alerts'}
+              {audience === 'admin'
+                ? 'Admin Push Notification Center'
+                : restrictedStaffClient
+                ? 'Order Status Push Alerts'
+                : 'Merchant Push Alerts'}
             </span>
           </div>
           <button
@@ -800,6 +813,7 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
             userName={userName}
             userEmail={userEmail}
             theme="light"
+            restrictedStaffClient={restrictedStaffClient}
           />
         </div>
       </div>

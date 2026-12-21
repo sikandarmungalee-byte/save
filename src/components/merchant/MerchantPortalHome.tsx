@@ -47,6 +47,7 @@ export interface MerchantHomeSubcategoryAction {
 }
 
 export interface MerchantPortalHomeProps {
+  accessLevel?: 'ceo' | 'staff';
   customerDisplayName: string;
   contactPersonName?: string;
   currentBranch: string;
@@ -63,6 +64,7 @@ export interface MerchantPortalHomeProps {
   specialDiscountPercent?: number;
   pendingOrdersCount: number;
   totalOrdersCount: number;
+  deliveredOrdersCount?: number;
   totalBilled: number;
   totalPaid: number;
   totalBalanceDue: number;
@@ -90,7 +92,7 @@ export interface MerchantPortalHomeProps {
   onBackToWebsite: () => void;
 }
 
-const CATEGORY_TABS: { id: MerchantHomeCategory; label: string }[] = [
+const CEO_CATEGORY_TABS: { id: MerchantHomeCategory; label: string }[] = [
   { id: 'all', label: 'All Services' },
   { id: 'ordering', label: 'Ordering' },
   { id: 'orders', label: 'Orders & Dispatch' },
@@ -98,7 +100,15 @@ const CATEGORY_TABS: { id: MerchantHomeCategory; label: string }[] = [
   { id: 'account', label: 'Account & Alerts' },
 ];
 
+const STAFF_CATEGORY_TABS: { id: MerchantHomeCategory; label: string }[] = [
+  { id: 'all', label: 'All Services' },
+  { id: 'ordering', label: 'Ordering' },
+  { id: 'orders', label: 'Order Tracking' },
+  { id: 'account', label: 'Order Alerts' },
+];
+
 export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
+  accessLevel = 'ceo',
   customerDisplayName,
   contactPersonName,
   currentBranch,
@@ -108,6 +118,7 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
   specialDiscountPercent = 0,
   pendingOrdersCount,
   totalOrdersCount,
+  deliveredOrdersCount = 0,
   totalBilled,
   totalPaid,
   totalBalanceDue,
@@ -130,6 +141,8 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
   onOpenPushAlerts,
   onBackToWebsite,
 }) => {
+  const isStaff = accessLevel === 'staff';
+  const categoryTabs = isStaff ? STAFF_CATEGORY_TABS : CEO_CATEGORY_TABS;
   const [activeCategory, setActiveCategory] = useState<MerchantHomeCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -173,8 +186,8 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
       maximumFractionDigits: 2,
     })}`;
 
-  const subcategories: MerchantHomeSubcategoryAction[] = useMemo(
-    () => [
+  const subcategories: MerchantHomeSubcategoryAction[] = useMemo(() => {
+    const orderingAndTrackingTiles: MerchantHomeSubcategoryAction[] = [
       {
         id: 'order-fresh',
         category: 'ordering',
@@ -214,7 +227,11 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
         subtitle: latestPreviousOrder
           ? `Pre-fill your basket from #${latestPreviousOrder.orderNumber} (${latestPreviousOrder.items?.length || 0} lines) in one tap.`
           : 'Browse live commercial pack sizes, contract rates, and bakery specifications.',
-        metric: latestPreviousOrder ? formatMoney(latestPreviousOrder.total || 0) : 'Live pricing',
+        metric: latestPreviousOrder
+          ? isStaff
+            ? `${latestPreviousOrder.items?.length || 0} lines`
+            : formatMoney(latestPreviousOrder.total || 0)
+          : 'Live pricing',
         icon: RotateCcw,
         onSelect: () =>
           onOpenOrderDesk({
@@ -225,7 +242,7 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
       {
         id: 'active-orders',
         category: 'orders',
-        categoryLabel: 'Orders & Dispatch',
+        categoryLabel: isStaff ? 'Order Tracking' : 'Orders & Dispatch',
         title: 'Active Bakery Queue',
         subtitle: 'Monitor orders currently awaiting approval, baking in our ovens, or preparing for dispatch.',
         metric: pendingOrdersCount > 0 ? `${pendingOrdersCount} active` : 'All clear',
@@ -236,13 +253,16 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
       {
         id: 'order-history',
         category: 'orders',
-        categoryLabel: 'Orders & Dispatch',
-        title: 'Order History',
-        subtitle: 'Review all submitted wholesale orders, batch totals, and scheduled delivery dates.',
+        categoryLabel: isStaff ? 'Order Tracking' : 'Orders & Dispatch',
+        title: 'Order History & Tracking',
+        subtitle: 'Review all submitted wholesale orders, live status steps, and scheduled delivery dates.',
         metric: `${totalOrdersCount} orders`,
         icon: Package,
         onSelect: () => onOpenMyOrders('ALL'),
       },
+    ];
+
+    const ceoExecutiveTiles: MerchantHomeSubcategoryAction[] = [
       {
         id: 'delivery-pods',
         category: 'orders',
@@ -307,41 +327,48 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
         icon: BarChart3,
         onSelect: onOpenReports,
       },
-      {
-        id: 'push-alerts',
-        category: 'account',
-        categoryLabel: 'Account & Alerts',
-        title: 'Phone Push Alerts',
-        subtitle: 'Configure instant lock-screen alerts on your phone for order updates and new invoices.',
-        metric: 'iOS & Android',
-        icon: Bell,
-        onSelect: onOpenPushAlerts,
-      },
-    ],
-    [
-      productCount,
-      latestPreviousOrder,
-      pendingOrdersCount,
-      totalOrdersCount,
-      unsignedPodCount,
-      deliveryNotesCount,
-      invoicesCount,
-      overdueInvoicesCount,
-      unpaidInvoicesCount,
-      totalBalanceDue,
-      creditNotesCount,
-      totalCreditedValue,
-      reportsCount,
-      currencySymbol,
-      onOpenOrderDesk,
-      onOpenMyOrders,
-      onOpenDeliveryNotes,
-      onOpenInvoices,
-      onOpenCreditNotes,
-      onOpenReports,
-      onOpenPushAlerts,
-    ]
-  );
+    ];
+
+    const pushTile: MerchantHomeSubcategoryAction = {
+      id: 'push-alerts',
+      category: 'account',
+      categoryLabel: isStaff ? 'Order Alerts' : 'Account & Alerts',
+      title: 'Phone Push Alerts',
+      subtitle: isStaff
+        ? 'Configure instant lock-screen alerts on your phone for live bakery order and dispatch updates.'
+        : 'Configure instant lock-screen alerts on your phone for order updates and new invoices.',
+      metric: 'iOS & Android',
+      icon: Bell,
+      onSelect: onOpenPushAlerts,
+    };
+
+    return isStaff
+      ? [...orderingAndTrackingTiles, pushTile]
+      : [...orderingAndTrackingTiles, ...ceoExecutiveTiles, pushTile];
+  }, [
+    isStaff,
+    productCount,
+    latestPreviousOrder,
+    pendingOrdersCount,
+    totalOrdersCount,
+    unsignedPodCount,
+    deliveryNotesCount,
+    invoicesCount,
+    overdueInvoicesCount,
+    unpaidInvoicesCount,
+    totalBalanceDue,
+    creditNotesCount,
+    totalCreditedValue,
+    reportsCount,
+    currencySymbol,
+    onOpenOrderDesk,
+    onOpenMyOrders,
+    onOpenDeliveryNotes,
+    onOpenInvoices,
+    onOpenCreditNotes,
+    onOpenReports,
+    onOpenPushAlerts,
+  ]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<MerchantHomeCategory, number> = {
@@ -408,6 +435,10 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
               <span aria-hidden="true" className="text-white/30">
                 ·
               </span>
+              <span>{isStaff ? 'Staff Ordering Desk' : 'CEO Executive Portal'}</span>
+              <span aria-hidden="true" className="text-white/30">
+                ·
+              </span>
               <span>{currentBranch}</span>
               <span aria-hidden="true" className="text-white/30">
                 ·
@@ -426,7 +457,9 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
               {contactPersonName && contactPersonName.toLowerCase() !== customerDisplayName.toLowerCase()
                 ? `Signed in as ${contactPersonName}. `
                 : ''}
-              Manage your daily wholesale orders, live bakery dispatches, tax invoices, and statements from one executive desk.
+              {isStaff
+                ? 'Place daily wholesale bakery orders, repeat standing store orders, and track live oven & dispatch progress.'
+                : 'Manage your daily wholesale orders, live bakery dispatches, tax invoices, and statements from one executive desk.'}
             </p>
 
             {/* Quiet Operational Metadata Line (Unboxed, No Pills) */}
@@ -530,61 +563,103 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onOpenInvoices('ALL')}
-          className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-stone-500">Total Invoiced</span>
-            <Receipt className="w-4 h-4 text-[#B86643] shrink-0" />
-          </div>
-          <div className="mt-2.5 font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#23140C] leading-none truncate">
-            {formatMoney(totalBilled)}
-          </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-emerald-700">
-            <span className="truncate font-mono tabular-nums">Settled {formatMoney(totalPaid)}</span>
-            <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
-          </div>
-        </button>
+        {isStaff ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onOpenMyOrders('ALL')}
+              className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-stone-500">Dispatched &amp; Delivered</span>
+                <Truck className="w-4 h-4 text-[#B86643] shrink-0" />
+              </div>
+              <div className="mt-2.5 font-mono tabular-nums text-2xl sm:text-[28px] font-bold text-[#23140C] leading-none">
+                {deliveredOrdersCount}
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs text-emerald-700">
+                <span className="truncate">Completed deliveries</span>
+                <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            onOpenInvoices(overdueInvoicesCount > 0 ? 'Overdue' : unpaidInvoicesCount > 0 ? 'Pending' : 'ALL')
-          }
-          className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-stone-500">Account Balance</span>
-            {totalBalanceDue > 0 ? (
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            )}
-          </div>
-          <div
-            className={`mt-2.5 font-mono tabular-nums text-xl sm:text-2xl font-bold leading-none truncate ${
-              overdueInvoicesCount > 0
-                ? 'text-rose-700'
-                : totalBalanceDue > 0
-                  ? 'text-amber-800'
-                  : 'text-emerald-700'
-            }`}
-          >
-            {formatMoney(totalBalanceDue)}
-          </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
-            <span className="truncate">
-              {overdueInvoicesCount > 0
-                ? `${overdueInvoicesCount} overdue statement${overdueInvoicesCount === 1 ? '' : 's'}`
-                : totalBalanceDue > 0
-                  ? 'Pending settlement'
-                  : 'Account fully settled'}
-            </span>
-            <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
-          </div>
-        </button>
+            <button
+              type="button"
+              onClick={() => onOpenOrderDesk({ layout: 'cards', supplyFormat: 'Fresh' })}
+              className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-stone-500">Wholesale Catalogue</span>
+                <ShoppingBag className="w-4 h-4 text-[#B86643] shrink-0" />
+              </div>
+              <div className="mt-2.5 font-mono tabular-nums text-2xl sm:text-[28px] font-bold text-[#23140C] leading-none">
+                {productCount}
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
+                <span className="truncate">Items ready to order</span>
+                <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => onOpenInvoices('ALL')}
+              className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-stone-500">Total Invoiced</span>
+                <Receipt className="w-4 h-4 text-[#B86643] shrink-0" />
+              </div>
+              <div className="mt-2.5 font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#23140C] leading-none truncate">
+                {formatMoney(totalBilled)}
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs text-emerald-700">
+                <span className="truncate font-mono tabular-nums">Settled {formatMoney(totalPaid)}</span>
+                <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onOpenInvoices(overdueInvoicesCount > 0 ? 'Overdue' : unpaidInvoicesCount > 0 ? 'Pending' : 'ALL')
+              }
+              className="group text-left p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/90 hover:border-[#B86643] transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-stone-500">Account Balance</span>
+                {totalBalanceDue > 0 ? (
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                )}
+              </div>
+              <div
+                className={`mt-2.5 font-mono tabular-nums text-xl sm:text-2xl font-bold leading-none truncate ${
+                  overdueInvoicesCount > 0
+                    ? 'text-rose-700'
+                    : totalBalanceDue > 0
+                      ? 'text-amber-800'
+                      : 'text-emerald-700'
+                }`}
+              >
+                {formatMoney(totalBalanceDue)}
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
+                <span className="truncate">
+                  {overdueInvoicesCount > 0
+                    ? `${overdueInvoicesCount} overdue statement${overdueInvoicesCount === 1 ? '' : 's'}`
+                    : totalBalanceDue > 0
+                      ? 'Pending settlement'
+                      : 'Account fully settled'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#B86643] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
+          </>
+        )}
       </section>
 
       {/* ===================================================================== */}
@@ -596,10 +671,12 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#23140C] tracking-tight">
-                Portal Subcategories
+                {isStaff ? 'Ordering & Tracking Services' : 'Portal Subcategories'}
               </h2>
               <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
-                Select any workspace tile below to place orders, track dispatches, or manage your account.
+                {isStaff
+                  ? 'Select a tile below to place a wholesale order or track live bakery dispatch status.'
+                  : 'Select any workspace tile below to place orders, track dispatches, or manage your account.'}
               </p>
             </div>
 
@@ -610,7 +687,7 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search services, invoices, orders..."
+                placeholder={isStaff ? 'Search ordering or order tracking...' : 'Search services, invoices, orders...'}
                 className="w-full min-h-[44px] sm:min-h-[38px] pl-10 pr-9 py-2 rounded-xl bg-white border border-stone-200 focus:border-[#B86643] focus:ring-1 focus:ring-[#B86643] text-base sm:text-xs text-[#23140C] placeholder-stone-400 outline-none transition-colors"
               />
               {searchQuery && (
@@ -633,7 +710,7 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
               aria-label="Filter subcategories by department"
               className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
             >
-              {CATEGORY_TABS.map((tab) => {
+              {categoryTabs.map((tab) => {
                 const isActive = activeCategory === tab.id;
                 return (
                   <button

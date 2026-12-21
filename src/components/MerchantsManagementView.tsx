@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
-import { User } from '../types/erp';
+import { MerchantAccessLevel, User } from '../types/erp';
 import {
   Store,
   Building2,
@@ -12,15 +12,15 @@ import {
   Check,
   X,
   Search,
-  FileText,
   AlertCircle,
-  Phone,
-  Mail,
   MapPin,
-  Lock,
   Clock,
   Scale,
   Tag,
+  Crown,
+  ShoppingBag,
+  Users,
+  CheckCircle2,
 } from 'lucide-react';
 import { SpecialRatesModal } from './SpecialRatesModal';
 import {
@@ -37,10 +37,12 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   initialBranchFilter = 'ALL',
   initialOpenCreate = false,
 }) => {
-  const { users, createUser, updateUser, deleteUser, invoices, customers, currentUser } = useERP();
+  const { users, createUser, updateUser, deleteUser, invoices, customers } = useERP();
 
   const [search, setSearch] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState(initialBranchFilter);
+  const [accessFilter, setAccessFilter] = useState<'ALL' | 'ceo' | 'staff'>('ALL');
+  const [actionBanner, setActionBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Modal State for Add / Edit Merchant
   const [isModalOpen, setIsModalOpen] = useState(initialOpenCreate);
@@ -48,6 +50,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
 
   // Form State
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [merchantAccessLevel, setMerchantAccessLevel] = useState<MerchantAccessLevel>('ceo');
+  const [linkedCeoUserId, setLinkedCeoUserId] = useState<string>('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -62,6 +66,14 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const [allowedLoginEnd, setAllowedLoginEnd] = useState('');
   const [customMoqUnits, setCustomMoqUnits] = useState('');
   const [customMinOrderValue, setCustomMinOrderValue] = useState('');
+
+  // Optional Dual-Login Creation (Create CEO + Staff Ordering login together)
+  const [alsoCreateStaffLogin, setAlsoCreateStaffLogin] = useState(false);
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+
   const [formError, setFormError] = useState<string | null>(null);
   const [formLoading, setFormLoading] = useState(false);
 
@@ -69,6 +81,9 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState(false);
   const [targetUserForReset, setTargetUserForReset] = useState<User | null>(null);
   const [newPassword, setNewPassword] = useState('');
+
+  // Delete confirmation modal state
+  const [targetMerchantToDelete, setTargetMerchantToDelete] = useState<User | null>(null);
 
   // Special Rates modal state
   const [targetMerchantForRates, setTargetMerchantForRates] = useState<User | null>(null);
@@ -89,10 +104,19 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     return users.filter((u) => u.role === 'merchant');
   }, [users]);
 
+  const ceoMerchantCount = useMemo(
+    () => merchantUsers.filter((m) => m.merchantAccessLevel !== 'staff').length,
+    [merchantUsers]
+  );
+  const staffMerchantCount = useMemo(
+    () => merchantUsers.filter((m) => m.merchantAccessLevel === 'staff').length,
+    [merchantUsers]
+  );
+
   // Aggregate branch statistics
   const branchStats = useMemo(() => {
     const stats: Record<string, { merchantCount: number; invoiceCount: number; totalVolume: number }> = {};
-    
+
     // Group merchants
     merchantUsers.forEach((m) => {
       const b = m.branch || 'Unassigned';
@@ -124,9 +148,12 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
       const matchesBranch =
         selectedBranchFilter === 'ALL' || m.branch === selectedBranchFilter;
 
-      return matchesSearch && matchesBranch;
+      const resolvedLevel: MerchantAccessLevel = m.merchantAccessLevel === 'staff' ? 'staff' : 'ceo';
+      const matchesAccess = accessFilter === 'ALL' || resolvedLevel === accessFilter;
+
+      return matchesSearch && matchesBranch && matchesAccess;
     });
-  }, [merchantUsers, search, selectedBranchFilter]);
+  }, [merchantUsers, search, selectedBranchFilter, accessFilter]);
 
   const handleCustomerSelect = (custId: string) => {
     setSelectedCustomerId(custId);
@@ -151,9 +178,11 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     }
   };
 
-  const openAddModal = () => {
+  const openAddModal = (defaultLevel: MerchantAccessLevel = 'ceo') => {
     setEditingMerchant(null);
     setSelectedCustomerId('');
+    setMerchantAccessLevel(defaultLevel);
+    setLinkedCeoUserId('');
     setName('');
     setEmail('');
     setUsername('');
@@ -168,6 +197,50 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setAllowedLoginEnd('');
     setCustomMoqUnits('');
     setCustomMinOrderValue('');
+    setAlsoCreateStaffLogin(false);
+    setStaffName('');
+    setStaffEmail('');
+    setStaffUsername('');
+    setStaffPassword('');
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const openAddStaffForMerchant = (ceoMerchant: User) => {
+    setEditingMerchant(null);
+    setMerchantAccessLevel('staff');
+    setLinkedCeoUserId(ceoMerchant.id);
+    setSelectedCustomerId(ceoMerchant.customerId || '');
+    const storeBase = ceoMerchant.merchantStoreName || ceoMerchant.customerName || ceoMerchant.name;
+    setName(`${storeBase} Ordering Staff`);
+    const baseUserSlug = (ceoMerchant.username || ceoMerchant.email.split('@')[0] || 'store')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '');
+    const emailDomain = ceoMerchant.email.includes('@') ? ceoMerchant.email.split('@')[1] : 'savoure.co.za';
+    setEmail(`${baseUserSlug}.staff@${emailDomain}`);
+    setUsername(`${baseUserSlug}_staff`);
+    setPassword('');
+    const isPreset = PRESET_BRANCHES.includes(ceoMerchant.branch || '');
+    if (isPreset) {
+      setBranch(ceoMerchant.branch || 'Durban Central');
+      setCustomBranch('');
+    } else {
+      setBranch('CUSTOM');
+      setCustomBranch(ceoMerchant.branch || '');
+    }
+    setMerchantStoreName(ceoMerchant.merchantStoreName || '');
+    setMerchantPhone(ceoMerchant.merchantPhone || '');
+    setStatus('active');
+    setBypassLoginHours(Boolean(ceoMerchant.bypassLoginHours));
+    setAllowedLoginStart(ceoMerchant.allowedLoginStart || '');
+    setAllowedLoginEnd(ceoMerchant.allowedLoginEnd || '');
+    setCustomMoqUnits(ceoMerchant.customMoqUnits ? String(ceoMerchant.customMoqUnits) : '');
+    setCustomMinOrderValue(ceoMerchant.customMinOrderValue ? String(ceoMerchant.customMinOrderValue) : '');
+    setAlsoCreateStaffLogin(false);
+    setStaffName('');
+    setStaffEmail('');
+    setStaffUsername('');
+    setStaffPassword('');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -175,6 +248,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const openEditModal = (m: User) => {
     setEditingMerchant(m);
     setSelectedCustomerId(m.customerId || '');
+    setMerchantAccessLevel(m.merchantAccessLevel === 'staff' ? 'staff' : 'ceo');
+    setLinkedCeoUserId(m.linkedCeoUserId || '');
     setName(m.name || '');
     setEmail(m.email || '');
     setUsername(m.username || '');
@@ -195,6 +270,11 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setAllowedLoginEnd(m.allowedLoginEnd || '');
     setCustomMoqUnits(m.customMoqUnits ? String(m.customMoqUnits) : '');
     setCustomMinOrderValue(m.customMinOrderValue ? String(m.customMinOrderValue) : '');
+    setAlsoCreateStaffLogin(false);
+    setStaffName('');
+    setStaffEmail('');
+    setStaffUsername('');
+    setStaffPassword('');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -212,13 +292,35 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
       return;
     }
 
+    if (!editingMerchant && merchantAccessLevel === 'ceo' && alsoCreateStaffLogin) {
+      if (!staffName.trim() || !staffEmail.trim() || !staffPassword.trim()) {
+        setFormError('Please fill in Staff Name, Staff Email, and Staff Password to create both logins.');
+        return;
+      }
+      if (staffEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
+        setFormError('CEO Email and Staff Email must be different so each login stays separate.');
+        return;
+      }
+      if (
+        username.trim() &&
+        staffUsername.trim() &&
+        username.trim().toLowerCase() === staffUsername.trim().toLowerCase()
+      ) {
+        setFormError('CEO Username and Staff Username must be different.');
+        return;
+      }
+    }
+
     const linkedCust = customers.find((c) => c.id === selectedCustomerId);
+    const parentCeo = linkedCeoUserId ? merchantUsers.find((u) => u.id === linkedCeoUserId) : undefined;
 
     setFormLoading(true);
     setFormError(null);
 
     const parsedMoqUnits = customMoqUnits ? Math.max(0, Number(customMoqUnits) || 0) : 0;
     const parsedMinOrderValue = customMinOrderValue ? Math.max(0, Number(customMinOrderValue) || 0) : 0;
+    const resolvedStoreName =
+      merchantStoreName.trim() || linkedCust?.tradingName || `${assignedBranch} Wholesale Depot`;
 
     try {
       if (editingMerchant) {
@@ -226,6 +328,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           name: name.trim(),
           email: email.trim().toLowerCase(),
           username: username.trim().toLowerCase() || undefined,
+          merchantAccessLevel,
+          linkedCeoUserId: merchantAccessLevel === 'staff' ? linkedCeoUserId || undefined : undefined,
           customerId: selectedCustomerId || undefined,
           customerName: linkedCust?.registeredName || undefined,
           branch: assignedBranch,
@@ -239,17 +343,23 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           customMinOrderValue: parsedMinOrderValue,
           ...(password.trim() ? { password: password.trim() } : {}),
         });
+        setActionBanner({
+          type: 'success',
+          text: `Updated ${name.trim()} (${merchantAccessLevel === 'staff' ? 'Staff · Ordering Only' : 'CEO · Full Access'}).`,
+        });
       } else {
-        await createUser({
+        const createdPrimary = await createUser({
           name: name.trim(),
           email: email.trim().toLowerCase(),
           username: username.trim().toLowerCase() || undefined,
           password: password.trim() || 'password123',
           role: 'merchant',
+          merchantAccessLevel,
+          linkedCeoUserId: merchantAccessLevel === 'staff' ? linkedCeoUserId || undefined : undefined,
           customerId: selectedCustomerId || undefined,
-          customerName: linkedCust?.registeredName || undefined,
+          customerName: linkedCust?.registeredName || parentCeo?.customerName || undefined,
           branch: assignedBranch,
-          merchantStoreName: merchantStoreName.trim() || linkedCust?.tradingName || `${assignedBranch} Wholesale Depot`,
+          merchantStoreName: resolvedStoreName,
           merchantPhone: merchantPhone.trim() || undefined,
           status,
           bypassLoginHours,
@@ -257,11 +367,11 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           allowedLoginEnd: allowedLoginEnd.trim() || '',
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
-          specialRates: linkedCust?.specialRates,
-          specialDiscountPercent: linkedCust?.specialDiscountPercent,
+          specialRates: linkedCust?.specialRates || parentCeo?.specialRates,
+          specialDiscountPercent: linkedCust?.specialDiscountPercent ?? parentCeo?.specialDiscountPercent,
           permissions: {
             manageUsers: false,
-            invoices: true,
+            invoices: merchantAccessLevel !== 'staff',
             deliveryNotes: false,
             quotations: false,
             payments: false,
@@ -273,6 +383,53 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             companySettings: false,
           },
         });
+
+        if (merchantAccessLevel === 'ceo' && alsoCreateStaffLogin) {
+          await createUser({
+            name: staffName.trim(),
+            email: staffEmail.trim().toLowerCase(),
+            username: staffUsername.trim().toLowerCase() || undefined,
+            password: staffPassword.trim(),
+            role: 'merchant',
+            merchantAccessLevel: 'staff',
+            linkedCeoUserId: createdPrimary.id,
+            customerId: selectedCustomerId || undefined,
+            customerName: linkedCust?.registeredName || undefined,
+            branch: assignedBranch,
+            merchantStoreName: resolvedStoreName,
+            merchantPhone: merchantPhone.trim() || undefined,
+            status,
+            bypassLoginHours,
+            allowedLoginStart: allowedLoginStart.trim() || '',
+            allowedLoginEnd: allowedLoginEnd.trim() || '',
+            customMoqUnits: parsedMoqUnits,
+            customMinOrderValue: parsedMinOrderValue,
+            specialRates: linkedCust?.specialRates,
+            specialDiscountPercent: linkedCust?.specialDiscountPercent,
+            permissions: {
+              manageUsers: false,
+              invoices: false,
+              deliveryNotes: false,
+              quotations: false,
+              payments: false,
+              customers: false,
+              catalog: true,
+              reports: false,
+              crmLeads: false,
+              databaseExplorer: false,
+              companySettings: false,
+            },
+          });
+          setActionBanner({
+            type: 'success',
+            text: `Created both CEO (${email.trim().toLowerCase()}) and Staff Ordering (${staffEmail.trim().toLowerCase()}) logins for ${resolvedStoreName}.`,
+          });
+        } else {
+          setActionBanner({
+            type: 'success',
+            text: `Created ${merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'CEO Full-Access'} login for ${resolvedStoreName}.`,
+          });
+        }
       }
       setIsModalOpen(false);
     } catch (err: any) {
@@ -282,14 +439,21 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     }
   };
 
-  const handleDeleteMerchant = async (id: string, merchantName: string) => {
-    if (!confirm(`Are you sure you want to remove merchant "${merchantName}"? They will lose access to the portal.`)) {
-      return;
-    }
+  const confirmDeleteMerchant = async () => {
+    if (!targetMerchantToDelete) return;
     try {
-      await deleteUser(id);
+      await deleteUser(targetMerchantToDelete.id);
+      setActionBanner({
+        type: 'success',
+        text: `Removed merchant login "${targetMerchantToDelete.name}".`,
+      });
+      setTargetMerchantToDelete(null);
     } catch (err: any) {
-      alert(err.message || 'Failed to delete merchant.');
+      setActionBanner({
+        type: 'error',
+        text: err.message || 'Failed to delete merchant.',
+      });
+      setTargetMerchantToDelete(null);
     }
   };
 
@@ -299,9 +463,15 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     try {
       await updateUser(targetUserForReset.id, { password: newPassword.trim() });
       setIsResetPasswordModalOpen(false);
-      alert(`Password successfully updated for ${targetUserForReset.name}.`);
+      setActionBanner({
+        type: 'success',
+        text: `Password updated for ${targetUserForReset.name} (${targetUserForReset.email}).`,
+      });
     } catch (err: any) {
-      alert(err.message || 'Failed to update password.');
+      setActionBanner({
+        type: 'error',
+        text: err.message || 'Failed to update password.',
+      });
     }
   };
 
@@ -323,22 +493,62 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             </p>
           </div>
 
-          <button
-            onClick={openAddModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md transition-all active:scale-95"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Add New Merchant</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => openAddModal('staff')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#221B17] hover:bg-[#2C211B] border border-[#3A2D25] text-[#EDE6DE] font-semibold text-xs transition-all cursor-pointer"
+            >
+              <ShoppingBag className="w-4 h-4 text-[#DE9E74]" />
+              <span>Add Staff Ordering Login</span>
+            </button>
+
+            <button
+              onClick={() => openAddModal('ceo')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Add Merchant Login</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Inline Feedback Banner */}
+      {actionBanner && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            actionBanner.type === 'success'
+              ? 'bg-emerald-950/60 border-emerald-800/70 text-emerald-200'
+              : 'bg-red-950/70 border-red-800/70 text-red-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {actionBanner.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            )}
+            <span>{actionBanner.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionBanner(null)}
+            className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Branch Summaries */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#171311] border border-[#2C211B] rounded-xl p-5">
-          <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Total Merchants</span>
+          <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Merchant Logins</span>
           <div className="mt-2 text-2xl font-bold font-mono text-white">{merchantUsers.length}</div>
-          <span className="text-[10px] text-[#8A776B]">Approved wholesale portals</span>
+          <span className="text-[10px] text-[#8A776B]">
+            {ceoMerchantCount} CEO full access · {staffMerchantCount} Staff ordering only
+          </span>
         </div>
 
         <div className="bg-[#171311] border border-[#2C211B] rounded-xl p-5">
@@ -354,16 +564,16 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           <div className="mt-2 text-2xl font-bold font-mono text-emerald-400">
             {invoices.filter((i) => i.branch || i.merchantId).length}
           </div>
-          <span className="text-[10px] text-emerald-600">Tagged per branch location</span>
+          <span className="text-[10px] text-emerald-600">Visible to CEO logins only</span>
         </div>
 
         <div className="bg-[#171311] border border-[#2C211B] rounded-xl p-5">
-          <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Isolation Security</span>
+          <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Dual Access Control</span>
           <div className="mt-2 text-xs font-bold text-emerald-400 flex items-center gap-1.5 mt-3">
             <Check className="w-4 h-4 text-emerald-400" />
-            <span>Strict Branch Isolation Active</span>
+            <span>CEO &amp; Staff Separation Active</span>
           </div>
-          <span className="text-[10px] text-[#8A776B]">Merchants only see own invoices</span>
+          <span className="text-[10px] text-[#8A776B]">Staff restricted to ordering &amp; tracking</span>
         </div>
       </div>
 
@@ -376,7 +586,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               <span>Registered Branch Merchants ({filteredMerchants.length})</span>
             </h2>
             <p className="text-xs text-[#A69385]">
-              Manage login credentials, branch assignment, and store names for each partner.
+              Create separate CEO (Full Access) and Staff (Ordering &amp; Tracking Only) logins for every partner store.
             </p>
           </div>
 
@@ -392,6 +602,17 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 className="pl-9 pr-3 py-1.5 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white placeholder-[#8A776B] outline-none focus:border-[#C98A5B] w-56"
               />
             </div>
+
+            {/* Access Level Filter */}
+            <select
+              value={accessFilter}
+              onChange={(e) => setAccessFilter(e.target.value as 'ALL' | 'ceo' | 'staff')}
+              className="px-3 py-1.5 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white outline-none focus:border-[#C98A5B]"
+            >
+              <option value="ALL">All Access Levels</option>
+              <option value="ceo">CEO · Full Access ({ceoMerchantCount})</option>
+              <option value="staff">Staff · Ordering Only ({staffMerchantCount})</option>
+            </select>
 
             {/* Branch Filter Dropdown */}
             <select
@@ -418,8 +639,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               Add your branch wholesale partners so they can log in via the Merchant Login button on the website.
             </p>
             <button
-              onClick={openAddModal}
-              className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs"
+              onClick={() => openAddModal('ceo')}
+              className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Add First Merchant</span>
@@ -430,7 +651,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             <table className="w-full text-left text-xs text-[#EDE6DE]">
               <thead className="bg-[#221B17] text-[#A69385] uppercase text-[10px] font-serif tracking-wider border-b border-[#2C211B]">
                 <tr>
-                  <th className="py-3 px-4">Merchant Name</th>
+                  <th className="py-3 px-4">Merchant &amp; Access Level</th>
                   <th className="py-3 px-4">Linked Customer Account</th>
                   <th className="py-3 px-4">Branch Location</th>
                   <th className="py-3 px-4">Username / Email</th>
@@ -441,16 +662,30 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2C211B]">
-                {filteredMerchants.map((m) => (
+                {filteredMerchants.map((m) => {
+                  const isStaffLevel = m.merchantAccessLevel === 'staff';
+                  return (
                   <tr key={m.id} className="hover:bg-[#221B17]/60 transition-colors">
                     <td className="py-3.5 px-4 font-semibold text-white">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-full bg-[#C98A5B]/20 text-[#DE9E74] flex items-center justify-center font-bold text-xs">
-                          {m.name.charAt(0).toUpperCase()}
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                            isStaffLevel
+                              ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                              : 'bg-[#C98A5B]/20 text-[#DE9E74] border border-[#C98A5B]/35'
+                          }`}
+                        >
+                          {isStaffLevel ? <ShoppingBag className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5" />}
                         </div>
                         <div>
                           <span>{m.name}</span>
-                          <span className="block text-[10px] text-[#8A776B]">Merchant User</span>
+                          <span
+                            className={`block text-[10px] font-medium ${
+                              isStaffLevel ? 'text-sky-300' : 'text-[#DE9E74]'
+                            }`}
+                          >
+                            {isStaffLevel ? 'Staff · Ordering & Tracking Only' : 'CEO · Full Portal Access'}
+                          </span>
                         </div>
                       </div>
                     </td>
@@ -544,7 +779,18 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {!isStaffLevel && (
+                          <button
+                            onClick={() => openAddStaffForMerchant(m)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            title="Create a separate Staff Ordering Login for this store"
+                          >
+                            <Users className="w-3 h-3" />
+                            <span>+ Staff Login</span>
+                          </button>
+                        )}
+
                         <button
                           onClick={() => setTargetMerchantForRates(m)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#C98A5B]/15 hover:bg-[#C98A5B] text-[#DE9E74] hover:text-[#120F0D] border border-[#C98A5B]/35 text-[11px] font-semibold transition-colors cursor-pointer"
@@ -560,7 +806,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                             setNewPassword('');
                             setIsResetPasswordModalOpen(true);
                           }}
-                          className="p-1.5 rounded hover:bg-[#2C211B] text-[#A69385] hover:text-[#DE9E74]"
+                          className="p-1.5 rounded hover:bg-[#2C211B] text-[#A69385] hover:text-[#DE9E74] cursor-pointer"
                           title="Reset Password"
                         >
                           <Key className="w-3.5 h-3.5" />
@@ -568,15 +814,15 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
 
                         <button
                           onClick={() => openEditModal(m)}
-                          className="p-1.5 rounded hover:bg-[#2C211B] text-[#A69385] hover:text-white"
+                          className="p-1.5 rounded hover:bg-[#2C211B] text-[#A69385] hover:text-white cursor-pointer"
                           title="Edit Merchant & Branch"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
 
                         <button
-                          onClick={() => handleDeleteMerchant(m.id, m.name)}
-                          className="p-1.5 rounded hover:bg-[#2C211B] text-red-400 hover:text-red-300"
+                          onClick={() => setTargetMerchantToDelete(m)}
+                          className="p-1.5 rounded hover:bg-[#2C211B] text-red-400 hover:text-red-300 cursor-pointer"
                           title="Delete Merchant"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -584,7 +830,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -620,17 +867,72 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             )}
 
             <form onSubmit={handleSaveMerchant} className="space-y-4">
+              {/* Merchant Portal Access Level Selector (CEO vs Staff) */}
+              <div className="p-4 rounded-xl bg-[#221B17] border border-[#C98A5B]/45 space-y-2.5">
+                <label className="block text-xs font-serif font-bold uppercase tracking-wider text-[#DE9E74] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#C98A5B]" />
+                  <span>Merchant Portal Access Level *</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMerchantAccessLevel('ceo');
+                      setLinkedCeoUserId('');
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      merchantAccessLevel === 'ceo'
+                        ? 'bg-[#C98A5B]/20 border-[#DE9E74] text-white'
+                        : 'bg-[#120F0D] border-[#2C211B] text-[#A69385] hover:border-[#3A2D25]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      <Crown className={`w-4 h-4 ${merchantAccessLevel === 'ceo' ? 'text-[#DE9E74]' : 'text-[#8A776B]'}`} />
+                      <span>CEO / Executive Login</span>
+                    </div>
+                    <p className="text-[11px] text-[#A69385] mt-1 leading-snug">
+                      Full access: ordering, live tracking, tax invoices, balances, credit notes, PODs &amp; statements.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMerchantAccessLevel('staff');
+                      setAlsoCreateStaffLogin(false);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      merchantAccessLevel === 'staff'
+                        ? 'bg-sky-500/15 border-sky-400 text-white'
+                        : 'bg-[#120F0D] border-[#2C211B] text-[#A69385] hover:border-[#3A2D25]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      <ShoppingBag className={`w-4 h-4 ${merchantAccessLevel === 'staff' ? 'text-sky-300' : 'text-[#8A776B]'}`} />
+                      <span>Staff Ordering Login</span>
+                    </div>
+                    <p className="text-[11px] text-[#A69385] mt-1 leading-snug">
+                      Restricted access: placing wholesale orders &amp; tracking order status only. All billing hidden.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               {/* Link Customer Account */}
-              <div className="p-4 rounded-xl bg-[#221B17] border border-[#C98A5B]/40 space-y-2">
+              <div className="p-4 rounded-xl bg-[#221B17] border border-[#3A2D25] space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-serif font-bold uppercase tracking-wider text-[#DE9E74] flex items-center gap-1.5">
                     <Building2 className="w-4 h-4 text-[#C98A5B]" />
                     <span>Link to Customer Account</span>
                   </label>
-                  <span className="text-[10px] text-emerald-400 font-mono">Auto-routes Invoices</span>
+                  <span className="text-[10px] text-emerald-400 font-mono">
+                    {merchantAccessLevel === 'staff' ? 'Syncs Orders & Rates' : 'Auto-routes Invoices'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-[#A69385]">
-                  Select the Customer in your directory this merchant represents. Invoices created for this customer by admin will automatically sync to their portal.
+                  {merchantAccessLevel === 'staff'
+                    ? 'Link to the store customer account so staff orders use the store contract rates and appear under the store.'
+                    : 'Select the Customer in your directory this merchant represents. Invoices created for this customer by admin will automatically sync to their CEO portal.'}
                 </p>
                 <select
                   value={selectedCustomerId}
@@ -768,6 +1070,99 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 </div>
               </div>
 
+              {/* Optional: Also Create Separate Staff Ordering Login at the Same Time */}
+              {!editingMerchant && merchantAccessLevel === 'ceo' && (
+                <div className="p-4 rounded-xl bg-[#161B20] border border-sky-500/35 space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={alsoCreateStaffLogin}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAlsoCreateStaffLogin(checked);
+                        if (checked && !staffEmail && email) {
+                          const localPart = email.split('@')[0] || 'store';
+                          const domain = email.includes('@') ? email.split('@')[1] : 'savoure.co.za';
+                          setStaffEmail(`${localPart}.staff@${domain}`);
+                        }
+                        if (checked && !staffUsername && username) {
+                          setStaffUsername(`${username}_staff`);
+                        }
+                        if (checked && !staffName) {
+                          setStaffName(`${merchantStoreName || name || 'Store'} Ordering Staff`);
+                        }
+                      }}
+                      className="accent-sky-400 w-4 h-4 mt-0.5 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-sky-300" />
+                        <span>Also create a separate Staff Ordering Login now</span>
+                      </span>
+                      <span className="block text-[11px] text-[#A69385] mt-0.5">
+                        Creates a 2nd login for this store&apos;s staff restricted strictly to ordering &amp; order tracking.
+                      </span>
+                    </div>
+                  </label>
+
+                  {alsoCreateStaffLogin && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-sky-500/20">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-sky-200 mb-1">
+                          Staff Display Name *
+                        </label>
+                        <input
+                          type="text"
+                          required={alsoCreateStaffLogin}
+                          value={staffName}
+                          onChange={(e) => setStaffName(e.target.value)}
+                          placeholder="e.g. Kitchen / Store Ordering Staff"
+                          className="w-full px-3 py-2 bg-[#120F0D] border border-[#2C211B] rounded-lg text-xs text-white outline-none focus:border-sky-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-sky-200 mb-1">
+                          Staff Login Email *
+                        </label>
+                        <input
+                          type="email"
+                          required={alsoCreateStaffLogin}
+                          value={staffEmail}
+                          onChange={(e) => setStaffEmail(e.target.value)}
+                          placeholder="staff@store.co.za"
+                          className="w-full px-3 py-2 bg-[#120F0D] border border-[#2C211B] rounded-lg text-xs text-white outline-none focus:border-sky-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-sky-200 mb-1">
+                          Staff Username (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={staffUsername}
+                          onChange={(e) => setStaffUsername(e.target.value)}
+                          placeholder="e.g. store_staff"
+                          className="w-full px-3 py-2 bg-[#120F0D] border border-[#2C211B] rounded-lg text-xs text-white outline-none focus:border-sky-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-sky-200 mb-1">
+                          Staff Password *
+                        </label>
+                        <input
+                          type="password"
+                          required={alsoCreateStaffLogin}
+                          value={staffPassword}
+                          onChange={(e) => setStaffPassword(e.target.value)}
+                          placeholder="Separate staff password"
+                          className="w-full px-3 py-2 bg-[#120F0D] border border-[#2C211B] rounded-lg text-xs text-white outline-none focus:border-sky-400"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Ordering Window & MOQ Overrides */}
               <div className="p-4 rounded-xl bg-[#221B17] border border-[#3A2D25] space-y-3">
                 <div className="flex items-center justify-between">
@@ -901,13 +1296,51 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                   <button
                     type="submit"
                     disabled={formLoading}
-                    className="px-6 py-2 rounded-lg bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md disabled:opacity-60"
+                    className="px-6 py-2 rounded-lg bg-gradient-to-r from-[#C98A5B] to-[#DE9E74] text-[#120F0D] font-bold text-xs shadow-md disabled:opacity-60 cursor-pointer"
                   >
-                    {formLoading ? 'Saving...' : editingMerchant ? 'Save Changes' : 'Create Merchant'}
+                    {formLoading
+                      ? 'Saving...'
+                      : editingMerchant
+                      ? 'Save Changes'
+                      : merchantAccessLevel === 'ceo' && alsoCreateStaffLogin
+                      ? 'Create CEO + Staff Logins'
+                      : merchantAccessLevel === 'staff'
+                      ? 'Create Staff Login'
+                      : 'Create CEO Login'}
                   </button>
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Merchant Modal */}
+      {targetMerchantToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-[#1A1411] border border-red-800/60 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-serif font-bold text-white">
+              Remove Merchant Login?
+            </h3>
+            <p className="text-xs text-[#A69385] leading-relaxed">
+              Are you sure you want to remove <strong className="text-white">{targetMerchantToDelete.name}</strong> ({targetMerchantToDelete.email})? They will immediately lose access to the merchant portal.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#2C211B]">
+              <button
+                type="button"
+                onClick={() => setTargetMerchantToDelete(null)}
+                className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteMerchant}
+                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-xs cursor-pointer"
+              >
+                Remove Login
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -920,7 +1353,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               Reset Password for {targetUserForReset.name}
             </h3>
             <p className="text-xs text-[#A69385]">
-              Assign a new password for branch merchant account ({targetUserForReset.email}).
+              Assign a new password for {targetUserForReset.merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'CEO Full-Access'} login ({targetUserForReset.email}).
             </p>
 
             <form onSubmit={handleResetPassword} className="space-y-4">
@@ -942,14 +1375,14 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 <button
                   type="button"
                   onClick={() => setIsResetPasswordModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white"
+                  className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white cursor-pointer"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-[#C98A5B] text-[#120F0D] font-bold text-xs"
+                  className="px-5 py-2 rounded-lg bg-[#C98A5B] text-[#120F0D] font-bold text-xs cursor-pointer"
                 >
                   Update Password
                 </button>

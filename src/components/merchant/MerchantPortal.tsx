@@ -149,16 +149,31 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     merchantSettings,
   } = useERP();
 
+  const STAFF_ALLOWED_TABS: MerchantPortalTab[] = ['home', 'place-order', 'my-orders'];
+  const liveCurrentUserInitial = (currentUser && (users || []).find((u) => u.id === currentUser.id)) || currentUser;
+  const isStaffInitial =
+    liveCurrentUserInitial?.role === 'merchant' && liveCurrentUserInitial?.merchantAccessLevel === 'staff';
+
   // Navigation tab: defaults to executive 'home' welcome & subcategory tiles hub unless deep-linked
-  const [activeTab, setActiveTab] = useState<MerchantPortalTab>(initialTab || 'home');
+  const [activeTab, setActiveTab] = useState<MerchantPortalTab>(() => {
+    const requested = initialTab || 'home';
+    if (isStaffInitial && !STAFF_ALLOWED_TABS.includes(requested)) {
+      return 'home';
+    }
+    return requested;
+  });
   const [showClientPushModal, setShowClientPushModal] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      if (isStaffInitial && !STAFF_ALLOWED_TABS.includes(initialTab)) {
+        setActiveTab('home');
+      } else {
+        setActiveTab(initialTab);
+      }
     }
-  }, [initialTab]);
+  }, [initialTab, isStaffInitial]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -266,6 +281,19 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     () => (currentUser && (users || []).find((u) => u.id === currentUser.id)) || currentUser,
     [users, currentUser]
   );
+
+  const merchantAccessLevel: 'ceo' | 'staff' =
+    liveCurrentUser?.role === 'merchant' && liveCurrentUser?.merchantAccessLevel === 'staff'
+      ? 'staff'
+      : 'ceo';
+  const isStaffMerchant = merchantAccessLevel === 'staff';
+
+  // Runtime safety guard: never allow Staff logins to remain on billing/executive tabs
+  useEffect(() => {
+    if (isStaffMerchant && !STAFF_ALLOWED_TABS.includes(activeTab)) {
+      setActiveTab('home');
+    }
+  }, [isStaffMerchant, activeTab]);
 
   const normalizedSettings = useMemo(
     () => normalizeMerchantSettings(merchantSettings),
@@ -402,17 +430,53 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   }, [deliveryNotes, currentUser, linkedCustomer]);
 
   // ------------------------------------------------------------------
-  // STRICT AUTOMATIC FILTERING FOR MERCHANT ORDERS
+  // STRICT AUTOMATIC FILTERING FOR MERCHANT ORDERS (SHARED ACROSS STORE CEO + STAFF)
   // ------------------------------------------------------------------
+  const storeRelatedMerchantIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!liveCurrentUser) return ids;
+    ids.add(liveCurrentUser.id);
+    if (liveCurrentUser.linkedCeoUserId) ids.add(liveCurrentUser.linkedCeoUserId);
+    (users || []).forEach((u) => {
+      if (u.role !== 'merchant') return;
+      if (u.linkedCeoUserId && u.linkedCeoUserId === liveCurrentUser.id) {
+        ids.add(u.id);
+      }
+      if (
+        liveCurrentUser.linkedCeoUserId &&
+        u.linkedCeoUserId &&
+        u.linkedCeoUserId === liveCurrentUser.linkedCeoUserId
+      ) {
+        ids.add(u.id);
+      }
+      if (liveCurrentUser.customerId && u.customerId === liveCurrentUser.customerId) {
+        ids.add(u.id);
+      }
+    });
+    return ids;
+  }, [liveCurrentUser, users]);
+
   const myOrdersList = useMemo(() => {
-    if (!currentUser) return [];
+    if (!liveCurrentUser) return [];
+    const storeNames = [
+      liveCurrentUser.merchantStoreName?.toLowerCase(),
+      liveCurrentUser.customerName?.toLowerCase(),
+      linkedCustomer?.registeredName?.toLowerCase(),
+      linkedCustomer?.tradingName?.toLowerCase(),
+    ].filter(Boolean) as string[];
+
     return (merchantOrders || []).filter((o) => {
-      if (o.merchantId === currentUser.id) return true;
-      if (currentUser.email && o.merchantEmail && o.merchantEmail.toLowerCase() === currentUser.email.toLowerCase()) return true;
-      if (currentUser.merchantStoreName && o.merchantStoreName && o.merchantStoreName.toLowerCase() === currentUser.merchantStoreName.toLowerCase()) return true;
+      if (o.merchantId && storeRelatedMerchantIds.has(o.merchantId)) return true;
+      if (liveCurrentUser.email && o.merchantEmail && o.merchantEmail.toLowerCase() === liveCurrentUser.email.toLowerCase()) return true;
+      if (o.merchantStoreName && storeNames.includes(o.merchantStoreName.toLowerCase())) return true;
       return false;
     });
-  }, [merchantOrders, currentUser]);
+  }, [merchantOrders, liveCurrentUser, linkedCustomer, storeRelatedMerchantIds]);
+
+  const deliveredOrdersCount = useMemo(
+    () => myOrdersList.filter((o) => o.status === 'DISPATCHED' || o.status === 'DELIVERED').length,
+    [myOrdersList]
+  );
 
   const latestPreviousOrder = useMemo(() => {
     if (!myOrdersList || myOrdersList.length === 0) return null;
@@ -961,6 +1025,11 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   const unsignedPodCount = merchantDeliveryNotes.filter((n) => !n.podSignature).length;
 
   const navigateToTab = (tab: MerchantPortalTab) => {
+    if (isStaffMerchant && !STAFF_ALLOWED_TABS.includes(tab)) {
+      setActiveTab('home');
+      setShowAccountMenu(false);
+      return;
+    }
     setActiveTab(tab);
     setShowAccountMenu(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -989,11 +1058,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   };
 
   const handleOpenInvoicesFromHome = (filter?: 'ALL' | 'Pending' | 'Overdue') => {
+    if (isStaffMerchant) return;
     setInvoiceStatusFilter(filter || 'ALL');
     navigateToTab('invoices');
   };
 
-  const WORKSPACE_TABS: Array<{
+  const ALL_WORKSPACE_TABS: Array<{
     id: Exclude<MerchantPortalTab, 'home'>;
     label: string;
     shortLabel: string;
@@ -1007,6 +1077,10 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     { id: 'credit-notes', label: 'Credit Notes', shortLabel: 'Credits', icon: RotateCcw, count: merchantCreditNotes.length },
     { id: 'reports', label: 'Reports & Statements', shortLabel: 'Reports', icon: BarChart3, count: merchantReports.length },
   ];
+
+  const WORKSPACE_TABS = isStaffMerchant
+    ? ALL_WORKSPACE_TABS.filter((t) => t.id === 'place-order' || t.id === 'my-orders')
+    : ALL_WORKSPACE_TABS;
 
   const activeWorkspaceMeta = WORKSPACE_TABS.find((t) => t.id === activeTab);
 
@@ -1041,18 +1115,25 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
             </span>
           </button>
 
-          {/* Zone 2: 5 Clean Single-Line Text Navigation Links (Desktop) */}
+          {/* Zone 2: Clean Single-Line Text Navigation Links (Desktop) */}
           <nav
             aria-label="Primary Merchant Navigation"
             className="hidden md:flex items-center gap-6 lg:gap-7 text-sm font-medium"
           >
-            {[
-              { id: 'home' as const, label: 'Home' },
-              { id: 'place-order' as const, label: 'Order Desk' },
-              { id: 'my-orders' as const, label: 'My Orders' },
-              { id: 'invoices' as const, label: 'Invoices' },
-              { id: 'reports' as const, label: 'Reports' },
-            ].map((item) => {
+            {(isStaffMerchant
+              ? [
+                  { id: 'home' as const, label: 'Home' },
+                  { id: 'place-order' as const, label: 'Order Desk' },
+                  { id: 'my-orders' as const, label: 'My Orders' },
+                ]
+              : [
+                  { id: 'home' as const, label: 'Home' },
+                  { id: 'place-order' as const, label: 'Order Desk' },
+                  { id: 'my-orders' as const, label: 'My Orders' },
+                  { id: 'invoices' as const, label: 'Invoices' },
+                  { id: 'reports' as const, label: 'Reports' },
+                ]
+            ).map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
@@ -1126,6 +1207,9 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                   <div className="px-4 py-2.5 border-b border-stone-100">
                     <div className="font-serif font-bold text-sm text-[#23140C] truncate">
                       {customerDisplayName}
+                    </div>
+                    <div className="text-[11px] font-medium text-[#9D4D32] mt-0.5">
+                      {isStaffMerchant ? 'Staff · Ordering & Tracking' : 'CEO · Full Executive Access'}
                     </div>
                     <div className="text-xs text-stone-500 truncate mt-0.5">
                       {currentBranch}
@@ -1216,6 +1300,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 userId={currentUser.id}
                 userName={currentUser.merchantStoreName || currentUser.name}
                 userEmail={currentUser.email}
+                restrictedStaffClient={isStaffMerchant}
               />
             )}
           </div>
@@ -1270,6 +1355,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         {/* ===================================================================== */}
         {activeTab === 'home' && (
           <MerchantPortalHome
+            accessLevel={merchantAccessLevel}
             customerDisplayName={customerDisplayName}
             contactPersonName={currentUser?.name}
             currentBranch={currentBranch}
@@ -1279,6 +1365,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
             specialDiscountPercent={specialRateSummary.discountPercent}
             pendingOrdersCount={pendingOrdersCount}
             totalOrdersCount={myOrdersList.length}
+            deliveredOrdersCount={deliveredOrdersCount}
             totalBilled={totalBilled}
             totalPaid={totalPaid}
             totalBalanceDue={totalBalanceDue}
@@ -1325,18 +1412,22 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 </span>
               </div>
 
-              {/* Right: Compact Account Balance / Context Readout */}
+              {/* Right: Compact Account Context Readout */}
               <div className="hidden lg:flex items-center gap-3 text-xs text-stone-500 whitespace-nowrap shrink-0">
                 <span>{customerDisplayName}</span>
                 <span aria-hidden="true" className="text-stone-300">
                   ·
                 </span>
-                <span className="font-mono tabular-nums">
-                  Balance:{' '}
-                  <strong className={totalBalanceDue > 0 ? 'text-amber-800' : 'text-emerald-700'}>
-                    {currencySymbol} {totalBalanceDue.toFixed(2)}
-                  </strong>
-                </span>
+                {isStaffMerchant ? (
+                  <span className="font-medium text-[#9D4D32]">Staff Ordering Desk</span>
+                ) : (
+                  <span className="font-mono tabular-nums">
+                    Balance:{' '}
+                    <strong className={totalBalanceDue > 0 ? 'text-amber-800' : 'text-emerald-700'}>
+                      {currencySymbol} {totalBalanceDue.toFixed(2)}
+                    </strong>
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2588,7 +2679,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         {/* TAB 1.5: REPORTS & AUDIT STATEMENTS (WEEKLY, MONTHLY, */}
         {/* 3-MONTH, 6-MONTH, YEARLY, AND PAST ARCHIVES)         */}
         {/* ---------------------------------------------------- */}
-        {activeTab === 'reports' && (
+        {!isStaffMerchant && activeTab === 'reports' && (
           <MerchantReportsTab
             currentUser={currentUser}
             customerDisplayName={customerDisplayName}
@@ -2809,7 +2900,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         {/* ---------------------------------------------------- */}
         {/* TAB 3: TAX INVOICES & STATEMENTS                     */}
         {/* ---------------------------------------------------- */}
-        {activeTab === 'invoices' && (
+        {!isStaffMerchant && activeTab === 'invoices' && (
           <div className="bg-white rounded-3xl border border-[#E8D9CD] p-6 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E8D9CD]">
               <div>
@@ -2947,7 +3038,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         {/* ---------------------------------------------------- */}
         {/* TAB 3B: DEDICATED CREDIT NOTES & REFUNDS             */}
         {/* ---------------------------------------------------- */}
-        {activeTab === 'credit-notes' && (
+        {!isStaffMerchant && activeTab === 'credit-notes' && (
           <div className="bg-white rounded-3xl border border-[#E8D9CD] p-6 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E8D9CD]">
               <div>
@@ -3115,7 +3206,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         {/* ---------------------------------------------------- */}
         {/* TAB 4: DELIVERY NOTES & PODS                         */}
         {/* ---------------------------------------------------- */}
-        {activeTab === 'delivery-notes' && (
+        {!isStaffMerchant && activeTab === 'delivery-notes' && (
           <div className="bg-white rounded-3xl border border-[#E8D9CD] p-6 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E8D9CD]">
               <div>
@@ -3450,7 +3541,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
       )}
 
       {/* Invoice Print Modal */}
-      {selectedInvoiceForPrint && (
+      {!isStaffMerchant && selectedInvoiceForPrint && (
         <InvoicePrintModal
           invoice={selectedInvoiceForPrint}
           onClose={() => setSelectedInvoiceForPrint(null)}
@@ -3458,7 +3549,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
       )}
 
       {/* Credit Note + Original Invoice + Updated Invoice View & Print Modal */}
-      {selectedCreditNoteForPrint && (() => {
+      {!isStaffMerchant && selectedCreditNoteForPrint && (() => {
         const { originalInvoice, updatedInvoice } = resolveMerchantCreditNoteInvoices(selectedCreditNoteForPrint);
         return (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">

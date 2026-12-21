@@ -108,6 +108,8 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
         return Boolean(perms.merchants ?? perms.manageUsers);
       case 'merchant-controls':
         return Boolean(perms.manageUsers ?? perms.merchantOrders);
+      case 'merchant-guide':
+        return Boolean(perms.merchants ?? perms.merchantOrders ?? perms.manageUsers ?? true);
       case 'pos':
         return Boolean(perms.pos ?? true);
       case 'production-line':

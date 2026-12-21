@@ -427,73 +427,132 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
 
               {/* Merchant Portal Access Status & Quick Provisioning */}
               {(() => {
-                const linkedMerchant = users.find(
+                const linkedMerchants = users.filter(
                   (u) =>
                     u.role === 'merchant' &&
                     (u.customerId === selectedCustomer.id ||
                       (u.customerName && u.customerName.toLowerCase() === selectedCustomer.registeredName.toLowerCase()) ||
                       (u.merchantStoreName && u.merchantStoreName.toLowerCase() === selectedCustomer.tradingName.toLowerCase()))
                 );
+                const linkedCeo = linkedMerchants.find((u) => u.merchantAccessLevel !== 'staff');
+                const linkedStaff = linkedMerchants.find((u) => u.merchantAccessLevel === 'staff');
 
                 return (
-                  <div className="p-3.5 rounded-xl bg-[#221B17] border border-[#3A2D25] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <Store className="w-4 h-4 text-[#C98A5B] shrink-0" />
-                      <div>
-                        <span className="font-semibold text-white">Merchant Portal Login: </span>
-                        {linkedMerchant ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[11px] border border-emerald-800">
-                            <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                            <span>
-                              Active ({linkedMerchant.username || linkedMerchant.email}) · Branch: {linkedMerchant.branch || 'Main'}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-neutral-400 italic">No merchant login assigned</span>
+                  <div className="p-3.5 rounded-xl bg-[#221B17] border border-[#3A2D25] flex flex-col gap-3 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <Store className="w-4 h-4 text-[#C98A5B] shrink-0 mt-0.5" />
+                        <div className="space-y-1.5">
+                          <span className="font-semibold text-white block">Merchant Portal Logins</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {linkedCeo ? (
+                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[11px] border border-emerald-800">
+                                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                                <span>CEO: {linkedCeo.username || linkedCeo.email}</span>
+                              </span>
+                            ) : (
+                              <span className="text-neutral-400 italic">No CEO login</span>
+                            )}
+                            {linkedStaff ? (
+                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-mono text-[11px] border border-sky-800">
+                                <ShieldCheck className="w-3 h-3 text-sky-400" />
+                                <span>Staff: {linkedStaff.username || linkedStaff.email}</span>
+                              </span>
+                            ) : (
+                              <span className="text-neutral-400 italic">No Staff ordering login</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!linkedCeo && (
+                          <button
+                            onClick={async () => {
+                              const username = (selectedCustomer.accountCode || selectedCustomer.registeredName).toLowerCase().replace(/[^a-z0-9]/g, '');
+                              const email = selectedCustomer.primaryEmail || `${username}@savoure.co.za`;
+                              await createUser({
+                                name: selectedCustomer.primaryContact || selectedCustomer.registeredName,
+                                email: email.toLowerCase(),
+                                username,
+                                password: 'password123',
+                                role: 'merchant',
+                                merchantAccessLevel: 'ceo',
+                                customerId: selectedCustomer.id,
+                                customerName: selectedCustomer.registeredName,
+                                merchantStoreName: selectedCustomer.tradingName || selectedCustomer.registeredName,
+                                branch: selectedCustomer.branches?.[0]?.branchName || 'Durban Central',
+                                specialRates: liveSelectedCustomer?.specialRates,
+                                specialDiscountPercent: liveSelectedCustomer?.specialDiscountPercent,
+                                status: 'active',
+                                permissions: {
+                                  manageUsers: false,
+                                  invoices: true,
+                                  deliveryNotes: false,
+                                  quotations: false,
+                                  payments: false,
+                                  customers: false,
+                                  catalog: true,
+                                  reports: false,
+                                  crmLeads: false,
+                                  databaseExplorer: false,
+                                  companySettings: false,
+                                },
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                          >
+                            <Store className="w-3.5 h-3.5" />
+                            <span>Enable CEO Login</span>
+                          </button>
+                        )}
+                        {!linkedStaff && (
+                          <button
+                            onClick={async () => {
+                              const baseSlug = (selectedCustomer.accountCode || selectedCustomer.registeredName).toLowerCase().replace(/[^a-z0-9]/g, '');
+                              const staffUsernameVal = `${baseSlug}_staff`;
+                              const domain = selectedCustomer.primaryEmail?.includes('@')
+                                ? selectedCustomer.primaryEmail.split('@')[1]
+                                : 'savoure.co.za';
+                              const staffEmailVal = `${baseSlug}.staff@${domain}`;
+                              await createUser({
+                                name: `${selectedCustomer.tradingName || selectedCustomer.registeredName} Ordering Staff`,
+                                email: staffEmailVal.toLowerCase(),
+                                username: staffUsernameVal,
+                                password: 'password123',
+                                role: 'merchant',
+                                merchantAccessLevel: 'staff',
+                                linkedCeoUserId: linkedCeo?.id,
+                                customerId: selectedCustomer.id,
+                                customerName: selectedCustomer.registeredName,
+                                merchantStoreName: selectedCustomer.tradingName || selectedCustomer.registeredName,
+                                branch: selectedCustomer.branches?.[0]?.branchName || 'Durban Central',
+                                specialRates: liveSelectedCustomer?.specialRates,
+                                specialDiscountPercent: liveSelectedCustomer?.specialDiscountPercent,
+                                status: 'active',
+                                permissions: {
+                                  manageUsers: false,
+                                  invoices: false,
+                                  deliveryNotes: false,
+                                  quotations: false,
+                                  payments: false,
+                                  customers: false,
+                                  catalog: true,
+                                  reports: false,
+                                  crmLeads: false,
+                                  databaseExplorer: false,
+                                  companySettings: false,
+                                },
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 font-bold text-xs transition-colors cursor-pointer"
+                          >
+                            <Store className="w-3.5 h-3.5" />
+                            <span>Enable Staff Login</span>
+                          </button>
                         )}
                       </div>
                     </div>
-
-                    {!linkedMerchant && (
-                      <button
-                        onClick={async () => {
-                          const username = (selectedCustomer.accountCode || selectedCustomer.registeredName).toLowerCase().replace(/[^a-z0-9]/g, '');
-                          const email = selectedCustomer.primaryEmail || `${username}@savoure.co.za`;
-                          await createUser({
-                            name: selectedCustomer.primaryContact || selectedCustomer.registeredName,
-                            email: email.toLowerCase(),
-                            username,
-                            password: 'password123',
-                            role: 'merchant',
-                            customerId: selectedCustomer.id,
-                            customerName: selectedCustomer.registeredName,
-                            merchantStoreName: selectedCustomer.tradingName || selectedCustomer.registeredName,
-                            branch: selectedCustomer.branches?.[0]?.branchName || 'Durban Central',
-                            specialRates: liveSelectedCustomer?.specialRates,
-                            specialDiscountPercent: liveSelectedCustomer?.specialDiscountPercent,
-                            status: 'active',
-                            permissions: {
-                              manageUsers: false,
-                              invoices: true,
-                              deliveryNotes: false,
-                              quotations: false,
-                              payments: false,
-                              customers: false,
-                              catalog: true,
-                              reports: false,
-                              crmLeads: false,
-                              databaseExplorer: false,
-                              companySettings: false,
-                            },
-                          });
-                          alert(`Merchant portal login successfully enabled for ${selectedCustomer.registeredName}!\nUsername: ${username}\nDefault Password: password123`);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors"
-                      >
-                        <Store className="w-3.5 h-3.5" />
-                        <span>Enable Merchant Portal Access</span>
-                      </button>
-                    )}
                   </div>
                 );
               })()}

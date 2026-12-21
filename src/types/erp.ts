@@ -1,5 +1,7 @@
 export type UserRole = 'super_admin' | 'accountant' | 'sales' | 'logistics' | 'auditor' | 'merchant';
 
+export type MerchantAccessLevel = 'ceo' | 'staff';
+
 export interface UserPermissions {
   manageUsers: boolean;
   invoices: boolean;
@@ -47,6 +49,8 @@ export interface User {
   username?: string;
   password?: string;
   role: UserRole;
+  merchantAccessLevel?: MerchantAccessLevel; // 'ceo' = full merchant portal; 'staff' = ordering & order tracking only
+  linkedCeoUserId?: string; // Optional link from Staff ordering login to parent CEO merchant login
   permissions: UserPermissions;
   status: 'active' | 'inactive';
   branch?: string;
