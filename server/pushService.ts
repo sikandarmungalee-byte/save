@@ -1,11 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { createRequire } from 'module';
-import type * as WebPushTypes from 'web-push';
+import * as webpushNamespace from 'web-push';
 
-const require = createRequire(import.meta.url);
-const webpush = require('web-push') as typeof WebPushTypes;
+const webpush: typeof webpushNamespace =
+  ((webpushNamespace as any).default as typeof webpushNamespace) || webpushNamespace;
 
 export type PushAudience = 'admin' | 'client';
 
@@ -132,9 +131,14 @@ interface PushStoreFile {
 }
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
-const DATA_DIR = IS_VERCEL ? path.resolve('/tmp', 'savoure-data') : path.resolve(process.cwd(), 'data');
-const PUSH_STORE_FILE = path.resolve(DATA_DIR, 'push-store.json');
+const PRIMARY_DATA_DIR = path.resolve(process.cwd(), 'data');
+const FALLBACK_TMP_DIR = path.resolve('/tmp', 'savoure-data');
 
+let activeStoreFile: string = IS_VERCEL
+  ? path.resolve(FALLBACK_TMP_DIR, 'push-store.json')
+  : path.resolve(PRIMARY_DATA_DIR, 'push-store.json');
+
+let memoryStore: PushStoreFile | null = null;
 let vapidConfigured = false;
 
 function buildPrefKey(audience: PushAudience, userId: string): string {
@@ -178,21 +182,52 @@ function isValidVapidSubject(subject: string): boolean {
   }
 }
 
-function ensureStore(): PushStoreFile {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
+function readStoreFromDisk(): PushStoreFile | null {
+  const candidates = IS_VERCEL
+    ? [path.resolve(FALLBACK_TMP_DIR, 'push-store.json'), path.resolve(PRIMARY_DATA_DIR, 'push-store.json')]
+    : [activeStoreFile, path.resolve(FALLBACK_TMP_DIR, 'push-store.json')];
 
-  let store: PushStoreFile | null = null;
-  if (fs.existsSync(PUSH_STORE_FILE)) {
+  for (const filePath of candidates) {
     try {
-      const raw = fs.readFileSync(PUSH_STORE_FILE, 'utf-8');
-      store = JSON.parse(raw) as PushStoreFile;
-    } catch (err) {
-      console.warn('[PushService] Could not parse existing push store, initializing fresh store:', err);
-      store = null;
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const parsed = JSON.parse(raw) as PushStoreFile;
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      }
+    } catch {
+      // Try next candidate
     }
   }
+  return null;
+}
+
+function saveStore(store: PushStoreFile): void {
+  memoryStore = store;
+  const serialized = JSON.stringify(store, null, 2);
+
+  const targets = IS_VERCEL
+    ? [path.resolve(FALLBACK_TMP_DIR, 'push-store.json')]
+    : [activeStoreFile, path.resolve(FALLBACK_TMP_DIR, 'push-store.json')];
+
+  for (const filePath of targets) {
+    try {
+      const dir = path.dirname(filePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(filePath, serialized, 'utf-8');
+      activeStoreFile = filePath;
+      return;
+    } catch (err) {
+      console.warn(`[PushService] Could not persist push store to ${filePath}, trying fallback:`, (err as any)?.code || err);
+    }
+  }
+}
+
+function ensureStore(): PushStoreFile {
+  let store: PushStoreFile | null = memoryStore || readStoreFromDisk();
 
   const rawEnvPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
   const rawEnvPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
@@ -200,13 +235,6 @@ function ensureStore(): PushStoreFile {
 
   const hasValidEnvKeys = isValidVapidPublicKey(rawEnvPub) && isValidVapidPrivateKey(rawEnvPriv);
   const resolvedSubject = isValidVapidSubject(rawEnvSubject) ? rawEnvSubject : 'mailto:info@savoure.co.za';
-
-  if ((rawEnvPub || rawEnvPriv) && !hasValidEnvKeys) {
-    console.warn('[PushService] Ignoring invalid VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY env values; using valid P-256 keypair.');
-  }
-  if (rawEnvSubject && !isValidVapidSubject(rawEnvSubject)) {
-    console.warn('[PushService] Ignoring invalid VAPID_SUBJECT env value; using mailto:info@savoure.co.za.');
-  }
 
   let changed = false;
   if (!store || typeof store !== 'object') {
@@ -223,6 +251,7 @@ function ensureStore(): PushStoreFile {
       preferences: {},
       deliveryLog: [],
     };
+    vapidConfigured = false;
     changed = true;
   } else {
     const storedValid =
@@ -270,23 +299,30 @@ function ensureStore(): PushStoreFile {
     }
   }
 
+  memoryStore = store;
   if (changed) {
     saveStore(store);
   }
 
   if (!vapidConfigured) {
-    webpush.setVapidDetails(store.vapid.subject, store.vapid.publicKey, store.vapid.privateKey);
-    vapidConfigured = true;
+    try {
+      webpush.setVapidDetails(store.vapid.subject, store.vapid.publicKey, store.vapid.privateKey);
+      vapidConfigured = true;
+    } catch {
+      // Self-heal with freshly generated keypair if anything ever disagrees with web-push validator
+      const fresh = webpush.generateVAPIDKeys();
+      store.vapid = {
+        publicKey: fresh.publicKey,
+        privateKey: fresh.privateKey,
+        subject: 'mailto:info@savoure.co.za',
+      };
+      webpush.setVapidDetails(store.vapid.subject, store.vapid.publicKey, store.vapid.privateKey);
+      vapidConfigured = true;
+      saveStore(store);
+    }
   }
 
   return store;
-}
-
-function saveStore(store: PushStoreFile): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(PUSH_STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
 }
 
 export function getPublicVapidConfig(): { publicKey: string; subject: string; configured: boolean } {

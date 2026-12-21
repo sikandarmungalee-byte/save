@@ -1373,6 +1373,7 @@ function verifyAudienceAccess(userId: string, audience: PushAudience): { ok: boo
 
 // Public VAPID key (never exposes private key)
 app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const cfg = getPublicVapidConfig();
     return res.json(cfg);

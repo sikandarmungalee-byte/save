@@ -298,13 +298,17 @@ export async function registerDeviceForPush(params: {
       };
     }
 
-    // Fetch public VAPID key from backend
-    const keyRes = await fetch('/api/push/vapid-public-key', { credentials: 'same-origin' });
+    // Fetch public VAPID key from backend (bypass iOS Safari cache)
+    const keyRes = await fetch(`/api/push/vapid-public-key?t=${Date.now()}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
     const parsedKey = await safeJsonResponse<{ publicKey?: string; error?: string }>(keyRes);
     if (!parsedKey.ok || !parsedKey.data?.publicKey) {
+      const snippet = parsedKey.rawText ? ` (${parsedKey.rawText.replace(/<[^>]+>/g, ' ').trim().slice(0, 90)})` : '';
       throw new Error(
         parsedKey.data?.error ||
-          `Could not retrieve server push key (HTTP ${parsedKey.status}). Please reload the app and try again.`
+          `Could not retrieve server push key (HTTP ${parsedKey.status})${snippet}. Please reload and try again.`
       );
     }
 
