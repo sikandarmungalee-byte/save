@@ -72,7 +72,6 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
   const [segmentFilter, setSegmentFilter] = useState<'ALL' | EnquiryCustomerType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEnquiryId, setSelectedEnquiryId] = useState<string | null>(null);
-  const [printingEnquiry, setPrintingEnquiry] = useState<CustomerEnquiry | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSavedToast, setNotesSavedToast] = useState(false);
 
@@ -236,7 +235,109 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
   };
 
   const handlePrintZeroPriceSheet = (enq: CustomerEnquiry) => {
-    setPrintingEnquiry(enq);
+    const printWin = window.open('', '_blank', 'width=900,height=720');
+    if (!printWin) return;
+    const rowsHtml =
+      enq.items.length > 0
+        ? enq.items
+            .map(
+              (item, idx) => `
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${idx + 1}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">
+              <strong>${item.productName}</strong>
+              ${item.sku ? `<div style="font-size:11px;color:#78716c;">SKU: ${item.sku}</div>` : ''}
+            </td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${item.packSize || 'Standard Pack'}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${item.supplyFormat}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;text-align:right;font-weight:700;">${item.quantity}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${
+              item.moqApplied
+                ? item.belowMoq
+                  ? `Below MOQ (${item.moqApplied}) — Standard Retail Pricing`
+                  : `Meets MOQ (${item.moqApplied})`
+                : 'Standard Enquiry'
+            }</td>
+          </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="6" style="padding:14px;text-align:center;color:#78716c;">General enquiry — no specific line items listed.</td></tr>`;
+
+    printWin.document.write(`
+      <html>
+        <head>
+          <title>Customer Enquiry ${enq.enquiryNumber}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #2b150a; padding: 32px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
+            th { text-align: left; background: #faf7f4; padding: 10px 12px; border-bottom: 2px solid #d6c5b3; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+          </style>
+        </head>
+        <body>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #2b150a;padding-bottom:16px;">
+            <div>
+              <div style="font-size:22px;font-weight:700;">${company?.companyName || 'Savouré'}</div>
+              <div style="font-size:12px;color:#78716c;margin-top:4px;">CUSTOMER PRODUCT ENQUIRY SHEET (NO PRICING / NOT A CONFIRMED ORDER)</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:18px;font-weight:700;">${enq.enquiryNumber}</div>
+              <div style="font-size:12px;color:#78716c;">Date: ${new Date(enq.createdAt).toLocaleDateString('en-ZA')}</div>
+              <div style="font-size:12px;color:#78716c;">Status: ${enq.status}</div>
+            </div>
+          </div>
+
+          <div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:13px;">
+            <div style="background:#faf7f4;padding:14px;border-radius:10px;">
+              <div style="font-size:11px;text-transform:uppercase;color:#78716c;margin-bottom:6px;">Enquirer Details</div>
+              <div><strong>${enq.customerName}</strong></div>
+              ${enq.companyName ? `<div>${enq.companyName}</div>` : ''}
+              <div>Customer Type: ${enq.customerType}</div>
+              ${enq.email ? `<div>Email: ${enq.email}</div>` : ''}
+              ${enq.phone ? `<div>Phone: ${enq.phone}</div>` : ''}
+              ${enq.deliveryArea ? `<div>Delivery Area: ${enq.deliveryArea}</div>` : ''}
+            </div>
+            <div style="background:#faf7f4;padding:14px;border-radius:10px;">
+              <div style="font-size:11px;text-transform:uppercase;color:#78716c;margin-bottom:6px;">Supply & MOQ Summary</div>
+              <div>Source: ${enq.source}</div>
+              <div>Preferred Format: ${enq.preferredSupplyFormat}</div>
+              <div>Total Packs Requested: <strong>${enq.totalPacks}</strong></div>
+              <div>MOQ Classification: <strong>${
+                enq.moqStatus === 'BELOW_MOQ_RETAIL_PRICING'
+                  ? 'Below MOQ — Applicable to Standard Retail Pricing'
+                  : enq.moqStatus === 'WHOLESALE_MOQ_MET'
+                    ? 'Wholesale MOQ Met'
+                    : 'General Enquiry'
+              }</strong></div>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Product</th>
+                <th>Pack Size</th>
+                <th>Supply Format</th>
+                <th style="text-align:right;">Qty (Packs)</th>
+                <th>MOQ Status</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+
+          ${
+            enq.message
+              ? `<div style="margin-top:18px;padding:12px 14px;background:#faf7f4;border-radius:10px;font-size:13px;"><strong>Customer Notes:</strong> ${enq.message}</div>`
+              : ''
+          }
+          <div style="margin-top:26px;font-size:11px;color:#78716c;border-top:1px solid #e7e5e4;padding-top:12px;">
+            Notice: This enquiry document confirms receipt of product interest only and does not constitute a confirmed order or tax invoice. No prices are shown on enquiry sheets.
+          </div>
+          <script>window.onload = function() { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
   };
 
   return (
@@ -1082,161 +1183,6 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Safe React-Rendered Zero-Price Printable Enquiry Sheet Modal (No raw HTML injection) */}
-      {printingEnquiry && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden my-8">
-            <div className="px-6 py-4 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-3 print:hidden">
-              <div>
-                <h3 className="font-serif text-base font-bold text-[#2B150A]">
-                  Zero-Price Enquiry Sheet · {printingEnquiry.enquiryNumber}
-                </h3>
-                <p className="text-xs text-stone-500">
-                  Safely formatted printable enquiry sheet (no prices shown).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-2 rounded-xl bg-[#2B150A] hover:bg-[#3e2011] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print Sheet</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintingEnquiry(null)}
-                  className="p-2 rounded-xl text-stone-500 hover:text-stone-800 hover:bg-stone-200 cursor-pointer"
-                  aria-label="Close print preview"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 sm:p-8 text-[#2B150A] space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-[#2B150A] pb-4">
-                <div>
-                  <div className="text-2xl font-serif font-bold">
-                    {company?.companyName || 'Savouré'}
-                  </div>
-                  <div className="text-[11px] uppercase tracking-wider text-stone-500 mt-1">
-                    Customer Product Enquiry Sheet (No Pricing / Not a Confirmed Order)
-                  </div>
-                </div>
-                <div className="sm:text-right">
-                  <div className="text-lg font-bold font-mono">{printingEnquiry.enquiryNumber}</div>
-                  <div className="text-xs text-stone-500">
-                    Date: {new Date(printingEnquiry.createdAt).toLocaleDateString('en-ZA')}
-                  </div>
-                  <div className="text-xs text-stone-500">Status: {printingEnquiry.status}</div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div className="bg-[#faf7f4] p-4 rounded-xl space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-stone-500 font-semibold">
-                    Enquirer Details
-                  </div>
-                  <div className="font-bold text-sm">{printingEnquiry.customerName}</div>
-                  {printingEnquiry.companyName && <div>{printingEnquiry.companyName}</div>}
-                  <div>Customer Type: {printingEnquiry.customerType}</div>
-                  {printingEnquiry.email && <div>Email: {printingEnquiry.email}</div>}
-                  {printingEnquiry.phone && <div>Phone: {printingEnquiry.phone}</div>}
-                  {printingEnquiry.deliveryArea && (
-                    <div>Delivery Area: {printingEnquiry.deliveryArea}</div>
-                  )}
-                </div>
-
-                <div className="bg-[#faf7f4] p-4 rounded-xl space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-stone-500 font-semibold">
-                    Supply &amp; MOQ Summary
-                  </div>
-                  <div>Source: {printingEnquiry.source}</div>
-                  <div>Preferred Format: {printingEnquiry.preferredSupplyFormat}</div>
-                  <div>
-                    Total Packs Requested:{' '}
-                    <strong className="tabular-nums">{printingEnquiry.totalPacks}</strong>
-                  </div>
-                  <div>
-                    MOQ Classification:{' '}
-                    <strong>
-                      {printingEnquiry.moqStatus === 'BELOW_MOQ_RETAIL_PRICING'
-                        ? 'Below MOQ — Applicable to Standard Retail Pricing'
-                        : printingEnquiry.moqStatus === 'WHOLESALE_MOQ_MET'
-                          ? 'Wholesale MOQ Met'
-                          : 'General Enquiry'}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-[#faf7f4] border-b-2 border-[#d6c5b3] text-left text-[10px] uppercase tracking-wider text-stone-600">
-                      <th className="py-2.5 px-3">#</th>
-                      <th className="py-2.5 px-3">Product</th>
-                      <th className="py-2.5 px-3">Pack Size</th>
-                      <th className="py-2.5 px-3">Supply Format</th>
-                      <th className="py-2.5 px-3 text-right">Qty (Packs)</th>
-                      <th className="py-2.5 px-3">MOQ Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {printingEnquiry.items.length > 0 ? (
-                      printingEnquiry.items.map((item, idx) => (
-                        <tr key={idx} className="border-b border-stone-200">
-                          <td className="py-2.5 px-3 font-mono">{idx + 1}</td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-semibold">{item.productName}</div>
-                            {item.sku && (
-                              <div className="text-[10px] text-stone-500 font-mono">
-                                SKU: {item.sku}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3">{item.packSize || 'Standard Pack'}</td>
-                          <td className="py-2.5 px-3">{item.supplyFormat}</td>
-                          <td className="py-2.5 px-3 text-right font-bold tabular-nums">
-                            {item.quantity}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            {item.moqApplied
-                              ? item.belowMoq
-                                ? `Below MOQ (${item.moqApplied}) — Standard Retail Pricing`
-                                : `Meets MOQ (${item.moqApplied})`
-                              : 'Standard Enquiry'}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="py-4 text-center text-stone-500">
-                          General enquiry — no specific line items listed.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {printingEnquiry.message && (
-                <div className="p-3.5 rounded-xl bg-[#faf7f4] text-xs">
-                  <strong>Customer Notes:</strong> {printingEnquiry.message}
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-stone-200 text-[11px] text-stone-500">
-                Notice: This enquiry document confirms receipt of product interest only and does not
-                constitute a confirmed order or tax invoice. No prices are shown on enquiry sheets.
-              </div>
-            </div>
           </div>
         </div>
       )}

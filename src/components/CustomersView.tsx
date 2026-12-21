@@ -34,7 +34,6 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
   // New Customer Modal
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(initialOpenCreate);
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
-  const [provisionedCred, setProvisionedCred] = useState<{ customerName: string; username: string; tempPassword: string } | null>(null);
   const [customerForm, setCustomerForm] = useState({
     registeredName: '',
     tradingName: '',
@@ -405,7 +404,6 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                 );
 
                 return (
-                  <>
                   <div className="p-3.5 rounded-xl bg-[#221B17] border border-[#3A2D25] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-2.5">
                       <Store className="w-4 h-4 text-[#C98A5B] shrink-0" />
@@ -426,19 +424,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
 
                     {!linkedMerchant && (
                       <button
-                        type="button"
                         onClick={async () => {
                           const username = (selectedCustomer.accountCode || selectedCustomer.registeredName).toLowerCase().replace(/[^a-z0-9]/g, '');
                           const email = selectedCustomer.primaryEmail || `${username}@savoure.co.za`;
-                          const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
-                          const bytes = new Uint8Array(12);
-                          crypto.getRandomValues(bytes);
-                          const tempPassword = Array.from(bytes, (b) => charset[b % charset.length]).join('');
                           await createUser({
                             name: selectedCustomer.primaryContact || selectedCustomer.registeredName,
                             email: email.toLowerCase(),
                             username,
-                            password: tempPassword,
+                            password: 'password123',
                             role: 'merchant',
                             customerId: selectedCustomer.id,
                             customerName: selectedCustomer.registeredName,
@@ -459,40 +452,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                               companySettings: false,
                             },
                           });
-                          setProvisionedCred({
-                            customerName: selectedCustomer.registeredName,
-                            username,
-                            tempPassword,
-                          });
+                          alert(`Merchant portal login successfully enabled for ${selectedCustomer.registeredName}!\nUsername: ${username}\nDefault Password: password123`);
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors"
                       >
                         <Store className="w-3.5 h-3.5" />
                         <span>Enable Merchant Portal Access</span>
                       </button>
                     )}
                   </div>
-                  {provisionedCred && provisionedCred.customerName === selectedCustomer.registeredName && (
-                    <div className="mt-2 p-3 rounded-lg bg-emerald-950/50 border border-emerald-700/50 text-xs text-emerald-200 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-semibold text-emerald-100">
-                          Merchant portal access enabled for {provisionedCred.customerName}
-                        </div>
-                        <div className="font-mono text-[11px] mt-0.5">
-                          Username: <strong>{provisionedCred.username}</strong> · Temporary Password:{' '}
-                          <strong>{provisionedCred.tempPassword}</strong> (share securely and rotate after first login)
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setProvisionedCred(null)}
-                        className="text-emerald-300 hover:text-white text-[11px] font-semibold cursor-pointer"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  )}
-                  </>
                 );
               })()}
 

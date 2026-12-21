@@ -1,7 +1,6 @@
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging';
 import { getApps, initializeApp, getApp } from 'firebase/app';
 import { doc, setDoc } from 'firebase/firestore';
-import { getInMemoryAuthToken } from './authToken';
 import { db } from './firebase';
 import { MerchantOrder } from '../types/erp';
 
@@ -186,13 +185,9 @@ export async function requestPushNotificationPermission(userId?: string): Promis
           }, { merge: true }).catch((e) => console.warn('Token sync notice:', e));
 
           // Also register on backend server
-          const authToken = getInMemoryAuthToken();
           fetch('/api/fcm/register-token', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token, userId, isMobile: /Android|iPhone|iPad/i.test(navigator.userAgent) }),
           }).catch(() => {});
         }
@@ -253,13 +248,9 @@ export async function dispatchOrderPushNotification(order: MerchantOrder): Promi
 
   // 6. Notify server backend for push fan-out to all connected phones & laptops
   try {
-    const authToken = getInMemoryAuthToken();
     await fetch('/api/fcm/send-order-notification', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         orderId: order.id,
         orderNumber: order.orderNumber,
