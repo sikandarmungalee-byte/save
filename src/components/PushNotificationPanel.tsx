@@ -290,20 +290,20 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   const mutedText = isDark ? 'text-neutral-400' : 'text-stone-500';
 
   return (
-    <div className={`rounded-2xl border p-5 space-y-5 ${cardBg}`}>
+    <div className={`rounded-2xl border p-4 sm:p-5 space-y-4 sm:space-y-5 overflow-hidden ${cardBg}`}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[#391E0F] text-[#DE9E74] flex items-center justify-center shrink-0">
             <Bell className="w-5 h-5" />
           </div>
-          <div>
-            <h3 className={`text-base font-serif font-bold ${isDark ? 'text-white' : 'text-[#2B150A]'}`}>
+          <div className="min-w-0">
+            <h3 className={`text-sm sm:text-base font-serif font-bold leading-snug ${isDark ? 'text-white' : 'text-[#2B150A]'}`}>
               {audience === 'admin'
                 ? 'Administrator Device Push Notifications'
                 : 'Your Mobile & Desktop Push Notifications'}
             </h3>
-            <p className={`text-xs mt-0.5 ${mutedText}`}>
+            <p className={`text-xs mt-0.5 leading-relaxed ${mutedText}`}>
               {audience === 'admin'
                 ? 'Receive real operating-system notifications in your phone notification bar even when the browser is closed.'
                 : 'Get real push alerts on your phone for your own orders, invoices, credit notes, and payments.'}
@@ -315,14 +315,14 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           type="button"
           onClick={loadStatus}
           disabled={loading}
-          className={`self-start sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+          className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
             isDark
               ? 'border-neutral-700 text-neutral-300 hover:bg-neutral-800'
               : 'border-stone-200 text-[#391E0F] hover:bg-stone-100'
           }`}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <span>Refresh Status</span>
         </button>
       </div>
 
@@ -330,7 +330,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
       {!env.isSecureContext && (
         <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-start gap-2.5">
           <Lock className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
+          <div className="min-w-0">
             <div className="font-bold">HTTPS Required for Push Notifications</div>
             <p className="mt-0.5 opacity-90">
               Web Push notifications require a secure HTTPS connection. Open this application over HTTPS to register your device.
@@ -341,10 +341,10 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
       {/* iPhone Safari Add to Home Screen Guide (blocks premature permission prompt on iOS Safari) */}
       {env.requiresHomeScreenInstall && (
-        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2.5">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2.5">
           <div className="flex items-start gap-2.5">
             <Smartphone className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <div>
+            <div className="min-w-0">
               <h4 className={`text-xs font-bold uppercase tracking-wide ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
                 iPhone Setup Required — Add to Home Screen First
               </h4>
@@ -354,16 +354,16 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
             </div>
           </div>
 
-          <ol className={`text-xs space-y-1.5 pl-7 list-decimal ${isDark ? 'text-amber-100' : 'text-amber-950'}`}>
-            <li className="flex items-center gap-1.5">
-              <span>Tap the Safari <strong>Share</strong> button</span>
-              <Share className="w-3.5 h-3.5 inline text-amber-600 shrink-0" />
-              <span>at the bottom of your screen.</span>
+          <ol className={`text-xs space-y-2 pl-6 list-decimal ${isDark ? 'text-amber-100' : 'text-amber-950'}`}>
+            <li>
+              Tap the Safari <strong>Share</strong> button{' '}
+              <Share className="w-3.5 h-3.5 inline text-amber-600 align-text-bottom mx-0.5" />{' '}
+              at the bottom of your screen.
             </li>
-            <li className="flex items-center gap-1.5">
-              <span>Scroll down and tap <strong>Add to Home Screen</strong></span>
-              <PlusSquare className="w-3.5 h-3.5 inline text-amber-600 shrink-0" />
-              <span>then tap <strong>Add</strong>.</span>
+            <li>
+              Scroll down and tap <strong>Add to Home Screen</strong>{' '}
+              <PlusSquare className="w-3.5 h-3.5 inline text-amber-600 align-text-bottom mx-0.5" />{' '}
+              then tap <strong>Add</strong>.
             </li>
             <li>
               Close Safari and open <strong>Savouré</strong> from your iPhone Home Screen icon.
@@ -391,7 +391,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           ) : (
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           )}
-          <div className="space-y-1 flex-1">
+          <div className="space-y-1 flex-1 min-w-0 break-words">
             <div className="font-semibold">{feedback.text}</div>
             {feedback.details && feedback.details.length > 0 && (
               <ul className="list-disc pl-4 opacity-90 space-y-0.5">
@@ -405,11 +405,11 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
       )}
 
       {/* Current Device Registration Card */}
-      <div className={`p-4 rounded-xl border space-y-3 ${subCardBg}`}>
+      <div className={`p-3.5 sm:p-4 rounded-xl border space-y-3 ${subCardBg}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div
-              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 ${
                 isCurrentRegistered
                   ? 'bg-emerald-500/15 text-emerald-600'
                   : 'bg-[#CC8468]/15 text-[#CC8468]'
@@ -417,9 +417,9 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
             >
               {env.isMobile ? <Smartphone className="w-4 h-4" /> : <Laptop className="w-4 h-4" />}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold">{env.deviceLabel}</span>
+                <span className="text-xs font-bold break-words">{env.deviceLabel}</span>
                 {isCurrentRegistered ? (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600">
                     Registered
@@ -430,7 +430,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   </span>
                 )}
               </div>
-              <div className={`text-[11px] mt-0.5 ${mutedText}`}>
+              <div className={`text-[11px] mt-0.5 leading-snug ${mutedText}`}>
                 Permission: <strong className="capitalize">{env.permission}</strong>
                 {env.isStandalone && ' · Installed Home Screen App'}
                 {env.isAndroid && ' · Android background push supported'}
@@ -438,12 +438,12 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleEnableDevice}
               disabled={registering || !env.isSecureContext || env.requiresHomeScreenInstall}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-3 sm:py-2 min-h-[44px] sm:min-h-0 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed ${
                 isCurrentRegistered
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : 'bg-[#391E0F] hover:bg-[#2B150A] text-[#FFF9F0]'
@@ -466,7 +466,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   const match = (status?.devices || []).find((d) => d.deviceId === currentDeviceId);
                   handleRemoveDevice(match?.id || '', currentDeviceId, false);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/30 text-rose-600 hover:bg-rose-500/10 text-xs font-semibold transition-colors cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-xl border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <BellOff className="w-3.5 h-3.5" />
                 <span>Disable</span>
@@ -478,33 +478,33 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
       {/* REAL PUSH TEST SECTION */}
       <div
-        className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+        className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
           isDark
             ? 'bg-[#221B17] border-[#C98A5B]/40'
             : 'bg-[#fdf8f3] border-[#CC8468]/40'
         }`}
       >
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#CC8468]" />
+            <ShieldCheck className="w-4 h-4 text-[#CC8468] shrink-0" />
             <span className="text-xs font-bold">
               {audience === 'admin'
                 ? 'Verify Real Phone / OS Push Delivery'
                 : 'Test Push Delivery on Your Device'}
             </span>
           </div>
-          <p className={`text-[11px] ${mutedText}`}>
+          <p className={`text-[11px] leading-relaxed ${mutedText}`}>
             {audience === 'admin'
               ? 'Sends a genuine operating-system push notification from the backend to your registered administrator device(s). Minimize or close the app to verify background delivery.'
               : 'Sends a real push notification to your registered device(s) to confirm alerts appear in your notification bar.'}
           </p>
           {audience === 'admin' && devicesToShow.length > 1 && (
-            <label className="inline-flex items-center gap-1.5 text-[11px] pt-1 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-xs sm:text-[11px] pt-1.5 cursor-pointer select-none min-h-[32px] sm:min-h-0">
               <input
                 type="checkbox"
                 checked={includeAllAdminDevices}
                 onChange={(e) => setIncludeAllAdminDevices(e.target.checked)}
-                className="accent-[#CC8468]"
+                className="w-4 h-4 accent-[#CC8468]"
               />
               <span>Deliver test push to all {devicesToShow.length} registered admin devices</span>
             </label>
@@ -515,7 +515,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           type="button"
           onClick={handleSendTestPush}
           disabled={testing || devicesToShow.length === 0}
-          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#CC8468] hover:bg-[#b86643] text-white text-xs font-extrabold tracking-wide uppercase shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 min-h-[46px] sm:min-h-0 rounded-xl bg-[#CC8468] hover:bg-[#b86643] active:scale-[0.99] text-white text-xs font-extrabold tracking-wide uppercase shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Send className="w-3.5 h-3.5" />
           <span>
@@ -530,7 +530,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
       {/* Configurable Event Preferences */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-[#CC8468]">
             {audience === 'admin' ? 'Admin Event Triggers' : 'Your Notification Preferences'}
           </h4>
@@ -548,23 +548,26 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
             return (
               <label
                 key={item.key}
-                className={`p-3 rounded-xl border flex items-start justify-between gap-3 cursor-pointer transition-colors ${subCardBg} ${
-                  enabled ? 'border-[#CC8468]/40' : ''
+                className={`p-3.5 sm:p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-colors min-h-[60px] sm:min-h-0 ${subCardBg} ${
+                  enabled ? 'border-[#CC8468]/45' : ''
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold">{item.label}</div>
+                  <div className="text-xs font-semibold leading-snug">{item.label}</div>
                   <div className={`text-[11px] mt-0.5 leading-snug ${mutedText}`}>
                     {item.description}
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  disabled={isSaving || !status}
-                  onChange={(e) => handleTogglePreference(item.key, e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#CC8468] shrink-0 cursor-pointer"
-                />
+                <div className="relative inline-flex items-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    disabled={isSaving || !status}
+                    onChange={(e) => handleTogglePreference(item.key, e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-6 sm:w-9 sm:h-5 rounded-full bg-stone-300 dark:bg-neutral-700 peer-checked:bg-[#CC8468] peer-disabled:opacity-50 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 sm:after:w-4 sm:after:h-4 after:rounded-full after:bg-white after:shadow-xs after:transition-transform peer-checked:after:translate-x-4" />
+                </div>
               </label>
             );
           })}
@@ -573,14 +576,14 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
       {/* Registered Devices List (Supports Multiple Devices) */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5">
           <h4 className="text-xs font-bold uppercase tracking-wider text-[#CC8468]">
             {audience === 'admin'
               ? `Registered Administrator Devices (${devicesToShow.length})`
               : `Your Registered Devices (${devicesToShow.length})`}
           </h4>
           <span className={`text-[11px] ${mutedText}`}>
-            Multiple phones & computers supported
+            Multiple phones &amp; computers supported
           </span>
         </div>
 
@@ -596,7 +599,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               return (
                 <div
                   key={dev.id}
-                  className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${subCardBg}`}
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 ${subCardBg}`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     {dev.isMobile ? (
@@ -629,9 +632,9 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     type="button"
                     onClick={() => handleRemoveDevice(dev.id, dev.deviceId, audience === 'admin')}
                     title="Remove this device"
-                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+                    className="p-2.5 sm:p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
                 </div>
               );
@@ -664,31 +667,36 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-stone-200 relative"
+        className="w-full sm:max-w-2xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl border border-stone-200 relative overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs px-5 py-3.5 border-b border-stone-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[#CC8468]" />
-            <span className="font-serif font-bold text-sm text-[#2B150A]">
+        {/* Subtle drag handle bar on phone */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-white shrink-0">
+          <div className="w-10 h-1 rounded-full bg-stone-300" />
+        </div>
+
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs px-4 sm:px-5 py-3 sm:py-3.5 border-b border-stone-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-4 h-4 text-[#CC8468] shrink-0" />
+            <span className="font-serif font-bold text-sm text-[#2B150A] truncate">
               {audience === 'admin' ? 'Admin Push Notification Center' : 'Merchant Push Alerts'}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-stone-400 hover:text-[#2B150A] hover:bg-stone-100 transition-colors cursor-pointer"
+            className="p-2 sm:p-1.5 rounded-lg text-stone-500 hover:text-[#2B150A] hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
             aria-label="Close push notification settings"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5">
+        <div className="p-3.5 sm:p-5 overflow-y-auto overscroll-contain flex-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <PushNotificationPanel
             audience={audience}
             userId={userId}
