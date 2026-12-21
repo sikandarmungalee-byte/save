@@ -53,6 +53,11 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const isStandalonePWA =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as any).standalone === true);
+
   const userName = currentUser?.name || 'Master Admin';
 
   const ModuleIcon = currentModule.icon;
@@ -131,36 +136,40 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
     : [];
 
   return (
-    <nav className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200 px-3 sm:px-6 py-2.5 shadow-xs shrink-0">
+    <nav className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200 px-3 sm:px-6 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2 sm:py-2.5 shadow-xs shrink-0">
       <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-2 sm:gap-4">
         {/* Left Zone: Back-to-Dashboard + Breadcrumbs */}
         <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           {/* Back to Dashboard Button */}
           <button
             onClick={onBackToDashboard}
-            title="Return to Square Tile Home Dashboard"
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 text-[#391E0F] hover:text-[#2B150A] border border-stone-200 hover:border-[#CC8468] transition-all text-xs font-semibold shrink-0 group shadow-2xs"
+            title="Return to Home Dashboard"
+            className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 text-[#391E0F] hover:text-[#2B150A] border border-stone-200 hover:border-[#CC8468] transition-all text-xs font-semibold shrink-0 group shadow-2xs"
           >
-            <LayoutGrid className="w-3.5 h-3.5 text-[#CC8468] group-hover:scale-110 transition-transform" />
+            <LayoutGrid className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#CC8468] group-hover:scale-110 transition-transform" />
             <span className="hidden sm:inline">Home</span>
           </button>
 
           <ChevronRight className="w-3.5 h-3.5 text-[#CC8468]/40 shrink-0" />
 
           {/* Module Selector / Breadcrumb */}
-          <div className="relative shrink-0">
+          <div className="relative min-w-0">
             <button
-              onClick={() => setShowModuleSwitcher(!showModuleSwitcher)}
-              className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-stone-50 text-xs font-serif font-bold text-[#2B150A] transition-colors truncate max-w-[180px] sm:max-w-[240px]"
+              onClick={() => {
+                setShowModuleSwitcher(!showModuleSwitcher);
+                setSearchOpen(false);
+                setShowProfileMenu(false);
+              }}
+              className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-stone-50 text-xs font-serif font-bold text-[#2B150A] transition-colors max-w-[155px] sm:max-w-[240px]"
             >
               <ModuleIcon className="w-3.5 h-3.5 text-[#CC8468] shrink-0" />
-              <span className="truncate">{currentModule.title}</span>
+              <span className="truncate">{currentModule.shortTitle || currentModule.title}</span>
               <ChevronDown className="w-3 h-3 text-[#CC8468] shrink-0" />
             </button>
 
             {/* Quick Module Switcher Dropdown */}
             {showModuleSwitcher && (
-              <div className="absolute left-0 mt-2 w-72 bg-white border border-stone-200 rounded-2xl shadow-xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 max-h-96 overflow-y-auto overscroll-contain">
+              <div className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] sm:absolute sm:inset-auto sm:left-0 sm:mt-2 sm:w-72 bg-white border border-stone-200 rounded-2xl shadow-xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 max-h-[70dvh] sm:max-h-96 overflow-y-auto overscroll-contain">
                 <div className="px-3 py-2 text-[11px] font-sans uppercase font-bold text-[#391E0F] border-b border-stone-100">
                   Switch Module
                 </div>
@@ -225,16 +234,16 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
             </button>
 
             {searchOpen && (
-              <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-white border border-stone-200 rounded-2xl shadow-xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] sm:absolute sm:inset-auto sm:right-0 sm:mt-2 sm:w-80 bg-white border border-stone-200 rounded-2xl shadow-xl p-2.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                 <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#CC8468]" />
+                  <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#CC8468]" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search anything in ERP..."
                     autoFocus
-                    className="w-full bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#CC8468] rounded-xl pl-9 pr-8 py-1.5 text-xs text-[#2B150A] placeholder-stone-400 outline-none"
+                    className="w-full bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#CC8468] rounded-xl pl-9 pr-8 py-2 sm:py-1.5 text-base sm:text-xs text-[#2B150A] placeholder-stone-400 outline-none"
                   />
                   {searchQuery && (
                     <button
@@ -312,16 +321,17 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
             </button>
           )}
 
-          {/* Prominent Download App Button */}
-          <button
-            onClick={openUniversalInstallModal}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#391E0F] via-[#2B150A] to-[#1C1008] hover:from-[#4C2814] hover:to-[#381B0C] border border-[#DE9E74]/60 text-[#FFF9F0] text-xs font-bold shadow-xs transition-all hover:scale-102 active:scale-98 cursor-pointer ring-1 ring-[#DE9E74]/30"
-            title="Download & Install Savouré ERP App on Desktop / Mobile"
-          >
-            <Download className="w-3.5 h-3.5 text-[#DE9E74] animate-bounce" />
-            <span className="font-serif tracking-wide hidden sm:inline">Download App</span>
-            <span className="sm:hidden text-[11px]">App</span>
-          </button>
+          {/* Prominent Download App Button (hidden when already installed in standalone mode) */}
+          {!isStandalonePWA && (
+            <button
+              onClick={openUniversalInstallModal}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#391E0F] via-[#2B150A] to-[#1C1008] hover:from-[#4C2814] hover:to-[#381B0C] border border-[#DE9E74]/60 text-[#FFF9F0] text-xs font-bold shadow-xs transition-all cursor-pointer"
+              title="Download & Install Savouré ERP App on Desktop / Mobile"
+            >
+              <Download className="w-3.5 h-3.5 text-[#DE9E74]" />
+              <span className="font-serif tracking-wide">Download App</span>
+            </button>
+          )}
 
           {/* Admin Real Device Push Notifications Button */}
           {currentUser && currentUser.role !== 'merchant' && (
@@ -367,7 +377,7 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
 
             {/* Profile Menu */}
             {showProfileMenu && (
-              <div className="absolute right-0 mt-2 w-60 bg-white border border-stone-200 rounded-2xl shadow-xl p-1 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] sm:absolute sm:inset-auto sm:right-0 sm:mt-2 sm:w-60 bg-white border border-stone-200 rounded-2xl shadow-xl p-1 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                 <div className="px-3 py-2 border-b border-stone-100">
                   <div className="text-xs font-serif font-bold text-[#2B150A] truncate">{userName}</div>
                   <div className="text-[10px] text-stone-500 uppercase">{currentUser?.role || 'Admin'}</div>

@@ -447,7 +447,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
       {/* Security PIN Screen Lock Overlay */}
       <PinLockModal />
 

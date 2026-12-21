@@ -107,22 +107,9 @@ export const InstallAppBanner: React.FC = () => {
     }
   };
 
-  // If dismissed or already installed in standalone mode, show clean status pill
+  // When already installed and running from Home Screen / Desktop standalone mode, keep the screen clean
   if (platform.isStandalone) {
-    return (
-      <div className="bg-[#1C1613] border border-emerald-900/40 rounded-2xl px-4 py-2.5 flex items-center justify-between text-xs shadow-sm">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center font-bold">
-            ✓
-          </div>
-          <span className="font-semibold text-white">Savouré ERP Native Mode Active</span>
-          <span className="text-[#A69385] hidden sm:inline">· Running standalone with offline sync</span>
-        </div>
-        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[10px] font-bold">
-          ✔ ERP Installed
-        </span>
-      </div>
-    );
+    return null;
   }
 
   if (isDismissed) {

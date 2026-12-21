@@ -600,9 +600,9 @@ export const AdminLiveNewsFooter: React.FC<AdminLiveNewsFooterProps> = ({
     <>
       <footer
         aria-label="Admin Live News & News24 Ticker"
-        className="sticky bottom-0 z-30 no-print bg-[#1E0F07] text-[#FFF8F0] border-t border-[#3A2215] shadow-[0_-4px_20px_rgba(24,10,4,0.18)]"
+        className="md:sticky md:bottom-0 z-30 no-print bg-[#1E0F07] text-[#FFF8F0] border-t border-[#3A2215] shadow-[0_-4px_20px_rgba(24,10,4,0.18)] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-[1600px] mx-auto h-11 px-3 sm:px-5 flex items-center gap-2.5 sm:gap-3">
+        <div className="max-w-[1600px] mx-auto min-h-[44px] px-3 sm:px-5 flex items-center gap-2.5 sm:gap-3">
           {/* Left: Live News & News24 Indicator */}
           <button
             type="button"
