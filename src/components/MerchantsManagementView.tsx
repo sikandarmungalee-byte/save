@@ -298,7 +298,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
         return;
       }
       if (staffEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
-        setFormError('CEO Email and Staff Email must be different so each login stays separate.');
+        setFormError('Accounts Team Email and Staff Email must be different so each login stays separate.');
         return;
       }
       if (
@@ -306,7 +306,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
         staffUsername.trim() &&
         username.trim().toLowerCase() === staffUsername.trim().toLowerCase()
       ) {
-        setFormError('CEO Username and Staff Username must be different.');
+        setFormError('Accounts Team Username and Staff Username must be different.');
         return;
       }
     }
@@ -345,7 +345,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
         });
         setActionBanner({
           type: 'success',
-          text: `Updated ${name.trim()} (${merchantAccessLevel === 'staff' ? 'Staff · Ordering Only' : 'CEO · Full Access'}).`,
+          text: `Updated ${name.trim()} (${merchantAccessLevel === 'staff' ? 'Staff · Ordering Only' : 'Accounts Team · Full Access'}).`,
         });
       } else {
         const createdPrimary = await createUser({
@@ -422,12 +422,12 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           });
           setActionBanner({
             type: 'success',
-            text: `Created both CEO (${email.trim().toLowerCase()}) and Staff Ordering (${staffEmail.trim().toLowerCase()}) logins for ${resolvedStoreName}.`,
+            text: `Created both Accounts Team (${email.trim().toLowerCase()}) and Staff Ordering (${staffEmail.trim().toLowerCase()}) logins for ${resolvedStoreName}.`,
           });
         } else {
           setActionBanner({
             type: 'success',
-            text: `Created ${merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'CEO Full-Access'} login for ${resolvedStoreName}.`,
+            text: `Created ${merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'Accounts Team Full-Access'} login for ${resolvedStoreName}.`,
           });
         }
       }
@@ -547,7 +547,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Merchant Logins</span>
           <div className="mt-2 text-2xl font-bold font-mono text-white">{merchantUsers.length}</div>
           <span className="text-[10px] text-[#8A776B]">
-            {ceoMerchantCount} CEO full access · {staffMerchantCount} Staff ordering only
+            {ceoMerchantCount} Accounts Team full access · {staffMerchantCount} Staff ordering only
           </span>
         </div>
 
@@ -564,14 +564,14 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           <div className="mt-2 text-2xl font-bold font-mono text-emerald-400">
             {invoices.filter((i) => i.branch || i.merchantId).length}
           </div>
-          <span className="text-[10px] text-emerald-600">Visible to CEO logins only</span>
+          <span className="text-[10px] text-emerald-600">Visible to Accounts Team logins only</span>
         </div>
 
         <div className="bg-[#171311] border border-[#2C211B] rounded-xl p-5">
           <span className="text-[11px] font-serif uppercase tracking-wider text-[#A69385]">Dual Access Control</span>
           <div className="mt-2 text-xs font-bold text-emerald-400 flex items-center gap-1.5 mt-3">
             <Check className="w-4 h-4 text-emerald-400" />
-            <span>CEO &amp; Staff Separation Active</span>
+            <span>Accounts Team &amp; Staff Separation Active</span>
           </div>
           <span className="text-[10px] text-[#8A776B]">Staff restricted to ordering &amp; tracking</span>
         </div>
@@ -586,7 +586,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               <span>Registered Branch Merchants ({filteredMerchants.length})</span>
             </h2>
             <p className="text-xs text-[#A69385]">
-              Create separate CEO (Full Access) and Staff (Ordering &amp; Tracking Only) logins for every partner store.
+              Create separate Accounts Team (Full Access) and Staff (Ordering &amp; Tracking Only) logins for every partner store.
             </p>
           </div>
 
@@ -610,7 +610,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               className="px-3 py-1.5 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white outline-none focus:border-[#C98A5B]"
             >
               <option value="ALL">All Access Levels</option>
-              <option value="ceo">CEO · Full Access ({ceoMerchantCount})</option>
+              <option value="ceo">Accounts Team · Full Access ({ceoMerchantCount})</option>
               <option value="staff">Staff · Ordering Only ({staffMerchantCount})</option>
             </select>
 
@@ -684,7 +684,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                               isStaffLevel ? 'text-sky-300' : 'text-[#DE9E74]'
                             }`}
                           >
-                            {isStaffLevel ? 'Staff · Ordering & Tracking Only' : 'CEO · Full Portal Access'}
+                            {isStaffLevel ? 'Staff · Ordering & Tracking Only' : 'Accounts Team · Full Portal Access'}
                           </span>
                         </div>
                       </div>
@@ -888,10 +888,10 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                   >
                     <div className="flex items-center gap-2 font-bold text-xs">
                       <Crown className={`w-4 h-4 ${merchantAccessLevel === 'ceo' ? 'text-[#DE9E74]' : 'text-[#8A776B]'}`} />
-                      <span>CEO / Executive Login</span>
+                      <span>Accounts Team Login</span>
                     </div>
                     <p className="text-[11px] text-[#A69385] mt-1 leading-snug">
-                      Full access: ordering, live tracking, tax invoices, balances, credit notes, PODs &amp; statements.
+                      Full access: ordering, live tracking, tax invoices, payments &amp; POPs, balances, credit notes, PODs &amp; statements.
                     </p>
                   </button>
 
@@ -932,7 +932,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 <p className="text-[11px] text-[#A69385]">
                   {merchantAccessLevel === 'staff'
                     ? 'Link to the store customer account so staff orders use the store contract rates and appear under the store.'
-                    : 'Select the Customer in your directory this merchant represents. Invoices created for this customer by admin will automatically sync to their CEO portal.'}
+                    : 'Select the Customer in your directory this merchant represents. Invoices created for this customer by admin will automatically sync to their Accounts Team portal.'}
                 </p>
                 <select
                   value={selectedCustomerId}
@@ -1303,10 +1303,10 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                       : editingMerchant
                       ? 'Save Changes'
                       : merchantAccessLevel === 'ceo' && alsoCreateStaffLogin
-                      ? 'Create CEO + Staff Logins'
+                      ? 'Create Accounts Team + Staff Logins'
                       : merchantAccessLevel === 'staff'
                       ? 'Create Staff Login'
-                      : 'Create CEO Login'}
+                      : 'Create Accounts Team Login'}
                   </button>
                 </div>
               </div>
@@ -1353,7 +1353,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
               Reset Password for {targetUserForReset.name}
             </h3>
             <p className="text-xs text-[#A69385]">
-              Assign a new password for {targetUserForReset.merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'CEO Full-Access'} login ({targetUserForReset.email}).
+              Assign a new password for {targetUserForReset.merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'Accounts Team Full-Access'} login ({targetUserForReset.email}).
             </p>
 
             <form onSubmit={handleResetPassword} className="space-y-4">

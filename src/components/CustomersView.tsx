@@ -448,10 +448,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                             {linkedCeo ? (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[11px] border border-emerald-800">
                                 <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                                <span>CEO: {linkedCeo.username || linkedCeo.email}</span>
+                                <span>Accounts Team: {linkedCeo.username || linkedCeo.email}</span>
                               </span>
                             ) : (
-                              <span className="text-neutral-400 italic">No CEO login</span>
+                              <span className="text-neutral-400 italic">No Accounts Team login</span>
                             )}
                             {linkedStaff ? (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-mono text-[11px] border border-sky-800">
@@ -503,7 +503,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors cursor-pointer"
                           >
                             <Store className="w-3.5 h-3.5" />
-                            <span>Enable CEO Login</span>
+                            <span>Enable Accounts Team Login</span>
                           </button>
                         )}
                         {!linkedStaff && (

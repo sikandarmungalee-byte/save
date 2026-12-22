@@ -113,7 +113,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 Artisanal wholesale ordering made seamless.
               </h2>
               <p className="text-xs text-[#D8C7BC] leading-relaxed">
-                Sign in with your assigned credentials — CEO logins unlock full ordering, invoices, and statements, while Staff logins open ordering and live order tracking only.
+                Sign in with your assigned credentials — Accounts Team logins unlock full ordering, invoices, payments, and statements, while Staff logins open ordering and live order tracking only.
               </p>
             </div>
           </div>
@@ -125,9 +125,9 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 <Crown className="w-4 h-4 text-[#DE9E74]" />
               </div>
               <div className="text-xs">
-                <div className="font-bold text-white">CEO / Owner Access</div>
+                <div className="font-bold text-white">Accounts Team Access</div>
                 <div className="text-[11px] text-[#C5B7AC]">
-                  Everything: ordering, tracking, invoices, balances, credit notes &amp; reports.
+                  Everything: ordering, tracking, invoices, payments, balances, credit notes &amp; reports.
                 </div>
               </div>
             </div>
@@ -193,8 +193,20 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
                 Welcome back to your wholesale desk
               </h1>
               <p className="text-xs text-[#66483B] mt-1">
-                Enter your username or email and password. Your account automatically opens the right CEO or Staff workspace.
+                Enter your username or email and password. Your account automatically opens the right Accounts Team or Staff workspace.
               </p>
+            </div>
+
+            {/* Compact Test Mode Notice */}
+            <div
+              role="status"
+              className="px-3.5 py-2.5 rounded-xl bg-red-600 text-white border border-red-700 text-xs flex items-start sm:items-center gap-2 shadow-xs"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-100 mt-0.5 sm:mt-0" />
+              <span className="leading-snug">
+                <strong className="font-bold uppercase tracking-wide">Test Mode:</strong>{' '}
+                This portal is currently in test mode — any changes or orders made are null and void.
+              </span>
             </div>
 
             {/* Live Portal Access, Ordering Window, Cutoff & MOQ Notice */}

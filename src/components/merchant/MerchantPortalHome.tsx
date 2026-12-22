@@ -456,7 +456,7 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
               <span aria-hidden="true" className="text-white/30">
                 ·
               </span>
-              <span>{isStaff ? 'Staff Ordering Desk' : 'CEO Executive Portal'}</span>
+              <span>{isStaff ? 'Staff Ordering Desk' : 'Accounts Team Portal'}</span>
               <span aria-hidden="true" className="text-white/30">
                 ·
               </span>

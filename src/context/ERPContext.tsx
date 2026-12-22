@@ -1619,12 +1619,12 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void dispatchAppPushEvent({
       audience: 'admin',
       eventType: 'new_registration',
-      title: `New ${newUser.role === 'merchant' ? (resolvedMerchantAccessLevel === 'staff' ? 'Merchant Staff' : 'Merchant CEO') : 'User'} Registration`,
+      title: `New ${newUser.role === 'merchant' ? (resolvedMerchantAccessLevel === 'staff' ? 'Merchant Staff' : 'Merchant Accounts Team') : 'User'} Registration`,
       body: `${newUser.name}${newUser.merchantStoreName ? ` (${newUser.merchantStoreName})` : ''} joined as ${
         newUser.role === 'merchant'
           ? resolvedMerchantAccessLevel === 'staff'
             ? 'merchant staff (ordering only)'
-            : 'merchant CEO (full access)'
+            : 'merchant accounts team (full access)'
           : newUser.role.replace('_', ' ')
       }.`,
       url: newUser.role === 'merchant' ? '/?view=admin&module=merchants' : '/?view=admin&module=users',
