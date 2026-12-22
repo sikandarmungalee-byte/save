@@ -10,6 +10,8 @@ import {
   DeliveryNote,
   Quotation,
   Payment,
+  PaymentMethod,
+  MerchantPaymentSubmission,
   CreditNote,
   CreditNoteItem,
   CreditNoteReason,
@@ -62,6 +64,7 @@ import {
   evaluateDeliveryScheduleConstraint,
   evaluateMerchantOrderMOQ,
 } from '../utils/merchantRules';
+import { savePaymentProof } from '../utils/paymentProofStorage';
 
 // Safe API caller for local / server endpoints
 async function safeFetchJson<T = any>(
@@ -331,6 +334,7 @@ interface ERPContextType {
   deliveryNotes: DeliveryNote[];
   quotations: Quotation[];
   payments: Payment[];
+  merchantPaymentSubmissions: MerchantPaymentSubmission[];
   creditNotes: CreditNote[];
   enquiries: CustomerEnquiry[];
   leads: Lead[];
@@ -389,6 +393,39 @@ interface ERPContextType {
   // Payments
   recordPayment: (data: any) => Promise<Payment>;
   deletePayment: (id: string) => Promise<void>;
+  submitMerchantPayment: (data: {
+    invoiceId?: string;
+    invoiceNumber?: string;
+    invoiceTotalSnapshot?: number;
+    invoiceBalanceSnapshot?: number;
+    paymentType: 'FULL' | 'PARTIAL' | 'ON_ACCOUNT';
+    amount: number;
+    paymentDate: string;
+    paymentMethod: PaymentMethod;
+    referenceNumber: string;
+    notes?: string;
+    merchantId?: string;
+    merchantName?: string;
+    merchantStoreName?: string;
+    merchantEmail?: string;
+    customerId?: string;
+    customerName?: string;
+    branch?: string;
+    proof?: {
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      dataUrl: string;
+    } | null;
+  }) => Promise<MerchantPaymentSubmission>;
+  approveMerchantPaymentSubmission: (
+    submissionId: string,
+    options?: { approvedAmount?: number; reviewNotes?: string }
+  ) => Promise<{ submission: MerchantPaymentSubmission; payment: Payment }>;
+  rejectMerchantPaymentSubmission: (
+    submissionId: string,
+    reviewNotes: string
+  ) => Promise<MerchantPaymentSubmission>;
 
   // Refunds & Credit Notes (Linked across Invoices, Orders, POS, Stock & Accounting)
   createCreditNote: (data: {
@@ -699,6 +736,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [deliveryNotes, setDeliveryNotes] = useState<DeliveryNote[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [merchantPaymentSubmissions, setMerchantPaymentSubmissions] = useState<MerchantPaymentSubmission[]>([]);
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
   const [enquiries, setEnquiries] = useState<CustomerEnquiry[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -763,6 +801,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     enquiriesRef.current = enquiries;
   }, [enquiries]);
+  const merchantPaymentSubmissionsRef = useRef<MerchantPaymentSubmission[]>(merchantPaymentSubmissions);
+  useEffect(() => {
+    merchantPaymentSubmissionsRef.current = merchantPaymentSubmissions;
+  }, [merchantPaymentSubmissions]);
   const invoicesRef = useRef<Invoice[]>(invoices);
   useEffect(() => {
     invoicesRef.current = invoices;
@@ -806,6 +848,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deliveryNotes,
         quotations,
         payments,
+        merchantPaymentSubmissions,
         creditNotes,
         enquiries,
         merchantOrders,
@@ -833,7 +876,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Cache write warning:', e);
     }
-  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, creditNotes, enquiries, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, attendanceRecords, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
+  }, [users, company, merchantSettings, customers, products, categories, invoices, deliveryNotes, quotations, payments, merchantPaymentSubmissions, creditNotes, enquiries, merchantOrders, merchantReports, showcaseProducts, posTransactions, posSessions, productionLines, productionBatches, leads, communications, staff, payrollPayouts, attendanceRecords, stockPurchases, stockItemStatuses, stockMovements, journalEntries, loginLogs, liveNews]);
 
   // Helper to sanitize payload and remove all undefined values recursively for Firestore compatibility
   const sanitizeForCloud = (obj: any): any => {
@@ -952,6 +995,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (Array.isArray(cleaned.payments) && (respectEmptyArrays || cleaned.payments.length > 0)) {
       setPayments(cleaned.payments);
+    }
+    if (
+      Array.isArray(cleaned.merchantPaymentSubmissions) &&
+      (respectEmptyArrays || cleaned.merchantPaymentSubmissions.length > 0)
+    ) {
+      merchantPaymentSubmissionsRef.current = cleaned.merchantPaymentSubmissions;
+      setMerchantPaymentSubmissions(cleaned.merchantPaymentSubmissions);
     }
     if (Array.isArray(cleaned.creditNotes) && (respectEmptyArrays || cleaned.creditNotes.length > 0)) {
       creditNotesRef.current = cleaned.creditNotes;
@@ -2753,6 +2803,285 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPayments(nextPayments);
     persistToLocal({ payments: nextPayments });
     await syncToCloud({ payments: nextPayments });
+  };
+
+  // Merchant Payment & Proof of Payment (POP) Submissions
+  // IMPORTANT: Never deducts from invoice balance until an Admin explicitly accepts it.
+  const submitMerchantPayment: ERPContextType['submitMerchantPayment'] = async (data) => {
+    const cleanAmount = Math.round((Number(data.amount) || 0) * 100) / 100;
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      throw new Error('Please enter a valid payment amount greater than R0.00.');
+    }
+    if (!data.referenceNumber || !data.referenceNumber.trim()) {
+      throw new Error('Please enter your bank transfer / payment reference number.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const id = `mpop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const existingList = merchantPaymentSubmissionsRef.current || merchantPaymentSubmissions || [];
+    const submissionNumber = `POP-${new Date().getFullYear()}-${String(existingList.length + 1).padStart(4, '0')}`;
+
+    const linkedInvoice = data.invoiceId
+      ? invoicesRef.current.find((i) => i.id === data.invoiceId)
+      : undefined;
+
+    if (data.proof?.dataUrl) {
+      await savePaymentProof({
+        submissionId: id,
+        fileName: data.proof.fileName,
+        mimeType: data.proof.mimeType,
+        sizeBytes: data.proof.sizeBytes,
+        dataUrl: data.proof.dataUrl,
+        uploadedAt: nowIso,
+      });
+    }
+
+    const submission: MerchantPaymentSubmission = {
+      id,
+      submissionNumber,
+      merchantId: data.merchantId || currentUser?.id || '',
+      merchantName: data.merchantName || currentUser?.name || 'Merchant Accounts',
+      merchantStoreName:
+        data.merchantStoreName ||
+        currentUser?.merchantStoreName ||
+        currentUser?.customerName ||
+        data.customerName ||
+        'Merchant Account',
+      merchantEmail: data.merchantEmail || currentUser?.email || '',
+      customerId: data.customerId || linkedInvoice?.customerId || currentUser?.customerId || '',
+      customerName:
+        data.customerName ||
+        linkedInvoice?.customerName ||
+        currentUser?.merchantStoreName ||
+        currentUser?.name ||
+        'Merchant Partner',
+      branch: data.branch || currentUser?.branch || '',
+      invoiceId: data.invoiceId || linkedInvoice?.id || '',
+      invoiceNumber: data.invoiceNumber || linkedInvoice?.invoiceNumber || '',
+      invoiceTotalSnapshot:
+        data.invoiceTotalSnapshot ?? (linkedInvoice ? Number(linkedInvoice.grandTotal) || 0 : undefined),
+      invoiceBalanceSnapshot:
+        data.invoiceBalanceSnapshot ?? (linkedInvoice ? Number(linkedInvoice.balanceDue) || 0 : undefined),
+      paymentType: data.paymentType || 'PARTIAL',
+      amount: cleanAmount,
+      paymentDate: data.paymentDate || nowIso.split('T')[0],
+      paymentMethod: data.paymentMethod || 'Bank Transfer / EFT',
+      referenceNumber: data.referenceNumber.trim().slice(0, 80),
+      notes: (data.notes || '').trim().slice(0, 500),
+      hasProof: Boolean(data.proof?.dataUrl),
+      proofFileName: data.proof?.fileName,
+      proofMimeType: data.proof?.mimeType,
+      proofSizeBytes: data.proof?.sizeBytes,
+      status: 'PENDING',
+      submittedBy: currentUser?.name || data.merchantName || 'Merchant Accounts',
+      submittedAt: nowIso,
+    };
+
+    const nextSubmissions = [submission, ...existingList];
+    merchantPaymentSubmissionsRef.current = nextSubmissions;
+    setMerchantPaymentSubmissions(nextSubmissions);
+    persistToLocal({ merchantPaymentSubmissions: nextSubmissions });
+    await syncToCloud({ merchantPaymentSubmissions: nextSubmissions });
+
+    // Notify Admin ERP instantly to inspect POP & approve/deduct
+    void dispatchAppPushEvent({
+      audience: 'admin',
+      eventType: 'payment_received',
+      title: `POP Submitted: ${company.currency || 'R'}${cleanAmount.toFixed(2)} (${submission.paymentType === 'PARTIAL' ? 'Partial' : submission.paymentType === 'FULL' ? 'Full' : 'On Account'})`,
+      body: `${submission.merchantStoreName} submitted ${submission.submissionNumber}${submission.invoiceNumber ? ` for ${submission.invoiceNumber}` : ''}. Tap to inspect POP & approve.`,
+      url: '/?view=admin&module=payment-approvals',
+      tag: `mpop-${submission.id}`,
+    });
+
+    return submission;
+  };
+
+  const approveMerchantPaymentSubmission: ERPContextType['approveMerchantPaymentSubmission'] = async (
+    submissionId,
+    options
+  ) => {
+    if (!currentUser || currentUser.role === 'merchant') {
+      throw new Error('Only authorized Admin ERP accounts can accept merchant payments.');
+    }
+
+    const existingList = merchantPaymentSubmissionsRef.current || merchantPaymentSubmissions || [];
+    const target = existingList.find((s) => s.id === submissionId);
+    if (!target) {
+      throw new Error('Payment submission record could not be found.');
+    }
+    if (target.status !== 'PENDING') {
+      throw new Error(`This submission has already been ${target.status.toLowerCase()}.`);
+    }
+
+    const approvedAmount = Math.round(
+      (Number(options?.approvedAmount ?? target.amount) || 0) * 100
+    ) / 100;
+    if (!Number.isFinite(approvedAmount) || approvedAmount <= 0) {
+      throw new Error('Approved payment amount must be greater than R0.00.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const inv = target.invoiceId
+      ? invoicesRef.current.find((i) => i.id === target.invoiceId)
+      : target.invoiceNumber
+        ? invoicesRef.current.find((i) => i.invoiceNumber === target.invoiceNumber)
+        : undefined;
+
+    const newPay: Payment = {
+      id: 'pay_' + Date.now(),
+      paymentNumber: `PAY-${new Date().getFullYear()}-${String(payments.length + 1).padStart(4, '0')}`,
+      invoiceId: inv?.id || target.invoiceId || '',
+      invoiceNumber: inv?.invoiceNumber || target.invoiceNumber || '',
+      customerId: inv?.customerId || target.customerId || '',
+      customerName: inv?.customerName || target.customerName || target.merchantStoreName,
+      paymentDate: target.paymentDate || nowIso.split('T')[0],
+      amount: approvedAmount,
+      paymentMethod: target.paymentMethod || 'Bank Transfer / EFT',
+      referenceNumber: target.referenceNumber || target.submissionNumber,
+      notes: [
+        `Approved Merchant POP ${target.submissionNumber} (${target.paymentType})`,
+        target.notes ? `Merchant note: ${target.notes}` : '',
+        options?.reviewNotes ? `Admin note: ${options.reviewNotes.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      recordedBy: currentUser.name || 'Admin Accounts',
+      createdAt: nowIso,
+    };
+
+    // Deduct from invoice balance ONLY NOW upon Admin acceptance
+    let nextInvoices = invoicesRef.current;
+    if (inv) {
+      const newPaid = Math.round(((Number(inv.amountPaid) || 0) + approvedAmount) * 100) / 100;
+      const creditApplied = Number(inv.creditApplied) || 0;
+      const newBal = Math.max(0, Math.round((inv.grandTotal - newPaid - creditApplied) * 100) / 100);
+      let newStat = inv.status;
+      if (newBal <= 0.01) newStat = 'Paid';
+      else if (newPaid + creditApplied > 0) newStat = 'Partial';
+
+      nextInvoices = invoicesRef.current.map((i) =>
+        i.id === inv.id ? { ...i, amountPaid: newPaid, balanceDue: newBal, status: newStat } : i
+      );
+      invoicesRef.current = nextInvoices;
+      setInvoices(nextInvoices);
+    }
+
+    const updatedSubmission: MerchantPaymentSubmission = {
+      ...target,
+      status: 'APPROVED',
+      approvedAmount,
+      reviewedBy: currentUser.name || 'Admin Accounts',
+      reviewedAt: nowIso,
+      reviewNotes: (options?.reviewNotes || '').trim().slice(0, 400),
+      linkedPaymentId: newPay.id,
+      linkedPaymentNumber: newPay.paymentNumber,
+    };
+
+    const nextSubmissions = existingList.map((s) => (s.id === submissionId ? updatedSubmission : s));
+    const nextPayments = [newPay, ...payments];
+
+    merchantPaymentSubmissionsRef.current = nextSubmissions;
+    setMerchantPaymentSubmissions(nextSubmissions);
+    setPayments(nextPayments);
+
+    persistToLocal({
+      merchantPaymentSubmissions: nextSubmissions,
+      payments: nextPayments,
+      invoices: nextInvoices,
+    });
+    await syncToCloud({
+      merchantPaymentSubmissions: nextSubmissions,
+      payments: nextPayments,
+      invoices: nextInvoices,
+    });
+
+    // Notify the Merchant Accounts Team that their POP was approved & invoice credited
+    const targetIds: string[] = [];
+    const targetEmails: string[] = [];
+    if (target.merchantId) targetIds.push(target.merchantId);
+    if (target.merchantEmail) targetEmails.push(target.merchantEmail);
+    usersRef.current.forEach((u) => {
+      if (u.role !== 'merchant' || u.merchantAccessLevel === 'staff') return;
+      const sameCustomer =
+        (target.customerId && (u.customerId === target.customerId || u.id === target.customerId)) ||
+        (target.merchantStoreName &&
+          u.merchantStoreName &&
+          u.merchantStoreName.toLowerCase() === target.merchantStoreName.toLowerCase());
+      if (sameCustomer) {
+        if (!targetIds.includes(u.id)) targetIds.push(u.id);
+        if (u.email && !targetEmails.includes(u.email)) targetEmails.push(u.email);
+      }
+    });
+
+    if (targetIds.length > 0 || targetEmails.length > 0) {
+      void dispatchAppPushEvent({
+        audience: 'client',
+        eventType: 'payments',
+        title: `Payment Approved: ${company.currency || 'R'}${approvedAmount.toFixed(2)}`,
+        body: `Your submission ${target.submissionNumber}${target.invoiceNumber ? ` for ${target.invoiceNumber}` : ''} has been verified and credited (${newPay.paymentNumber}).`,
+        url: '/?view=merchant&tab=payments',
+        tag: `mpop-ok-${target.id}`,
+        targetUserIds: targetIds,
+        targetEmails,
+      });
+    }
+
+    return { submission: updatedSubmission, payment: newPay };
+  };
+
+  const rejectMerchantPaymentSubmission: ERPContextType['rejectMerchantPaymentSubmission'] = async (
+    submissionId,
+    reviewNotes
+  ) => {
+    if (!currentUser || currentUser.role === 'merchant') {
+      throw new Error('Only authorized Admin ERP accounts can review merchant payments.');
+    }
+
+    const existingList = merchantPaymentSubmissionsRef.current || merchantPaymentSubmissions || [];
+    const target = existingList.find((s) => s.id === submissionId);
+    if (!target) {
+      throw new Error('Payment submission record could not be found.');
+    }
+    if (target.status !== 'PENDING') {
+      throw new Error(`This submission has already been ${target.status.toLowerCase()}.`);
+    }
+
+    const cleanReason = (reviewNotes || '').trim().slice(0, 400);
+    if (!cleanReason) {
+      throw new Error('Please provide a brief reason so the merchant knows what to fix or re-upload.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedSubmission: MerchantPaymentSubmission = {
+      ...target,
+      status: 'REJECTED',
+      reviewedBy: currentUser.name || 'Admin Accounts',
+      reviewedAt: nowIso,
+      reviewNotes: cleanReason,
+    };
+
+    const nextSubmissions = existingList.map((s) => (s.id === submissionId ? updatedSubmission : s));
+    merchantPaymentSubmissionsRef.current = nextSubmissions;
+    setMerchantPaymentSubmissions(nextSubmissions);
+    persistToLocal({ merchantPaymentSubmissions: nextSubmissions });
+    await syncToCloud({ merchantPaymentSubmissions: nextSubmissions });
+
+    const targetIds: string[] = target.merchantId ? [target.merchantId] : [];
+    const targetEmails: string[] = target.merchantEmail ? [target.merchantEmail] : [];
+    if (targetIds.length > 0 || targetEmails.length > 0) {
+      void dispatchAppPushEvent({
+        audience: 'client',
+        eventType: 'payments',
+        title: `Payment POP Needs Attention (${target.submissionNumber})`,
+        body: `${cleanReason}. Please re-submit your proof of payment on the Payments tab.`,
+        url: '/?view=merchant&tab=payments',
+        tag: `mpop-rej-${target.id}`,
+        targetUserIds: targetIds,
+        targetEmails,
+      });
+    }
+
+    return updatedSubmission;
   };
 
   // Refunds & Credit Notes (Linked across Tax Invoices, Merchant Orders, POS, Stock & General Ledger)
@@ -5337,8 +5666,12 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateQuotation,
         convertQuotation,
         deleteQuotation,
+        merchantPaymentSubmissions,
         recordPayment,
         deletePayment,
+        submitMerchantPayment,
+        approveMerchantPaymentSubmission,
+        rejectMerchantPaymentSubmission,
         createCreditNote,
         voidCreditNote,
         deleteCreditNote,

@@ -1,0 +1,1013 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  Tag,
+  Printer,
+  FileSpreadsheet,
+  FileText,
+  Download,
+  Copy,
+  Check,
+  Search,
+  Store,
+  SlidersHorizontal,
+  CheckCircle2,
+  Edit3,
+  Sparkles,
+  Save,
+  RotateCcw,
+} from 'lucide-react';
+import { useERP } from '../context/ERPContext';
+import { Customer, Product, User } from '../types/erp';
+import {
+  PriceListBuildOptions,
+  PriceListMode,
+  buildLivePriceList,
+  buildPriceListCsv,
+  buildPriceListHtml,
+  buildPriceListWhatsAppText,
+} from '../utils/priceListBuilder';
+import {
+  countActiveSpecialRates,
+  findLinkedCustomerForMerchant,
+  sanitizeSpecialRates,
+} from '../utils/merchantPricing';
+
+interface PriceListGeneratorViewProps {
+  initialTab?: 'standard' | 'special' | 'quick-edit';
+}
+
+interface SpecialAccountOption {
+  key: string;
+  label: string;
+  branch: string;
+  user?: User;
+  customer?: Customer;
+  specialCount: number;
+  discountPercent: number;
+}
+
+export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
+  initialTab = 'standard',
+}) => {
+  const {
+    products,
+    categories,
+    users,
+    customers,
+    company,
+    merchantSettings,
+    updateProduct,
+    updateUser,
+    updateCustomer,
+  } = useERP();
+
+  const [activeTab, setActiveTab] = useState<'standard' | 'special' | 'quick-edit'>(initialTab);
+  const [selectedAccountKey, setSelectedAccountKey] = useState<string>('');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const [onlySpecialItems, setOnlySpecialItems] = useState<boolean>(false);
+  const [showStandardPriceColumn, setShowStandardPriceColumn] = useState<boolean>(true);
+  const [showMoqColumn, setShowMoqColumn] = useState<boolean>(true);
+  const [showVatColumn, setShowVatColumn] = useState<boolean>(true);
+  const [effectiveDateLabel, setEffectiveDateLabel] = useState<string>('');
+  const [customFooterNote, setCustomFooterNote] = useState<string>('');
+  const [showOptionsDrawer, setShowOptionsDrawer] = useState<boolean>(false);
+
+  const [banner, setBanner] = useState<string | null>(null);
+  const [copiedWhatsApp, setCopiedWhatsApp] = useState<boolean>(false);
+
+  // Quick Price Editor inline drafts
+  const [basePriceDrafts, setBasePriceDrafts] = useState<Record<string, string>>({});
+  const [specialRateDrafts, setSpecialRateDrafts] = useState<Record<string, string>>({});
+  const [savingRowKey, setSavingRowKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // Build unified list of Merchants & Customers (putting accounts with active special rates first!)
+  const specialAccountOptions = useMemo<SpecialAccountOption[]>(() => {
+    const map = new Map<string, SpecialAccountOption>();
+
+    // Add merchant accounts first (prefer full account over staff duplicate)
+    (users || [])
+      .filter((u) => u.role === 'merchant')
+      .forEach((u) => {
+        const linkedCust = findLinkedCustomerForMerchant(u, customers);
+        const label = (
+          u.merchantStoreName ||
+          linkedCust?.tradingName ||
+          linkedCust?.registeredName ||
+          u.name ||
+          u.username ||
+          'Merchant'
+        ).trim();
+        const key = `merchant_${label.toLowerCase()}`;
+        const existing = map.get(key);
+        const stats = countActiveSpecialRates(u, linkedCust);
+
+        if (!existing || u.merchantAccessLevel !== 'staff') {
+          map.set(key, {
+            key,
+            label,
+            branch: u.branch || linkedCust?.branches?.[0]?.branchName || '',
+            user: u,
+            customer: linkedCust || undefined,
+            specialCount: stats.customRateCount,
+            discountPercent: stats.discountPercent,
+          });
+        }
+      });
+
+    // Also include customers that don't have a merchant login yet
+    (customers || []).forEach((c) => {
+      const label = (c.tradingName || c.registeredName || '').trim();
+      if (!label) return;
+      const merchantKey = `merchant_${label.toLowerCase()}`;
+      if (map.has(merchantKey)) return;
+      const stats = countActiveSpecialRates(null, c);
+      map.set(`customer_${c.id}`, {
+        key: `customer_${c.id}`,
+        label,
+        branch: c.branches?.[0]?.branchName || '',
+        customer: c,
+        specialCount: stats.customRateCount,
+        discountPercent: stats.discountPercent,
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      const aHas = a.specialCount > 0 || a.discountPercent > 0 ? 1 : 0;
+      const bHas = b.specialCount > 0 || b.discountPercent > 0 ? 1 : 0;
+      if (aHas !== bHas) return bHas - aHas;
+      return a.label.localeCompare(b.label);
+    });
+  }, [users, customers]);
+
+  // Default to the first merchant/customer with special rates when opening Special Rates mode
+  useEffect(() => {
+    if (!selectedAccountKey && specialAccountOptions.length > 0) {
+      setSelectedAccountKey(specialAccountOptions[0].key);
+    }
+  }, [specialAccountOptions, selectedAccountKey]);
+
+  const selectedAccount = useMemo(
+    () => specialAccountOptions.find((a) => a.key === selectedAccountKey) || null,
+    [specialAccountOptions, selectedAccountKey]
+  );
+
+  const allCategoryNames = useMemo(() => {
+    const set = new Set<string>();
+    (categories || []).forEach((c) => c && set.add(c.trim()));
+    (products || []).forEach((p) => {
+      if (p.category) set.add(p.category.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [categories, products]);
+
+  const effectiveMode: PriceListMode = activeTab === 'special' ? 'special' : 'standard';
+
+  const buildOptions = useMemo<PriceListBuildOptions>(
+    () => ({
+      mode: effectiveMode,
+      products: products || [],
+      company,
+      merchantSettings,
+      selectedMerchantUser: effectiveMode === 'special' ? selectedAccount?.user || null : null,
+      selectedCustomer: effectiveMode === 'special' ? selectedAccount?.customer || null : null,
+      allCustomers: customers || [],
+      selectedCategories,
+      searchQuery,
+      onlySpecialItems: effectiveMode === 'special' ? onlySpecialItems : false,
+      showStandardPriceColumn,
+      showMoqColumn,
+      showVatColumn,
+      effectiveDateLabel,
+      customFooterNote,
+    }),
+    [
+      effectiveMode,
+      products,
+      company,
+      merchantSettings,
+      selectedAccount,
+      customers,
+      selectedCategories,
+      searchQuery,
+      onlySpecialItems,
+      showStandardPriceColumn,
+      showMoqColumn,
+      showVatColumn,
+      effectiveDateLabel,
+      customFooterNote,
+    ]
+  );
+
+  const livePriceList = useMemo(() => buildLivePriceList(buildOptions), [buildOptions]);
+
+  // Also build special-mode view for Quick Editor when an account is chosen
+  const quickEditSpecialList = useMemo(
+    () =>
+      buildLivePriceList({
+        mode: selectedAccount ? 'special' : 'standard',
+        products: products || [],
+        company,
+        merchantSettings,
+        selectedMerchantUser: selectedAccount?.user || null,
+        selectedCustomer: selectedAccount?.customer || null,
+        allCustomers: customers || [],
+        selectedCategories,
+        searchQuery,
+      }),
+    [products, company, merchantSettings, selectedAccount, customers, selectedCategories, searchQuery]
+  );
+
+  const notify = (text: string) => {
+    setBanner(text);
+    window.setTimeout(() => {
+      setBanner((prev) => (prev === text ? null : prev));
+    }, 4000);
+  };
+
+  const makeSafeFileName = (ext: string) => {
+    const slug =
+      effectiveMode === 'special' && selectedAccount
+        ? `Special-Rates-${selectedAccount.label.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+        : 'Wholesale-Price-List';
+    const dateSlug = new Date().toISOString().split('T')[0];
+    return `Savoure-${slug}-${dateSlug}.${ext}`;
+  };
+
+  const handlePrintPdf = () => {
+    try {
+      const html = buildPriceListHtml(buildOptions, 'print');
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(iframe);
+
+      const frameDoc = iframe.contentWindow?.document;
+      if (!frameDoc || !iframe.contentWindow) {
+        document.body.removeChild(iframe);
+        notify('Unable to open print frame. Use Download HTML or Download Word (.doc) instead.');
+        return;
+      }
+
+      frameDoc.open();
+      frameDoc.write(html);
+      frameDoc.close();
+
+      window.setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          notify('Print preview opened — select "Save as PDF" to export your live price list.');
+        } finally {
+          window.setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 2500);
+        }
+      }, 280);
+    } catch {
+      notify('Could not trigger print dialog. Please use Download Word (.doc) or Download Excel (.csv).');
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    const csv = buildPriceListCsv(buildOptions);
+    const blob = new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = makeSafeFileName('csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notify(`Downloaded ${makeSafeFileName('csv')} — opens directly in Excel & Google Sheets.`);
+  };
+
+  const handleDownloadWord = () => {
+    const html = buildPriceListHtml(buildOptions, 'word');
+    const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = makeSafeFileName('doc');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notify(`Downloaded ${makeSafeFileName('doc')} — ready to send via email or WhatsApp.`);
+  };
+
+  const handleDownloadHtml = () => {
+    const html = buildPriceListHtml(buildOptions, 'standalone');
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = makeSafeFileName('html');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notify(`Downloaded ${makeSafeFileName('html')} — opens cleanly on any phone with built-in Print/PDF.`);
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const txt = buildPriceListWhatsAppText(buildOptions);
+    try {
+      await navigator.clipboard.writeText(txt);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedWhatsApp(true);
+    notify('WhatsApp price list copied to clipboard — paste straight into any merchant chat.');
+    window.setTimeout(() => setCopiedWhatsApp(false), 3000);
+  };
+
+  const toggleCategory = (cat: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  };
+
+  // Live Quick Price Update handler (updates real ERP Product price & immediately refreshes all price lists!)
+  const handleSaveLiveBasePrice = async (prodId: string, sizeId: string | undefined, rowKey: string) => {
+    const raw = basePriceDrafts[rowKey];
+    if (raw === undefined || raw === '') return;
+    const nextPrice = Math.round((Number(raw) || 0) * 100) / 100;
+    if (!Number.isFinite(nextPrice) || nextPrice < 0) return;
+
+    const prod = products.find((p) => p.id === prodId);
+    if (!prod) return;
+
+    setSavingRowKey(rowKey);
+    try {
+      if (sizeId && Array.isArray(prod.sizes) && prod.sizes.length > 0) {
+        const nextSizes = prod.sizes.map((s) => (s.id === sizeId ? { ...s, price: nextPrice } : s));
+        const defaultSz = nextSizes.find((s) => s.isDefault) || nextSizes[0];
+        await updateProduct(prod.id, {
+          sizes: nextSizes,
+          unitPrice: defaultSz ? defaultSz.price : prod.unitPrice,
+        });
+      } else {
+        await updateProduct(prod.id, { unitPrice: nextPrice });
+      }
+      setBasePriceDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[rowKey];
+        return copy;
+      });
+      notify(`Updated ${prod.name} standard price to ${livePriceList.currencySymbol} ${nextPrice.toFixed(2)} — all downloadable price lists updated automatically.`);
+    } finally {
+      setSavingRowKey(null);
+    }
+  };
+
+  // Live Quick Special Rate Update handler (saves to merchant User & linked Customer so Merchant Portal + Special Price List stay 100% synced!)
+  const handleSaveSpecialRate = async (
+    prodId: string,
+    sizeId: string | undefined,
+    rowKey: string,
+    clearRate = false
+  ) => {
+    if (!selectedAccount) return;
+    const rateKey = sizeId ? `${prodId}___${sizeId}` : prodId;
+    const raw = specialRateDrafts[rowKey];
+    const parsed = clearRate ? null : Math.round((Number(raw) || 0) * 100) / 100;
+    if (!clearRate && (raw === undefined || raw === '' || !Number.isFinite(parsed!) || parsed! < 0)) {
+      return;
+    }
+
+    setSavingRowKey(`spec_${rowKey}`);
+    try {
+      const targetUser = selectedAccount.user;
+      const targetCustomer = selectedAccount.customer;
+
+      if (targetUser) {
+        const nextRates = sanitizeSpecialRates(targetUser.specialRates);
+        if (clearRate) delete nextRates[rateKey];
+        else nextRates[rateKey] = parsed!;
+        await updateUser(targetUser.id, { specialRates: nextRates });
+      }
+
+      if (targetCustomer) {
+        const nextCustRates = sanitizeSpecialRates(targetCustomer.specialRates);
+        if (clearRate) delete nextCustRates[rateKey];
+        else nextCustRates[rateKey] = parsed!;
+        await updateCustomer(targetCustomer.id, { specialRates: nextCustRates });
+      }
+
+      setSpecialRateDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[rowKey];
+        return copy;
+      });
+
+      notify(
+        clearRate
+          ? `Cleared special rate for ${selectedAccount.label} — reverted to live standard price.`
+          : `Saved special rate (${livePriceList.currencySymbol} ${parsed!.toFixed(2)}) for ${selectedAccount.label} — Special Rates Price List & Merchant Portal updated live.`
+      );
+    } finally {
+      setSavingRowKey(null);
+    }
+  };
+
+  const currency = livePriceList.currencySymbol;
+  const accountsWithSpecialCount = specialAccountOptions.filter(
+    (a) => a.specialCount > 0 || a.discountPercent > 0
+  ).length;
+
+  return (
+    <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
+      {/* Executive Header & Export Bar */}
+      <section className="bg-white border border-stone-200 rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span>Auto-Synced Live Pricing · Wholesale &amp; Special Contract Rates</span>
+            </div>
+            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1E0F07] tracking-tight">
+              Downloadable Price Lists &amp; Special Rates
+            </h1>
+            <p className="text-xs sm:text-sm text-stone-600 max-w-2xl leading-relaxed">
+              Automatically synced with your live ERP Product Catalogue and Special Merchant Rates. Whenever you update any price, every downloadable price list reflects the new rate immediately.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-stone-500 font-medium tabular-nums">
+              <span>{livePriceList.allRows.length} Priced Lines</span>
+              <span aria-hidden="true">·</span>
+              <span>{livePriceList.groups.length} Categories</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#8D5037] font-semibold">
+                {accountsWithSpecialCount} Merchant{accountsWithSpecialCount === 1 ? '' : 's'} with Special Rates
+              </span>
+            </div>
+          </div>
+
+          {/* One-Click Download Controls */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#1E0F07] hover:bg-[#331B0E] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-4 h-4 text-[#E0A282]" />
+              <span>Download PDF / Print</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#CC8468] hover:bg-[#B86F52] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Excel (.csv)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadWord}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#FBF7F1] border border-stone-300 text-[#1E0F07] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-4 h-4 text-[#8D5037]" />
+              <span>Word (.doc)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadHtml}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#FBF7F1] border border-stone-300 text-[#1E0F07] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-4 h-4 text-[#8D5037]" />
+              <span>HTML</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyWhatsApp}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#FBF7F1] border border-stone-300 text-[#1E0F07] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {copiedWhatsApp ? (
+                <Check className="w-4 h-4 text-emerald-700" />
+              ) : (
+                <Copy className="w-4 h-4 text-[#8D5037]" />
+              )}
+              <span>{copiedWhatsApp ? 'Copied' : 'Copy WhatsApp'}</span>
+            </button>
+          </div>
+        </div>
+
+        {banner && (
+          <div className="mt-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{banner}</span>
+          </div>
+        )}
+
+        {/* Mode Switcher Tabs + Customize Toggle */}
+        <div className="mt-5 pt-5 border-t border-stone-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'standard', label: 'Standard Wholesale Price List', icon: Tag },
+                { id: 'special', label: 'Special Rates Price List', icon: Sparkles },
+                { id: 'quick-edit', label: 'Live Quick Price Updater', icon: Edit3 },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#1E0F07] text-white'
+                      : 'bg-[#FBF7F1] text-[#4A2E20] hover:bg-[#F3E9DE] border border-stone-200'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#E0A282]' : 'text-[#8D5037]'}`} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowOptionsDrawer((v) => !v)}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border cursor-pointer self-start md:self-auto whitespace-nowrap ${
+              showOptionsDrawer
+                ? 'bg-[#FBF7F1] border-[#CC8468] text-[#1E0F07]'
+                : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#8D5037]" />
+            <span>Sheet Columns &amp; Footer Note</span>
+          </button>
+        </div>
+
+        {/* Special Rates Account Picker (Visible in Special Rates & Quick Edit tabs) */}
+        {(activeTab === 'special' || activeTab === 'quick-edit') && (
+          <div className="mt-4 pt-4 border-t border-stone-200 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <div className="md:col-span-6">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+                {activeTab === 'special'
+                  ? 'Select Merchant / Customer for Special Rates Price List'
+                  : 'Optional: Select Merchant to Edit Their Special Contract Rates Inline'}
+              </label>
+              <div className="relative">
+                <Store className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={selectedAccountKey}
+                  onChange={(e) => setSelectedAccountKey(e.target.value)}
+                  className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-300 text-xs font-semibold text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+                >
+                  {specialAccountOptions.length === 0 ? (
+                    <option value="">No merchant or customer accounts found yet</option>
+                  ) : (
+                    specialAccountOptions.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                        {opt.branch ? ` (${opt.branch})` : ''}
+                        {opt.specialCount > 0 || opt.discountPercent > 0
+                          ? ` — ★ ${opt.specialCount} custom rate${opt.specialCount === 1 ? '' : 's'}${opt.discountPercent > 0 ? ` · ${opt.discountPercent}% off` : ''}`
+                          : ' — Standard rates'}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {activeTab === 'special' && (
+              <>
+                <div className="md:col-span-3">
+                  <label className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
+                    <input
+                      type="checkbox"
+                      checked={onlySpecialItems}
+                      onChange={(e) => setOnlySpecialItems(e.target.checked)}
+                      className="w-4 h-4 accent-[#1E0F07] cursor-pointer"
+                    />
+                    <span>Show Special-Rate Items Only</span>
+                  </label>
+                </div>
+
+                <div className="md:col-span-3">
+                  <label className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
+                    <input
+                      type="checkbox"
+                      checked={showStandardPriceColumn}
+                      onChange={(e) => setShowStandardPriceColumn(e.target.checked)}
+                      className="w-4 h-4 accent-[#1E0F07] cursor-pointer"
+                    />
+                    <span>Show Standard Price &amp; Savings</span>
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Optional Sheet Customization Drawer */}
+        {showOptionsDrawer && (
+          <div className="mt-4 pt-4 border-t border-stone-200 grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-3">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+                Effective Date Label
+              </label>
+              <input
+                type="text"
+                value={effectiveDateLabel}
+                onChange={(e) => setEffectiveDateLabel(e.target.value)}
+                placeholder={livePriceList.effectiveDateLabel}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-stone-300 text-xs text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+              />
+            </div>
+
+            <div className="md:col-span-5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+                Custom Footer / Validity Note
+              </label>
+              <input
+                type="text"
+                value={customFooterNote}
+                onChange={(e) => setCustomFooterNote(e.target.value)}
+                placeholder="e.g. Valid for 30 days · Free refrigerated delivery on orders above R2,500"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-stone-300 text-xs text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+              />
+            </div>
+
+            <div className="md:col-span-4 flex items-end gap-2">
+              <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
+                <input
+                  type="checkbox"
+                  checked={showMoqColumn}
+                  onChange={(e) => setShowMoqColumn(e.target.checked)}
+                  className="w-4 h-4 accent-[#1E0F07]"
+                />
+                <span>MOQ Column</span>
+              </label>
+              <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
+                <input
+                  type="checkbox"
+                  checked={showVatColumn}
+                  onChange={(e) => setShowVatColumn(e.target.checked)}
+                  className="w-4 h-4 accent-[#1E0F07]"
+                />
+                <span>VAT Column</span>
+              </label>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Search & Category Filter Strip */}
+      <section className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative w-full lg:w-80">
+          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by product name, SKU, or pack spec..."
+            className="w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 text-xs text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => setSelectedCategories([])}
+            className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
+              selectedCategories.length === 0
+                ? 'bg-[#1E0F07] text-white'
+                : 'bg-[#FBF7F1] text-stone-700 border border-stone-200'
+            }`}
+          >
+            All Categories
+          </button>
+          {allCategoryNames.map((cat) => {
+            const active = selectedCategories.includes(cat);
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => toggleCategory(cat)}
+                className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[#CC8468] text-white'
+                    : 'bg-white text-stone-700 border border-stone-200 hover:bg-[#FBF7F1]'
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* TAB 3: LIVE QUICK PRICE UPDATER */}
+      {activeTab === 'quick-edit' ? (
+        <section className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
+          <div className="px-5 sm:px-6 py-4 border-b border-stone-200 bg-[#FBF7F1]">
+            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
+              Live Catalogue &amp; Contract Rate Sync
+            </div>
+            <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1E0F07] mt-0.5">
+              Quick-Edit Prices (Instantly Updates All Price Lists &amp; Merchant Portal)
+            </h2>
+            <p className="text-xs text-stone-600 mt-1">
+              Update any Standard Wholesale Price or Special Rate for{' '}
+              <strong>{selectedAccount?.label || 'a selected merchant'}</strong> below. Changes save immediately to Firestore and appear instantly on downloaded PDF, Excel, Word, and HTML price lists.
+            </p>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200 text-[10px] uppercase tracking-wider text-stone-500">
+                  <th className="py-3 px-4 font-bold">Product &amp; Pack Spec</th>
+                  <th className="py-3 px-4 font-bold">Category</th>
+                  <th className="py-3 px-4 font-bold">Standard Wholesale ({currency})</th>
+                  {selectedAccount && (
+                    <th className="py-3 px-4 font-bold">
+                      Special Rate — {selectedAccount.label} ({currency})
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {quickEditSpecialList.allRows.map((row) => {
+                  const baseDraft = basePriceDrafts[row.rowKey];
+                  const specDraft = specialRateDrafts[row.rowKey];
+                  return (
+                    <tr key={row.rowKey} className="hover:bg-[#FBF7F1]/50">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#1E0F07]">{row.productName}</div>
+                        <div className="text-[11px] text-stone-500 font-mono">
+                          {row.sku} · {row.packSpec}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-stone-600">{row.category}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={baseDraft !== undefined ? baseDraft : row.standardPrice.toFixed(2)}
+                            onChange={(e) =>
+                              setBasePriceDrafts((prev) => ({ ...prev, [row.rowKey]: e.target.value }))
+                            }
+                            className="w-28 min-h-[36px] px-2.5 py-1 rounded-lg border border-stone-300 font-mono font-bold text-[#1E0F07] tabular-nums focus:outline-hidden focus:border-[#CC8468]"
+                          />
+                          {baseDraft !== undefined && (
+                            <button
+                              type="button"
+                              disabled={savingRowKey === row.rowKey}
+                              onClick={() => handleSaveLiveBasePrice(row.productId, row.sizeId, row.rowKey)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#1E0F07] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Save className="w-3.5 h-3.5 text-[#E0A282]" />
+                              <span>Save</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+
+                      {selectedAccount && (
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder={row.standardPrice.toFixed(2)}
+                              value={
+                                specDraft !== undefined
+                                  ? specDraft
+                                  : row.isSpecialRate
+                                    ? row.effectivePrice.toFixed(2)
+                                    : ''
+                              }
+                              onChange={(e) =>
+                                setSpecialRateDrafts((prev) => ({
+                                  ...prev,
+                                  [row.rowKey]: e.target.value,
+                                }))
+                              }
+                              className={`w-28 min-h-[36px] px-2.5 py-1 rounded-lg border font-mono font-bold tabular-nums focus:outline-hidden focus:border-[#CC8468] ${
+                                row.isSpecialRate
+                                  ? 'border-amber-400 bg-amber-50/50 text-[#1E0F07]'
+                                  : 'border-stone-300 text-stone-700'
+                              }`}
+                            />
+                            {specDraft !== undefined && specDraft !== '' && (
+                              <button
+                                type="button"
+                                disabled={savingRowKey === `spec_${row.rowKey}`}
+                                onClick={() =>
+                                  handleSaveSpecialRate(row.productId, row.sizeId, row.rowKey, false)
+                                }
+                                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Save className="w-3.5 h-3.5" />
+                                <span>Set</span>
+                              </button>
+                            )}
+                            {row.isSpecialRate && row.rateSource !== 'discount_percent' && (
+                              <button
+                                type="button"
+                                title="Clear custom override"
+                                disabled={savingRowKey === `spec_${row.rowKey}`}
+                                onClick={() =>
+                                  handleSaveSpecialRate(row.productId, row.sizeId, row.rowKey, true)
+                                }
+                                className="min-h-[36px] px-2 py-1 rounded-lg bg-white border border-stone-200 hover:border-rose-300 text-stone-500 hover:text-rose-700 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        /* TAB 1 & 2: LIVE DOWNLOADABLE PRICE LIST PREVIEW */
+        <section className="space-y-5">
+          {/* Branded Preview Header */}
+          <div className="bg-[#1E0F07] text-white rounded-2xl p-6 sm:p-7 border border-[#3B2317]">
+            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E0A282]">
+              {livePriceList.companyName} · Live Price Sheet Preview
+            </div>
+            <h2 className="font-serif text-2xl sm:text-3xl font-bold mt-1.5">
+              {livePriceList.title}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#DFCFC3] mt-1">{livePriceList.subtitle}</p>
+            <div className="mt-4 pt-3.5 border-t border-white/15 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#F2DCCD] tabular-nums">
+              <span>
+                <strong className="text-[#E0A282]">Effective:</strong> {livePriceList.effectiveDateLabel}
+              </span>
+              <span>
+                <strong className="text-[#E0A282]">Items Listed:</strong> {livePriceList.allRows.length}
+              </span>
+              {effectiveMode === 'special' && (
+                <span>
+                  <strong className="text-[#E0A282]">Special Contract Items:</strong>{' '}
+                  {livePriceList.specialItemCount}
+                </span>
+              )}
+              <span>
+                <strong className="text-[#E0A282]">Dispatch:</strong> {livePriceList.supportWhatsApp}
+              </span>
+            </div>
+          </div>
+
+          {/* Grouped Category Price Tables */}
+          {livePriceList.groups.length === 0 ? (
+            <div className="bg-white border border-stone-200 rounded-2xl p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#1E0F07]">
+                No products match your current filters.
+              </p>
+              <p className="text-xs text-stone-500">
+                {onlySpecialItems
+                  ? 'This merchant has no custom rate overrides yet. Untick "Show Special-Rate Items Only" or add rates in the Live Quick Price Updater tab.'
+                  : 'Clear the search box or select All Categories to view your full live catalogue.'}
+              </p>
+            </div>
+          ) : (
+            livePriceList.groups.map((group) => (
+              <div
+                key={group.category}
+                className="bg-white border border-stone-200 rounded-2xl overflow-hidden"
+              >
+                <div className="px-5 py-3.5 border-b border-stone-200 bg-[#FBF7F1] flex items-center justify-between">
+                  <h3 className="font-serif text-base sm:text-lg font-bold text-[#1E0F07]">
+                    {group.category}
+                  </h3>
+                  <span className="font-mono text-xs font-semibold text-[#8D5037] tabular-nums">
+                    {group.rows.length} item{group.rows.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-stone-50 border-b border-stone-200 text-[10px] uppercase tracking-wider text-stone-500">
+                        <th className="py-2.5 px-4 font-bold">SKU</th>
+                        <th className="py-2.5 px-4 font-bold">Product</th>
+                        <th className="py-2.5 px-4 font-bold">Pack / Spec</th>
+                        {showMoqColumn && <th className="py-2.5 px-4 font-bold text-right">MOQ</th>}
+                        {showVatColumn && <th className="py-2.5 px-4 font-bold text-center">VAT</th>}
+                        {effectiveMode === 'special' && showStandardPriceColumn ? (
+                          <>
+                            <th className="py-2.5 px-4 font-bold text-right">Standard</th>
+                            <th className="py-2.5 px-4 font-bold text-right">Contract Rate</th>
+                            <th className="py-2.5 px-4 font-bold text-right">Savings</th>
+                          </>
+                        ) : (
+                          <th className="py-2.5 px-4 font-bold text-right">
+                            {effectiveMode === 'special' ? 'Contract Price' : 'Wholesale Price'}
+                          </th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {group.rows.map((row) => (
+                        <tr
+                          key={row.rowKey}
+                          className={
+                            row.isSpecialRate
+                              ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                              : 'hover:bg-[#FBF7F1]/50'
+                          }
+                        >
+                          <td className="py-3 px-4 font-mono text-[11px] text-stone-500 whitespace-nowrap">
+                            {row.sku}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-semibold text-[#1E0F07]">{row.productName}</span>
+                            {row.isSpecialRate && (
+                              <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-[#8D5037]">
+                                · Special Rate
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-stone-600">
+                            <div>{row.packSpec}</div>
+                            {row.dimensions && row.dimensions !== 'Standard' && (
+                              <div className="text-[10.5px] text-stone-400">{row.dimensions}</div>
+                            )}
+                          </td>
+                          {showMoqColumn && (
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-stone-600">
+                              {row.moq > 0 ? row.moq : '—'}
+                            </td>
+                          )}
+                          {showVatColumn && (
+                            <td className="py-3 px-4 text-center text-stone-600 whitespace-nowrap">
+                              {row.vatApplicable ? '15% VAT' : 'Zero-Rated'}
+                            </td>
+                          )}
+                          {effectiveMode === 'special' && showStandardPriceColumn ? (
+                            <>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums text-stone-500 whitespace-nowrap">
+                                {currency} {row.standardPrice.toFixed(2)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono font-bold text-[#1E0F07] tabular-nums whitespace-nowrap">
+                                {currency} {row.effectivePrice.toFixed(2)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                {row.savingsPerUnit > 0 ? (
+                                  <span className="font-semibold text-emerald-700">
+                                    -{currency} {row.savingsPerUnit.toFixed(2)}
+                                  </span>
+                                ) : (
+                                  <span className="text-stone-400">—</span>
+                                )}
+                              </td>
+                            </>
+                          ) : (
+                            <td className="py-3 px-4 text-right font-mono font-bold text-[#1E0F07] tabular-nums whitespace-nowrap">
+                              {currency} {row.effectivePrice.toFixed(2)}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

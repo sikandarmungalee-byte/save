@@ -49,7 +49,8 @@ import {
   Scale,
   Snowflake,
   Leaf,
-  Tag
+  Tag,
+  CreditCard
 } from 'lucide-react';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { Invoice as LuxuryInvoice } from '../invoice/Invoice';
@@ -69,6 +70,7 @@ import {
 } from '../../utils/merchantPricing';
 import { PushNotificationModal } from '../PushNotificationPanel';
 import { MerchantPortalHome } from './MerchantPortalHome';
+import { MerchantPaymentsTab } from './MerchantPaymentsTab';
 
 // Helper to map bakery product to showcase photography
 export function getProductImage(prod: Product): string {
@@ -117,6 +119,7 @@ type MerchantPortalTab =
   | 'my-orders'
   | 'reports'
   | 'invoices'
+  | 'payments'
   | 'credit-notes'
   | 'delivery-notes';
 
@@ -143,6 +146,8 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     merchantReports,
     saveMerchantReport,
     deleteMerchantReport,
+    merchantPaymentSubmissions,
+    submitMerchantPayment,
     syncStatus,
     lastSynced,
     refreshData,
@@ -197,6 +202,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   const [selectedCreditNoteForPrint, setSelectedCreditNoteForPrint] = useState<CreditNote | null>(null);
   const [creditNoteModalTab, setCreditNoteModalTab] = useState<'credit-note' | 'original-invoice' | 'updated-invoice'>('credit-note');
   const [selectedDeliveryNoteForView, setSelectedDeliveryNoteForView] = useState<DeliveryNote | null>(null);
+  const [preselectedPaymentInvoiceId, setPreselectedPaymentInvoiceId] = useState<string | null>(null);
 
   const resolveMerchantCreditNoteInvoices = (
     cn: CreditNote
@@ -1024,6 +1030,32 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   const overdueInvoicesCount = merchantInvoices.filter((i) => i.status === 'Overdue').length;
   const unsignedPodCount = merchantDeliveryNotes.filter((n) => !n.podSignature).length;
 
+  const merchantSubmissionsList = useMemo(() => {
+    const storeLower = (customerDisplayName || '').trim().toLowerCase();
+    const emailLower = (currentUser?.email || '').trim().toLowerCase();
+    const myCustomerId = linkedCustomer?.id || currentUser?.customerId || '';
+    const myInvoiceIds = new Set(merchantInvoices.map((inv) => inv.id));
+
+    return (merchantPaymentSubmissions || [])
+      .filter((sub) => {
+        if (currentUser?.id && sub.merchantId === currentUser.id) return true;
+        if (myCustomerId && sub.customerId === myCustomerId) return true;
+        if (sub.invoiceId && myInvoiceIds.has(sub.invoiceId)) return true;
+        if (emailLower && sub.merchantEmail && sub.merchantEmail.toLowerCase() === emailLower) return true;
+        if (
+          storeLower &&
+          ((sub.merchantStoreName && sub.merchantStoreName.toLowerCase() === storeLower) ||
+            (sub.customerName && sub.customerName.toLowerCase() === storeLower))
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+  }, [merchantPaymentSubmissions, currentUser, linkedCustomer, customerDisplayName, merchantInvoices]);
+
+  const pendingPaymentsCount = merchantSubmissionsList.filter((s) => s.status === 'PENDING').length;
+
   const navigateToTab = (tab: MerchantPortalTab) => {
     if (isStaffMerchant && !STAFF_ALLOWED_TABS.includes(tab)) {
       setActiveTab('home');
@@ -1063,6 +1095,12 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     navigateToTab('invoices');
   };
 
+  const handleOpenPayForInvoice = (invoiceId?: string) => {
+    if (isStaffMerchant) return;
+    setPreselectedPaymentInvoiceId(invoiceId || null);
+    navigateToTab('payments');
+  };
+
   const ALL_WORKSPACE_TABS: Array<{
     id: Exclude<MerchantPortalTab, 'home'>;
     label: string;
@@ -1074,6 +1112,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     { id: 'my-orders', label: 'My Orders', shortLabel: 'Orders', icon: Package, count: myOrdersList.length },
     { id: 'delivery-notes', label: 'Delivery Notes & POD', shortLabel: 'Deliveries', icon: Truck, count: merchantDeliveryNotes.length },
     { id: 'invoices', label: 'Tax Invoices', shortLabel: 'Invoices', icon: FileText, count: merchantInvoices.length },
+    { id: 'payments', label: 'Payments & POP', shortLabel: 'Payments', icon: CreditCard, count: pendingPaymentsCount > 0 ? pendingPaymentsCount : undefined },
     { id: 'credit-notes', label: 'Credit Notes', shortLabel: 'Credits', icon: RotateCcw, count: merchantCreditNotes.length },
     { id: 'reports', label: 'Reports & Statements', shortLabel: 'Reports', icon: BarChart3, count: merchantReports.length },
   ];
@@ -1131,6 +1170,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                   { id: 'place-order' as const, label: 'Order Desk' },
                   { id: 'my-orders' as const, label: 'My Orders' },
                   { id: 'invoices' as const, label: 'Invoices' },
+                  { id: 'payments' as const, label: 'Payments' },
                   { id: 'reports' as const, label: 'Reports' },
                 ]
             ).map((item) => {
@@ -1377,12 +1417,14 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
             deliveryNotesCount={merchantDeliveryNotes.length}
             unsignedPodCount={unsignedPodCount}
             reportsCount={merchantReports.length}
+            pendingPaymentsCount={pendingPaymentsCount}
             productCount={orderableProducts.length}
             latestPreviousOrder={latestPreviousOrder}
             onOpenOrderDesk={handleOpenOrderDeskFromHome}
             onOpenMyOrders={handleOpenMyOrdersFromHome}
             onOpenDeliveryNotes={() => navigateToTab('delivery-notes')}
             onOpenInvoices={handleOpenInvoicesFromHome}
+            onOpenPayments={() => handleOpenPayForInvoice()}
             onOpenCreditNotes={() => navigateToTab('credit-notes')}
             onOpenReports={() => navigateToTab('reports')}
             onOpenPushAlerts={() => setShowClientPushModal(true)}
@@ -2994,14 +3036,26 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedInvoiceForPrint(inv)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FBF7F1] hover:bg-[#EAD8C6] text-[#2B150A] border border-[#BD896E]/30 font-semibold text-xs cursor-pointer"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>View / Print</span>
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                              {(Number(inv.balanceDue) || 0) > 0.01 && inv.status !== 'Paid' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenPayForInvoice(inv.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#23140C] hover:bg-[#3A2215] text-white font-semibold text-xs cursor-pointer"
+                                >
+                                  <CreditCard className="w-3.5 h-3.5 text-[#E5A983]" />
+                                  <span>Pay / POP</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedInvoiceForPrint(inv)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FBF7F1] hover:bg-[#EAD8C6] text-[#2B150A] border border-[#BD896E]/30 font-semibold text-xs cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>View / Print</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -3033,6 +3087,24 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
               </div>
             )}
           </div>
+        )}
+
+        {/* ---------------------------------------------------- */}
+        {/* TAB 3A: PAYMENTS & PROOF OF PAYMENT (POP) SUBMISSION */}
+        {/* ---------------------------------------------------- */}
+        {!isStaffMerchant && activeTab === 'payments' && (
+          <MerchantPaymentsTab
+            currentUser={liveCurrentUser}
+            customerDisplayName={customerDisplayName}
+            currentBranch={currentBranch}
+            currencySymbol={currencySymbol}
+            company={company}
+            merchantInvoices={merchantInvoices}
+            submissions={merchantSubmissionsList}
+            preselectedInvoiceId={preselectedPaymentInvoiceId}
+            onClearPreselectedInvoice={() => setPreselectedPaymentInvoiceId(null)}
+            onSubmitPayment={submitMerchantPayment}
+          />
         )}
 
         {/* ---------------------------------------------------- */}

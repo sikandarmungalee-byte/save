@@ -1,0 +1,651 @@
+import {
+  CompanySettings,
+  Customer,
+  MerchantPortalSettings,
+  Product,
+  ProductSizeOption,
+  User,
+} from '../types/erp';
+import { SHOWCASE_CONTACT } from '../components/showcase/showcaseData';
+import { escapeHtml } from './merchantGuideBuilder';
+import {
+  countActiveSpecialRates,
+  findLinkedCustomerForMerchant,
+  resolveMerchantProductRate,
+} from './merchantPricing';
+
+export type PriceListMode = 'standard' | 'special';
+
+export interface PriceListLineRow {
+  rowKey: string;
+  productId: string;
+  sizeId?: string;
+  sku: string;
+  category: string;
+  productName: string;
+  packSpec: string;
+  dimensions: string;
+  moq: number;
+  vatApplicable: boolean;
+  standardPrice: number;
+  effectivePrice: number;
+  isSpecialRate: boolean;
+  rateSource: 'size_rate' | 'product_rate' | 'discount_percent' | 'standard';
+  savingsPerUnit: number;
+  discountPercentApplied: number;
+}
+
+export interface PriceListCategoryGroup {
+  category: string;
+  rows: PriceListLineRow[];
+}
+
+export interface PriceListBuildOptions {
+  mode: PriceListMode;
+  products: Product[];
+  company?: CompanySettings | null;
+  merchantSettings?: MerchantPortalSettings | null;
+  selectedMerchantUser?: User | null;
+  selectedCustomer?: Customer | null;
+  allCustomers?: Customer[];
+  selectedCategories?: string[]; // empty/undefined = all
+  searchQuery?: string;
+  onlySpecialItems?: boolean;
+  showStandardPriceColumn?: boolean;
+  showMoqColumn?: boolean;
+  showVatColumn?: boolean;
+  effectiveDateLabel?: string;
+  customFooterNote?: string;
+}
+
+export interface BuiltPriceList {
+  mode: PriceListMode;
+  title: string;
+  subtitle: string;
+  companyName: string;
+  currencySymbol: string;
+  effectiveDateLabel: string;
+  recipientName: string;
+  recipientBranch: string;
+  specialSummary: {
+    customRateCount: number;
+    discountPercent: number;
+    hasAnySpecialPricing: boolean;
+  };
+  groups: PriceListCategoryGroup[];
+  allRows: PriceListLineRow[];
+  specialItemCount: number;
+  supportWhatsApp: string;
+  supportEmail: string;
+}
+
+function getEffectiveProductSizes(prod: Product): ProductSizeOption[] {
+  if (Array.isArray(prod.sizes) && prod.sizes.length > 0) {
+    return prod.sizes;
+  }
+  return [
+    {
+      id: '',
+      name: prod.name,
+      shortName: prod.packSize || 'Standard Pack',
+      dimensions: prod.physicalSize || 'Standard',
+      packSpec: prod.packSize || 'Commercial Pack',
+      price: Number(prod.unitPrice) || 0,
+      isDefault: true,
+    },
+  ];
+}
+
+function formatSouthAfricanToday(): string {
+  try {
+    return new Intl.DateTimeFormat('en-ZA', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Africa/Johannesburg',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().split('T')[0];
+  }
+}
+
+export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceList {
+  const companyName =
+    options.company?.tradingName ||
+    options.company?.companyName ||
+    'Savouré Artisanal Bakery & Food Services';
+  const currencySymbol = options.company?.currency || 'R';
+  const supportWhatsApp = SHOWCASE_CONTACT.whatsappDisplay || options.company?.phone || '061 364 5712';
+  const supportEmail = options.company?.email || SHOWCASE_CONTACT.email || 'orders@savoure.co.za';
+
+  const linkedCustomer =
+    options.selectedCustomer ||
+    findLinkedCustomerForMerchant(options.selectedMerchantUser, options.allCustomers || []);
+
+  const specialSummary =
+    options.mode === 'special'
+      ? countActiveSpecialRates(options.selectedMerchantUser, linkedCustomer)
+      : { customRateCount: 0, discountPercent: 0, hasAnySpecialPricing: false };
+
+  const recipientName =
+    options.mode === 'special'
+      ? options.selectedMerchantUser?.merchantStoreName ||
+        linkedCustomer?.tradingName ||
+        linkedCustomer?.registeredName ||
+        options.selectedMerchantUser?.name ||
+        'Selected Commercial Partner'
+      : 'All Commercial Wholesale Partners';
+
+  const recipientBranch =
+    options.mode === 'special'
+      ? options.selectedMerchantUser?.branch || linkedCustomer?.branches?.[0]?.branchName || ''
+      : '';
+
+  const categoryFilterSet =
+    options.selectedCategories && options.selectedCategories.length > 0
+      ? new Set(options.selectedCategories.map((c) => c.toLowerCase()))
+      : null;
+  const q = (options.searchQuery || '').trim().toLowerCase();
+
+  const rows: PriceListLineRow[] = [];
+
+  (options.products || []).forEach((prod) => {
+    const category = (prod.category || 'Artisanal Bakery').trim() || 'Artisanal Bakery';
+    if (categoryFilterSet && !categoryFilterSet.has(category.toLowerCase())) {
+      return;
+    }
+
+    const sizes = getEffectiveProductSizes(prod);
+    sizes.forEach((sz, idx) => {
+      const hasRealSize = Boolean(sz.id);
+      const resolved =
+        options.mode === 'special'
+          ? resolveMerchantProductRate({
+              product: prod,
+              size: hasRealSize ? sz : null,
+              user: options.selectedMerchantUser,
+              customer: linkedCustomer,
+            })
+          : {
+              standardPrice: Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100,
+              effectivePrice: Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100,
+              isSpecialRate: false,
+              source: 'standard' as const,
+              savingsPerUnit: 0,
+              discountPercentApplied: 0,
+            };
+
+      if (options.mode === 'special' && options.onlySpecialItems && !resolved.isSpecialRate) {
+        return;
+      }
+
+      const packSpec = hasRealSize
+        ? [sz.shortName || sz.name, sz.packSpec && sz.packSpec !== sz.shortName ? sz.packSpec : '']
+            .filter(Boolean)
+            .join(' · ')
+        : prod.packSize || 'Commercial Pack';
+      const dimensions = hasRealSize ? sz.dimensions || prod.physicalSize || 'Standard' : prod.physicalSize || 'Standard';
+
+      if (q) {
+        const hay = `${prod.sku} ${prod.name} ${category} ${packSpec} ${dimensions}`.toLowerCase();
+        if (!hay.includes(q)) return;
+      }
+
+      rows.push({
+        rowKey: hasRealSize ? `${prod.id}___${sz.id}` : `${prod.id}___std_${idx}`,
+        productId: prod.id,
+        sizeId: hasRealSize ? sz.id : undefined,
+        sku: sz.badge || prod.sku || 'SKU',
+        category,
+        productName: prod.name,
+        packSpec,
+        dimensions,
+        moq: Number(prod.moq) || Number(options.merchantSettings?.globalMinLineQty) || 0,
+        vatApplicable: Boolean(prod.vatApplicable),
+        standardPrice: resolved.standardPrice,
+        effectivePrice: resolved.effectivePrice,
+        isSpecialRate: resolved.isSpecialRate,
+        rateSource: resolved.source,
+        savingsPerUnit: resolved.savingsPerUnit,
+        discountPercentApplied: resolved.discountPercentApplied,
+      });
+    });
+  });
+
+  // Group by category alphabetically while keeping product order intact
+  const groupMap = new Map<string, PriceListLineRow[]>();
+  rows.forEach((r) => {
+    const arr = groupMap.get(r.category) || [];
+    arr.push(r);
+    groupMap.set(r.category, arr);
+  });
+
+  const groups: PriceListCategoryGroup[] = Array.from(groupMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([category, catRows]) => ({ category, rows: catRows }));
+
+  const effectiveDateLabel = options.effectiveDateLabel?.trim() || formatSouthAfricanToday();
+  const specialItemCount = rows.filter((r) => r.isSpecialRate).length;
+
+  const title =
+    options.mode === 'special'
+      ? `Special Contract Price List — ${recipientName}`
+      : 'Official Wholesale Price List';
+
+  const subtitle =
+    options.mode === 'special'
+      ? specialSummary.discountPercent > 0
+        ? `Negotiated commercial contract rates (${specialSummary.customRateCount} item overrides · ${specialSummary.discountPercent}% account discount).`
+        : `Negotiated commercial contract rates (${specialItemCount} special-rate item${specialItemCount === 1 ? '' : 's'} active).`
+      : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
+
+  return {
+    mode: options.mode,
+    title,
+    subtitle,
+    companyName,
+    currencySymbol,
+    effectiveDateLabel,
+    recipientName,
+    recipientBranch,
+    specialSummary,
+    groups,
+    allRows: rows,
+    specialItemCount,
+    supportWhatsApp,
+    supportEmail,
+  };
+}
+
+export function buildPriceListCsv(options: PriceListBuildOptions): string {
+  const list = buildLivePriceList(options);
+  const isSpecial = list.mode === 'special';
+  const showStd = Boolean(options.showStandardPriceColumn ?? true);
+  const showMoq = Boolean(options.showMoqColumn ?? true);
+  const showVat = Boolean(options.showVatColumn ?? true);
+
+  const csvCell = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+  const headers: string[] = ['Category', 'SKU', 'Product Name', 'Pack / Size Spec', 'Dimensions'];
+  if (showMoq) headers.push('MOQ (Packs)');
+  if (showVat) headers.push('VAT Status');
+  if (isSpecial && showStd) {
+    headers.push(`Standard Price (${list.currencySymbol})`);
+    headers.push(`Special Contract Price (${list.currencySymbol})`);
+    headers.push(`Savings (${list.currencySymbol})`);
+    headers.push('Discount %');
+  } else if (isSpecial) {
+    headers.push(`Contract Price (${list.currencySymbol})`);
+    headers.push('Rate Type');
+  } else {
+    headers.push(`Wholesale Price (${list.currencySymbol})`);
+  }
+
+  const lines: string[] = [
+    [csvCell(list.companyName), csvCell(list.title), csvCell(`Effective: ${list.effectiveDateLabel}`)].join(','),
+    '',
+    headers.map(csvCell).join(','),
+  ];
+
+  list.allRows.forEach((row) => {
+    const cols: (string | number)[] = [
+      row.category,
+      row.sku,
+      row.productName,
+      row.packSpec,
+      row.dimensions,
+    ];
+    if (showMoq) cols.push(row.moq > 0 ? row.moq : 'Standard');
+    if (showVat) cols.push(row.vatApplicable ? '15% VAT' : 'Zero-Rated');
+    if (isSpecial && showStd) {
+      cols.push(row.standardPrice.toFixed(2));
+      cols.push(row.effectivePrice.toFixed(2));
+      cols.push(row.savingsPerUnit.toFixed(2));
+      cols.push(row.discountPercentApplied > 0 ? `${row.discountPercentApplied.toFixed(1)}%` : '0%');
+    } else if (isSpecial) {
+      cols.push(row.effectivePrice.toFixed(2));
+      cols.push(row.isSpecialRate ? 'Special Contract Rate' : 'Standard Wholesale');
+    } else {
+      cols.push(row.standardPrice.toFixed(2));
+    }
+    lines.push(cols.map(csvCell).join(','));
+  });
+
+  return lines.join('\r\n');
+}
+
+export function buildPriceListWhatsAppText(options: PriceListBuildOptions): string {
+  const list = buildLivePriceList(options);
+  const lines: string[] = [
+    `*${list.companyName}*`,
+    `*${list.title}*`,
+    `Effective: ${list.effectiveDateLabel}`,
+  ];
+
+  if (list.mode === 'special') {
+    lines.push(`Prepared for: *${list.recipientName}*${list.recipientBranch ? ` (${list.recipientBranch})` : ''}`);
+  }
+  lines.push('');
+
+  list.groups.forEach((group) => {
+    lines.push(`*${group.category.toUpperCase()}*`);
+    group.rows.forEach((row) => {
+      const priceStr = `${list.currencySymbol} ${row.effectivePrice.toFixed(2)}`;
+      const specialTag =
+        list.mode === 'special' && row.isSpecialRate
+          ? options.showStandardPriceColumn && row.savingsPerUnit > 0
+            ? ` _(Special Rate · Std ${list.currencySymbol}${row.standardPrice.toFixed(2)})_`
+            : ' _(Special Rate)_'
+          : '';
+      lines.push(`• ${row.productName} (${row.packSpec}) — *${priceStr}*${specialTag}`);
+    });
+    lines.push('');
+  });
+
+  if (options.customFooterNote?.trim()) {
+    lines.push(`_${options.customFooterNote.trim()}_`);
+    lines.push('');
+  }
+  lines.push(`Orders & Dispatch: WhatsApp ${list.supportWhatsApp} · ${list.supportEmail}`);
+  return lines.join('\n');
+}
+
+export function buildPriceListHtml(
+  options: PriceListBuildOptions,
+  mode: 'print' | 'standalone' | 'word'
+): string {
+  const list = buildLivePriceList(options);
+  const isWord = mode === 'word';
+  const isStandalone = mode === 'standalone';
+  const isSpecial = list.mode === 'special';
+  const showStd = Boolean(options.showStandardPriceColumn ?? true);
+  const showMoq = Boolean(options.showMoqColumn ?? true);
+  const showVat = Boolean(options.showVatColumn ?? true);
+
+  const tablesHtml = list.groups
+    .map((group) => {
+      const rowsHtml = group.rows
+        .map(
+          (row) => `
+          <tr class="${row.isSpecialRate ? 'row-special' : ''}">
+            <td class="mono">${escapeHtml(row.sku)}</td>
+            <td>
+              <strong>${escapeHtml(row.productName)}</strong>
+              ${row.isSpecialRate ? `<span class="special-flag">SPECIAL RATE</span>` : ''}
+            </td>
+            <td>${escapeHtml(row.packSpec)}${row.dimensions && row.dimensions !== 'Standard' ? `<div class="dim-sub">${escapeHtml(row.dimensions)}</div>` : ''}</td>
+            ${showMoq ? `<td class="num">${row.moq > 0 ? escapeHtml(row.moq) : '—'}</td>` : ''}
+            ${showVat ? `<td class="center">${row.vatApplicable ? '15% VAT' : 'Zero-Rated'}</td>` : ''}
+            ${
+              isSpecial && showStd
+                ? `<td class="num muted">${escapeHtml(list.currencySymbol)} ${row.standardPrice.toFixed(2)}</td>
+                   <td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.effectivePrice.toFixed(2)}</td>
+                   <td class="num ${row.savingsPerUnit > 0 ? 'save-green' : 'muted'}">${row.savingsPerUnit > 0 ? `-${escapeHtml(list.currencySymbol)} ${row.savingsPerUnit.toFixed(2)}` : '—'}</td>`
+                : `<td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.effectivePrice.toFixed(2)}</td>`
+            }
+          </tr>`
+        )
+        .join('');
+
+      return `
+      <section class="cat-section">
+        <h2 class="cat-heading">${escapeHtml(group.category)} <span class="cat-count">(${group.rows.length} items)</span></h2>
+        <table class="price-table">
+          <thead>
+            <tr>
+              <th style="width: 11%;">SKU</th>
+              <th style="width: 31%;">Product</th>
+              <th style="width: 20%;">Pack / Spec</th>
+              ${showMoq ? '<th class="num" style="width: 8%;">MOQ</th>' : ''}
+              ${showVat ? '<th class="center" style="width: 10%;">VAT</th>' : ''}
+              ${
+                isSpecial && showStd
+                  ? `<th class="num" style="width: 10%;">Standard</th>
+                     <th class="num" style="width: 11%;">Contract Rate</th>
+                     <th class="num" style="width: 9%;">Saving</th>`
+                  : `<th class="num" style="width: 15%;">${isSpecial ? 'Contract Price' : 'Wholesale Price'}</th>`
+              }
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </section>`;
+    })
+    .join('');
+
+  const htmlOpenTag = isWord
+    ? `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">`
+    : `<html lang="en">`;
+
+  const standaloneBar = isStandalone
+    ? `
+    <div class="no-print top-bar">
+      <div><strong>${escapeHtml(list.companyName)}</strong> · ${escapeHtml(list.title)}</div>
+      <button type="button" onclick="window.print()" class="print-btn">Print / Save PDF</button>
+    </div>`
+    : '';
+
+  return `<!DOCTYPE html>
+${htmlOpenTag}
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(list.title)} — ${escapeHtml(list.companyName)}</title>
+  <style>
+    @page { size: A4; margin: 13mm 12mm 15mm 12mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #23140C;
+      background: #FBF8F4;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .top-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: #1E0F07;
+      color: #FBF7F1;
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #CC8468;
+    }
+    .print-btn {
+      background: #CC8468;
+      color: #1E0F07;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .sheet {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #FFFFFF;
+      padding: 32px 34px 40px;
+      border-left: 1px solid #E8DDD3;
+      border-right: 1px solid #E8DDD3;
+    }
+    .hero {
+      background: #1E0F07;
+      color: #FFFFFF;
+      border-radius: 14px;
+      padding: 24px 28px;
+      border-bottom: 4px solid #CC8468;
+      margin-bottom: 18px;
+    }
+    .eyebrow {
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: #E0A282;
+      font-weight: 700;
+    }
+    .hero h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 24px;
+      margin: 6px 0 6px;
+      color: #FFFFFF;
+    }
+    .hero p {
+      margin: 0;
+      font-size: 12px;
+      color: #DFCFC3;
+    }
+    .hero-meta {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255,255,255,0.14);
+      font-size: 11px;
+      color: #F0D9C8;
+    }
+    .partner-box {
+      background: #FBF7F1;
+      border: 1px solid #E2D1C2;
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      font-size: 12px;
+    }
+    .cat-section {
+      margin-top: 20px;
+      break-inside: auto;
+    }
+    .cat-heading {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 15px;
+      color: #1E0F07;
+      margin: 0 0 8px;
+      padding-bottom: 5px;
+      border-bottom: 2px solid #1E0F07;
+      break-after: avoid;
+    }
+    .cat-count {
+      font-family: -apple-system, sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      color: #8D5037;
+    }
+    .price-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    .price-table th {
+      background: #F7EFE6;
+      color: #6B3B27;
+      text-align: left;
+      padding: 7px 8px;
+      border: 1px solid #E4D7CB;
+      font-size: 9.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .price-table td {
+      padding: 7px 8px;
+      border: 1px solid #EBE0D6;
+      vertical-align: middle;
+    }
+    .price-table tr { break-inside: avoid; }
+    .row-special td { background: #FFFBF4; }
+    .mono { font-family: monospace; color: #66483B; font-size: 10.5px; }
+    .num { text-align: right; font-family: monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .center { text-align: center; white-space: nowrap; }
+    .muted { color: #7E665A; }
+    .price-strong { font-weight: 800; color: #1E0F07; font-size: 11.5px; }
+    .save-green { color: #166534; font-weight: 700; }
+    .dim-sub { font-size: 9.5px; color: #7A6256; }
+    .special-flag {
+      display: inline-block;
+      margin-left: 6px;
+      font-size: 8.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      background: #1E0F07;
+      color: #E0A282;
+      padding: 2px 5px;
+      border-radius: 4px;
+      vertical-align: middle;
+    }
+    .footer-note {
+      margin-top: 22px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: #FBF7F1;
+      border: 1px solid #E4D7CB;
+      font-size: 11px;
+      color: #472D20;
+    }
+    .doc-footer {
+      margin-top: 20px;
+      padding-top: 12px;
+      border-top: 2px solid #1E0F07;
+      font-size: 10.5px;
+      color: #66483B;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    @media print {
+      body { background: #FFFFFF; }
+      .sheet { max-width: 100%; padding: 0; border: none; }
+      .no-print { display: none !important; }
+      .hero, .price-table th, .row-special td, .special-flag, .partner-box, .footer-note {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+<body>
+  ${standaloneBar}
+  <div class="sheet">
+    <header class="hero">
+      <div class="eyebrow">${escapeHtml(list.companyName)} · COMMERCIAL WHOLESALE DIVISION</div>
+      <h1>${escapeHtml(list.title)}</h1>
+      <p>${escapeHtml(list.subtitle)}</p>
+      <div class="hero-meta">
+        <strong>Effective Date:</strong> ${escapeHtml(list.effectiveDateLabel)} &nbsp;·&nbsp;
+        <strong>Total SKUs Listed:</strong> ${escapeHtml(list.allRows.length)} &nbsp;·&nbsp;
+        <strong>VAT No:</strong> ${escapeHtml(options.company?.vatNumber || '4920294819')} &nbsp;·&nbsp;
+        <strong>100% SANHA Halal Certified</strong>
+      </div>
+    </header>
+
+    ${
+      isSpecial
+        ? `<div class="partner-box">
+            <strong>Prepared Exclusively For:</strong> ${escapeHtml(list.recipientName)}${list.recipientBranch ? ` (${escapeHtml(list.recipientBranch)})` : ''}
+            &nbsp;·&nbsp; <strong>Special Contract Items:</strong> ${escapeHtml(list.specialItemCount)}
+            ${list.specialSummary.discountPercent > 0 ? `&nbsp;·&nbsp; <strong>Account Discount:</strong> ${escapeHtml(list.specialSummary.discountPercent)}%` : ''}
+          </div>`
+        : ''
+    }
+
+    ${tablesHtml}
+
+    <div class="footer-note">
+      <strong>Wholesale Terms &amp; Live Pricing Note:</strong>
+      ${
+        options.customFooterNote?.trim()
+          ? escapeHtml(options.customFooterNote.trim())
+          : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
+      }
+    </div>
+
+    <footer class="doc-footer">
+      <div><strong>${escapeHtml(list.companyName)}</strong> · Commercial Wholesale Price List</div>
+      <div>WhatsApp Dispatch: ${escapeHtml(list.supportWhatsApp)} · ${escapeHtml(list.supportEmail)}</div>
+    </footer>
+  </div>
+</body>
+</html>`;
+}

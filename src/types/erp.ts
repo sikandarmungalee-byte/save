@@ -22,6 +22,8 @@ export interface UserPermissions {
   pos?: boolean;
   productionLine?: boolean;
   merchantControls?: boolean;
+  paymentApprovals?: boolean;
+  priceLists?: boolean;
   enquiries?: boolean;
   reports: boolean;
   crmLeads: boolean;
@@ -349,6 +351,43 @@ export interface Payment {
   notes: string;
   recordedBy: string;
   createdAt: string;
+}
+
+export type MerchantPaymentSubmissionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface MerchantPaymentSubmission {
+  id: string;
+  submissionNumber: string;
+  merchantId: string;
+  merchantName: string;
+  merchantStoreName: string;
+  merchantEmail?: string;
+  customerId?: string;
+  customerName: string;
+  branch?: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  invoiceTotalSnapshot?: number;
+  invoiceBalanceSnapshot?: number;
+  paymentType: 'FULL' | 'PARTIAL' | 'ON_ACCOUNT';
+  amount: number;
+  approvedAmount?: number;
+  paymentDate: string;
+  paymentMethod: PaymentMethod;
+  referenceNumber: string;
+  notes?: string;
+  hasProof: boolean;
+  proofFileName?: string;
+  proofMimeType?: string;
+  proofSizeBytes?: number;
+  status: MerchantPaymentSubmissionStatus;
+  submittedBy: string;
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
+  linkedPaymentId?: string;
+  linkedPaymentNumber?: string;
 }
 
 export type CreditNoteType = 'CREDIT_NOTE' | 'REFUND';
@@ -952,6 +991,7 @@ export interface ERPDatabase {
   deliveryNotes: DeliveryNote[];
   quotations: Quotation[];
   payments: Payment[];
+  merchantPaymentSubmissions?: MerchantPaymentSubmission[];
   creditNotes?: CreditNote[];
   enquiries?: CustomerEnquiry[];
   merchantOrders?: MerchantOrder[];

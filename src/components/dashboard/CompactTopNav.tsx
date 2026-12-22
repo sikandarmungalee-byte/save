@@ -80,6 +80,12 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
         return Boolean(perms.quotations);
       case 'payments':
         return Boolean(perms.payments);
+      case 'payment-approvals':
+        return Boolean(perms.paymentApprovals ?? perms.payments ?? perms.invoices);
+      case 'price-lists':
+        return Boolean(perms.priceLists ?? perms.catalog ?? perms.merchants);
+      case 'credit-notes':
+        return Boolean(perms.creditNotes ?? perms.invoices ?? perms.payments);
       case 'customers':
         return Boolean(perms.customers);
       case 'catalog':

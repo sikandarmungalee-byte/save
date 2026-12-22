@@ -382,8 +382,8 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'complete', label: 'Complete Manual (CEO + Staff)', icon: Layers },
-                { id: 'ceo', label: 'CEO / Owner Edition', icon: Crown },
+                { id: 'complete', label: 'Complete Manual (Accounts Team + Staff)', icon: Layers },
+                { id: 'ceo', label: 'Accounts Team Edition', icon: Crown },
                 { id: 'staff', label: 'Staff Ordering Edition', icon: ShoppingBag },
               ] as const
             ).map((item) => {
@@ -450,7 +450,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
               </div>
               {selectedStore && (
                 <p className="mt-1.5 text-[11px] text-stone-500">
-                  {selectedStore.ceoUsername ? `CEO: ${selectedStore.ceoUsername}` : 'CEO username blank'}
+                  {selectedStore.ceoUsername ? `Accounts Team: ${selectedStore.ceoUsername}` : 'Accounts Team username blank'}
                   {' · '}
                   {selectedStore.staffUsername ? `Staff: ${selectedStore.staffUsername}` : 'Staff username blank'}
                 </p>
@@ -557,7 +557,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#8D5037] shrink-0" />
-                  <span className="truncate">CEO vs. Staff Access Table</span>
+                  <span className="truncate">Accounts Team vs. Staff Access</span>
                 </span>
                 <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
               </button>
@@ -645,7 +645,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
                 )}
                 {selectedStore.ceoUsername && edition !== 'staff' && (
                   <span className="font-mono">
-                    <strong className="text-[#E0A282] font-sans">CEO Login:</strong> {selectedStore.ceoUsername}
+                    <strong className="text-[#E0A282] font-sans">Accounts Team Login:</strong> {selectedStore.ceoUsername}
                   </span>
                 )}
                 {selectedStore.staffUsername && edition !== 'ceo' && (
@@ -680,7 +680,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
             </div>
           </div>
 
-          {/* CEO vs Staff Access Matrix */}
+          {/* Accounts Team vs Staff Access Matrix */}
           {showAccessMatrixSection && (
             <section className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
               <div className="px-5 sm:px-6 py-4 border-b border-stone-200 bg-[#FBF7F1]">
@@ -688,7 +688,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
                   Dual-Access Security Overview
                 </div>
                 <h3 className="font-serif text-lg sm:text-xl font-bold text-[#1E0F07] mt-0.5">
-                  CEO / Owner Login vs. Staff Ordering Login
+                  Accounts Team Login vs. Staff Ordering Login
                 </h3>
                 <p className="text-xs text-stone-600 mt-1">
                   Both roles use the exact same Merchant Login screen — the username and password automatically control which features open.
@@ -700,7 +700,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
                     <tr className="bg-stone-50 border-b border-stone-200 text-[10px] uppercase tracking-wider text-stone-500">
                       <th className="py-3 px-4 font-bold">Portal Feature</th>
                       <th className="py-3 px-4 font-bold">What It Does</th>
-                      <th className="py-3 px-4 font-bold whitespace-nowrap">CEO / Owner Login</th>
+                      <th className="py-3 px-4 font-bold whitespace-nowrap">Accounts Team Login</th>
                       <th className="py-3 px-4 font-bold whitespace-nowrap">Staff Ordering Login</th>
                     </tr>
                   </thead>
@@ -762,10 +762,10 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
                     </span>
                     <span className="text-stone-600">
                       {chapter.audience === 'ceo'
-                        ? 'CEO / Owner Login'
+                        ? 'Accounts Team Login'
                         : chapter.audience === 'staff'
                           ? 'Staff Login'
-                          : 'CEO & Staff Logins'}
+                          : 'Accounts Team & Staff Logins'}
                     </span>
                   </div>
                   <h3 className="font-serif text-xl sm:text-2xl font-bold text-[#1E0F07] mt-1">
@@ -789,7 +789,7 @@ export const MerchantUserGuideView: React.FC<MerchantUserGuideViewProps> = ({
                           <h4 className="text-base font-bold text-[#1E0F07]">{step.title}</h4>
                         </div>
                         <span className="text-[11px] font-semibold text-stone-500">
-                          {step.audience === 'ceo' ? 'CEO Login Only' : 'All Merchant Logins'}
+                          {step.audience === 'ceo' ? 'Accounts Team Login Only' : 'All Merchant Logins'}
                         </span>
                       </div>
 

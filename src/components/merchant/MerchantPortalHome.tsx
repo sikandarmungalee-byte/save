@@ -21,6 +21,7 @@ import {
   Truck,
   AlertCircle,
   CheckCircle2,
+  CreditCard,
   X,
 } from 'lucide-react';
 import type { MerchantOrder } from '../../types/erp';
@@ -76,6 +77,7 @@ export interface MerchantPortalHomeProps {
   deliveryNotesCount: number;
   unsignedPodCount: number;
   reportsCount: number;
+  pendingPaymentsCount?: number;
   productCount: number;
   latestPreviousOrder: MerchantOrder | null;
   onOpenOrderDesk: (options?: {
@@ -86,6 +88,7 @@ export interface MerchantPortalHomeProps {
   onOpenMyOrders: (filter?: 'ALL' | 'PENDING') => void;
   onOpenDeliveryNotes: () => void;
   onOpenInvoices: (filter?: 'ALL' | 'Pending' | 'Overdue') => void;
+  onOpenPayments: () => void;
   onOpenCreditNotes: () => void;
   onOpenReports: () => void;
   onOpenPushAlerts: () => void;
@@ -130,12 +133,14 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
   deliveryNotesCount,
   unsignedPodCount,
   reportsCount,
+  pendingPaymentsCount = 0,
   productCount,
   latestPreviousOrder,
   onOpenOrderDesk,
   onOpenMyOrders,
   onOpenDeliveryNotes,
   onOpenInvoices,
+  onOpenPayments,
   onOpenCreditNotes,
   onOpenReports,
   onOpenPushAlerts,
@@ -305,6 +310,20 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
           onOpenInvoices(overdueInvoicesCount > 0 ? 'Overdue' : unpaidInvoicesCount > 0 ? 'Pending' : 'ALL'),
       },
       {
+        id: 'submit-payment-pop',
+        category: 'billing',
+        categoryLabel: 'Billing & Finance',
+        title: 'Submit Payment & POP',
+        subtitle: 'Submit full or partial invoice payments with uploaded Proof of Payment for Accounts approval.',
+        metric:
+          pendingPaymentsCount > 0
+            ? `${pendingPaymentsCount} pending`
+            : 'Upload POP',
+        urgent: pendingPaymentsCount > 0,
+        icon: CreditCard,
+        onSelect: onOpenPayments,
+      },
+      {
         id: 'credit-notes',
         category: 'billing',
         categoryLabel: 'Billing & Finance',
@@ -360,11 +379,13 @@ export const MerchantPortalHome: React.FC<MerchantPortalHomeProps> = ({
     creditNotesCount,
     totalCreditedValue,
     reportsCount,
+    pendingPaymentsCount,
     currencySymbol,
     onOpenOrderDesk,
     onOpenMyOrders,
     onOpenDeliveryNotes,
     onOpenInvoices,
+    onOpenPayments,
     onOpenCreditNotes,
     onOpenReports,
     onOpenPushAlerts,

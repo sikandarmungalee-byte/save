@@ -26,6 +26,8 @@ import { POSModuleView } from './components/POSModuleView';
 import { ProductionLineModuleView } from './components/ProductionLineModuleView';
 import { MerchantControlsView } from './components/MerchantControlsView';
 import { MerchantUserGuideView } from './components/MerchantUserGuideView';
+import { MerchantPaymentApprovalsView } from './components/MerchantPaymentApprovalsView';
+import { PriceListGeneratorView } from './components/PriceListGeneratorView';
 import { CreditNotesView } from './components/CreditNotesView';
 import { EnquiriesView } from './components/EnquiriesView';
 import { AttendanceClockView } from './components/AttendanceClockView';
@@ -170,6 +172,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({
         return Boolean(perms.quotations);
       case 'payments':
         return Boolean(perms.payments);
+      case 'payment-approvals':
+        return Boolean(perms.paymentApprovals ?? perms.payments ?? perms.invoices);
+      case 'price-lists':
+        return Boolean(perms.priceLists ?? perms.catalog ?? perms.merchants);
       case 'customers':
         return Boolean(perms.customers);
       case 'catalog':
@@ -468,6 +474,22 @@ const MainLayout: React.FC<MainLayoutProps> = ({
             key={currentSubcategoryId || 'merchant-guide'}
             initialEdition={targetConfig.initialEdition || 'complete'}
             initialFocusDownload={Boolean(targetConfig.initialFocusDownload)}
+          />
+        );
+
+      case 'payment-approvals':
+        return (
+          <MerchantPaymentApprovalsView
+            key={currentSubcategoryId || 'payment-approvals'}
+            initialStatusFilter={targetConfig.initialStatusFilter || 'PENDING'}
+          />
+        );
+
+      case 'price-lists':
+        return (
+          <PriceListGeneratorView
+            key={currentSubcategoryId || 'price-lists'}
+            initialTab={targetConfig.initialTab || 'standard'}
           />
         );
 

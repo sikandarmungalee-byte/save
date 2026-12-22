@@ -106,11 +106,11 @@ export function getEditionMeta(edition: GuideEdition): {
   switch (edition) {
     case 'ceo':
       return {
-        title: 'CEO & Owner Executive Portal Handbook',
-        shortLabel: 'CEO / Owner Edition',
+        title: 'Accounts Team Executive Portal Handbook',
+        shortLabel: 'Accounts Team Edition',
         subtitle:
-          'Complete step-by-step guide covering ordering, live dispatch tracking, digital POD signing, SARS tax invoices, credit notes, financial statements, and phone push alerts.',
-        fileSlug: 'CEO-Executive-Guide',
+          'Complete step-by-step guide covering ordering, live dispatch tracking, digital POD signing, SARS tax invoices, submitting payments & proof of payment, credit notes, financial statements, and phone push alerts.',
+        fileSlug: 'Accounts-Team-Guide',
       };
     case 'staff':
       return {
@@ -123,10 +123,10 @@ export function getEditionMeta(edition: GuideEdition): {
     case 'complete':
     default:
       return {
-        title: 'Complete Merchant Portal User Manual (CEO + Staff)',
-        shortLabel: 'Complete Manual (CEO + Staff)',
+        title: 'Complete Merchant Portal User Manual (Accounts Team + Staff)',
+        shortLabel: 'Complete Manual (Accounts Team + Staff)',
         subtitle:
-          'Master step-by-step instruction manual for every screen, tab, button, and workflow in the Savouré Merchant Portal — suitable for store owners, finance teams, and ordering staff.',
+          'Master step-by-step instruction manual for every screen, tab, button, and workflow in the Savouré Merchant Portal — suitable for store owners, accounts teams, and ordering staff.',
         fileSlug: 'Complete-Merchant-Manual',
       };
   }
@@ -136,8 +136,8 @@ export const MERCHANT_ACCESS_MATRIX: GuideAccessRow[] = [
   {
     feature: 'Merchant Login Screen',
     category: 'Access',
-    whatItDoes: 'Single sign-in screen that automatically detects CEO or Staff level from your credentials.',
-    ceoAccess: 'Full CEO Executive Portal',
+    whatItDoes: 'Single sign-in screen that automatically detects Accounts Team or Staff level from your credentials.',
+    ceoAccess: 'Full Accounts Team Portal',
     staffAccess: 'Staff Ordering Desk Only',
   },
   {
@@ -166,28 +166,35 @@ export const MERCHANT_ACCESS_MATRIX: GuideAccessRow[] = [
     category: 'Dispatch',
     whatItDoes: 'Inspect driver/vehicle manifests and sign touch-screen Proof of Delivery on arrival.',
     ceoAccess: 'Full Access',
-    staffAccess: 'Hidden (CEO Only)',
+    staffAccess: 'Hidden (Accounts Team Only)',
   },
   {
     feature: 'Tax Invoices & Outstanding Balances',
     category: 'Finance',
     whatItDoes: 'View live account balance, invoice payment status, and print SARS-compliant Tax Invoices.',
     ceoAccess: 'Full Access',
-    staffAccess: 'Hidden (CEO Only)',
+    staffAccess: 'Hidden (Accounts Team Only)',
+  },
+  {
+    feature: 'Payments & Proof of Payment (POP)',
+    category: 'Finance',
+    whatItDoes: 'Submit full or partial invoice payments with uploaded Proof of Payment for Admin verification.',
+    ceoAccess: 'Full Access',
+    staffAccess: 'Hidden (Accounts Team Only)',
   },
   {
     feature: 'Credit Notes & Refunds',
     category: 'Finance',
     whatItDoes: 'View applied credits, refunds, and print Credit Note, Original Invoice & Updated Invoice.',
     ceoAccess: 'Full Access',
-    staffAccess: 'Hidden (CEO Only)',
+    staffAccess: 'Hidden (Accounts Team Only)',
   },
   {
     feature: 'Executive Reports & Monthly Statements',
     category: 'Finance',
     whatItDoes: 'Generate Weekly/Monthly/Quarterly/Annual statements, archive history, print PDF or export CSV.',
     ceoAccess: 'Full Access',
-    staffAccess: 'Hidden (CEO Only)',
+    staffAccess: 'Hidden (Accounts Team Only)',
   },
   {
     feature: 'Phone Push Notifications',
@@ -245,7 +252,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
       category: 'Onboarding & Access',
       audience: 'both',
       overview:
-        'You can sign in to your Savouré Merchant Portal 24 hours a day from your smartphone, tablet, or office computer. Both CEO / Owner accounts and Staff Ordering accounts use the exact same Merchant Login screen — your username and password automatically open the correct workspace.',
+        'You can sign in to your Savouré Merchant Portal 24 hours a day from your smartphone, tablet, or office computer. Both Accounts Team accounts and Staff Ordering accounts use the exact same Merchant Login screen — your username and password automatically open the correct workspace.',
       steps: [
         {
           stepNumber: 1,
@@ -278,7 +285,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
             'Press the dark brown "Access Merchant Portal" button to sign in.',
           ],
           whatHappens:
-            'The system instantly verifies your credentials and detects your access level automatically. CEO / Owner credentials open the full Executive Portal (Ordering, Tracking, POD, Invoices, Credit Notes & Reports). Staff credentials open the focused Staff Ordering Desk (Ordering & Live Order Tracking only).',
+            'The system instantly verifies your credentials and detects your access level automatically. Accounts Team credentials open the full Executive Portal (Ordering, Tracking, POD, Invoices, Payments & POP, Credit Notes & Reports). Staff credentials open the focused Staff Ordering Desk (Ordering & Live Order Tracking only).',
           proTip:
             'If you see an "Invalid merchant credentials" message, tap the Eye icon to check for accidental capital letters or spaces, or message Savouré Dispatch on WhatsApp to reset your password.',
         },
@@ -298,7 +305,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
         },
       ],
       quickChecklist: [
-        'One single login screen works for both CEO and Staff accounts automatically.',
+        'One single login screen works for both Accounts Team and Staff accounts automatically.',
         'Check spelling with the Eye icon if your password is rejected.',
         'Keep "Keep me signed in on this device" checked on personal phones for faster daily ordering.',
       ],
@@ -367,27 +374,27 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
     {
       id: 'chapter-3-roles',
       number: '03',
-      title: 'CEO / Owner Login vs. Staff Ordering Login',
+      title: 'Accounts Team Login vs. Staff Ordering Login',
       subtitle: 'Understanding how dual-tier merchant access protects financial privacy',
       category: 'Access Control',
       audience: 'both',
       overview:
-        'Every commercial merchant account can have two separate logins managed by Savouré Dispatch: a CEO / Owner Login with complete financial and operational control, and a Staff Ordering Login designed purely for kitchen managers, bakers, or buyers to submit orders and track deliveries without ever seeing invoices, balances, or statements.',
+        'Every commercial merchant account can have two separate logins managed by Savouré Dispatch: an Accounts Team Login with complete financial and operational control, and a Staff Ordering Login designed purely for kitchen managers, bakers, or buyers to submit orders and track deliveries without ever seeing invoices, balances, payments, or statements.',
       steps: [
         {
           stepNumber: 1,
           title: 'How the Portal Knows Which Account Signed In',
           audience: 'both',
           whereToGo: 'Merchant Login screen -> Automatic routing upon pressing "Access Merchant Portal".',
-          whatToPress: 'No toggle or switch needed — simply type your CEO username/password OR your Staff username/password and press "Access Merchant Portal".',
+          whatToPress: 'No toggle or switch needed — simply type your Accounts Team username/password OR your Staff username/password and press "Access Merchant Portal".',
           instructions: [
-            'Share the CEO / Owner username & password ONLY with the business owner, director, or finance manager.',
+            'Share the Accounts Team username & password ONLY with the business owner, director, or finance/accounts team.',
             'Share the Staff Ordering username & password with store supervisors, kitchen chefs, or buyers who place daily bakery orders.',
-            'When Staff sign in, all Tax Invoices, Outstanding Balances, Credit Notes, Digital PODs, and Executive Statements are automatically hidden — both in the menu and in push notification settings.',
-            'Every order placed by Staff still links directly to your store account so the CEO can see every order, delivery note, and invoice in real time.',
+            'When Staff sign in, all Tax Invoices, Payments & POP submissions, Outstanding Balances, Credit Notes, Digital PODs, and Executive Statements are automatically hidden — both in the menu and in push notification settings.',
+            'Every order placed by Staff still links directly to your store account so the Accounts Team can see every order, delivery note, and invoice in real time.',
           ],
           whatHappens:
-            'Your store team can order effortlessly every day while your pricing statements, account balances, and SARS tax invoices remain strictly private to leadership.',
+            'Your store team can order effortlessly every day while your pricing statements, account balances, payments, and SARS tax invoices remain strictly private to your Accounts Team.',
           proTip:
             'Need an additional Staff login or want to rotate a password when a staff member leaves? Message Savouré Dispatch on WhatsApp and we will update it within minutes.',
         },
@@ -408,10 +415,10 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
           title: 'Using the Top Navigation Bar',
           audience: 'both',
           whereToGo: 'Pinned sticky header at the very top of every screen.',
-          whatToPress: 'Click the Savouré logo to return Home, or click any top link: "Home", "Order Desk", "My Orders", "Invoices" (CEO), "Reports" (CEO), "Push Alerts", or your Profile Menu.',
+          whatToPress: 'Click the Savouré logo to return Home, or click any top link: "Home", "Order Desk", "My Orders", "Invoices" (Accounts Team), "Payments" (Accounts Team), "Reports" (Accounts Team), "Push Alerts", or your Profile Menu.',
           instructions: [
             'Top-Left — Savouré Brand Logo: Press anytime to return directly to the Executive Home Hub.',
-            'Centre Navigation Links (Desktop): Jump directly between "Home", "Order Desk", "My Orders", plus "Invoices" and "Reports" (visible on CEO logins).',
+            'Centre Navigation Links (Desktop): Jump directly between "Home", "Order Desk", "My Orders", plus "Invoices", "Payments", and "Reports" (visible on Accounts Team logins).',
             'Top-Right — "Push Alerts" Bell Button: Opens your Phone Push Notification setup panel.',
             'Top-Right — Account Profile Button: Opens the dropdown menu containing "Portal Home & Subcategories", "Refresh Account Data", "Phone Push Alerts", "Public Storefront", and "Sign Out".',
           ],
@@ -429,7 +436,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
             'Check the 4 Summary Cards just below the banner:',
             '• Active Orders — Number of orders currently being prepared or out for delivery.',
             '• Total Orders — Lifetime wholesale orders placed by your store.',
-            '• CEO Login Cards 3 & 4 — Shows "Total Invoiced & Settled" and live "Account Balance" (clicks straight into Invoices).',
+            '• Accounts Team Login Cards 3 & 4 — Shows "Total Invoiced & Settled" and live "Account Balance" (clicks straight into Invoices).',
             '• Staff Login Cards 3 & 4 — Shows "Dispatched & Delivered" count and "Wholesale Catalogue" SKU count.',
           ],
           whatHappens:
@@ -440,13 +447,13 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
           title: 'Finding Any Feature with the Subcategory Directory & Search',
           audience: 'both',
           whereToGo: 'Main Subcategory Tiles grid on the lower half of the Executive Home Hub.',
-          whatToPress: 'Type a keyword into the Search box (e.g. "frozen", "invoice", "POD", "push") OR tap a Department Tab ("All Services", "Ordering", "Orders & Dispatch", "Billing & Finance", "Account & Alerts"), then tap any tile.',
+          whatToPress: 'Type a keyword into the Search box (e.g. "frozen", "invoice", "payment", "POD", "push") OR tap a Department Tab ("All Services", "Ordering", "Orders & Dispatch", "Billing & Finance", "Account & Alerts"), then tap any tile.',
           instructions: [
             'Use the Search bar to instantly filter tiles by name or function.',
             'Or press one of the Department Tabs to view grouped tiles:',
             '• Ordering — Wholesale Order Desk (Fresh), Frozen Retail Supply (-18°C), Express Bulk Matrix, Repeat Standing Order.',
-            '• Orders & Dispatch — My Orders History, Active Bakery Queue, and (CEO) Delivery Notes & POD.',
-            '• Billing & Finance (CEO Only) — Tax Invoices, Outstanding Balances, Credit Notes & Refunds, Reports & Statements.',
+            '• Orders & Dispatch — My Orders History, Active Bakery Queue, and (Accounts Team) Delivery Notes & POD.',
+            '• Billing & Finance (Accounts Team Only) — Tax Invoices, Outstanding Balances, Submit Payment & POP, Credit Notes & Refunds, Reports & Statements.',
             '• Account & Alerts — Phone Push Alerts, Wholesale Support Desk (WhatsApp).',
             'Tap any tile to launch that exact view with the right filter already applied.',
           ],
@@ -646,7 +653,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
             '• DELIVERED — Your stock has arrived and been handed over at your premises.',
           ],
           whatHappens:
-            'Both CEO and Staff users stay completely informed from baking to arrival without needing to phone for status updates.',
+            'Both Accounts Team and Staff users stay completely informed from baking to arrival without needing to phone for status updates.',
         },
       ],
     },
@@ -654,11 +661,11 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
       id: 'chapter-8-pod',
       number: '08',
       title: 'Delivery Notes & Digital Proof of Delivery (POD)',
-      subtitle: 'Inspect incoming manifests and sign digitally on arrival (CEO / Owner Login)',
+      subtitle: 'Inspect incoming manifests and sign digitally on arrival (Accounts Team Login)',
       category: 'Dispatch & Receiving',
       audience: 'ceo',
       overview:
-        'Available on CEO / Owner logins. When Savouré dispatches your consignment, a digital Delivery Note is automatically linked to your account. You can verify the driver, vehicle registration, and exact quantities, then sign the Digital Proof of Delivery right on your phone or computer.',
+        'Available on Accounts Team logins. When Savouré dispatches your consignment, a digital Delivery Note is automatically linked to your account. You can verify the driver, vehicle registration, and exact quantities, then sign the Digital Proof of Delivery right on your phone or computer.',
       steps: [
         {
           stepNumber: 1,
@@ -696,12 +703,12 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
     {
       id: 'chapter-9-invoices-credits',
       number: '09',
-      title: 'Tax Invoices, Account Balances, Credit Notes & Refunds',
-      subtitle: 'Access SARS-compliant Tax Invoices, live balances, and linked Credit Notes (CEO / Owner Login)',
+      title: 'Tax Invoices, Payments & POP, Credit Notes & Refunds',
+      subtitle: 'Access SARS Tax Invoices, submit full or partial payments with Proof of Payment, and view Credit Notes (Accounts Team Login)',
       category: 'Billing & Finance',
       audience: 'ceo',
       overview:
-        'Available exclusively on CEO / Owner logins (completely hidden from Staff logins). View every SARS-compliant Tax Invoice, monitor paid vs. overdue balances in real time, download printable invoice PDFs for your bookkeeper, and inspect linked Credit Notes & Refunds.',
+        'Available exclusively on Accounts Team logins (completely hidden from Staff logins). View every SARS-compliant Tax Invoice, submit full or partial EFT/Cash payments with uploaded Proof of Payment (POP) for Savouré Accounts verification, and inspect linked Credit Notes & Refunds.',
       steps: [
         {
           stepNumber: 1,
@@ -733,6 +740,25 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
         },
         {
           stepNumber: 3,
+          title: 'Submit a Full or Partial Payment with Proof of Payment (POP)',
+          audience: 'ceo',
+          whereToGo: 'Top Bar -> "Payments" OR Home Hub -> "Submit Payment & POP" tile (or press "Submit Payment / POP" directly on any unpaid invoice).',
+          whatToPress: 'Select your Invoice -> Choose "Full Balance" or "Partial Payment" -> Enter Amount & Bank Reference -> Upload Proof of Payment (Photo/PDF) -> Press "Submit Payment for Approval".',
+          instructions: [
+            'Open the "Payments" tab and copy Savouré’s EFT banking details if needed.',
+            'Select the open Tax Invoice you are paying (or choose "On-Account / General Payment").',
+            'Choose either "Full Remaining Balance" or "Partial Payment" and type the exact Rand amount you transferred.',
+            'Enter the Payment Date, Payment Method (e.g. Bank Transfer / EFT), and your Bank Reference Number.',
+            'Tap "Upload Proof of Payment (JPG, PNG, or PDF)" and attach your bank confirmation PDF or phone screenshot.',
+            'Press "Submit Payment for Approval".',
+          ],
+          whatHappens:
+            'Your payment submission is logged immediately as PENDING APPROVAL and Savouré’s Admin Accounts team receives an instant notification. Your invoice balance is NOT deducted until Savouré Accounts verifies your Proof of Payment and accepts it — once accepted, the balance updates automatically and you receive a confirmation alert.',
+          proTip:
+            'You can track every submitted payment under "My Payment Submissions" (Pending Approval, Approved & Credited, or Declined with notes) and view your uploaded POP anytime.',
+        },
+        {
+          stepNumber: 4,
           title: 'Inspect & Print Credit Notes, Original Invoices & Updated Invoices',
           audience: 'ceo',
           whereToGo: 'Home Hub -> "Billing & Finance" -> "Credit Notes & Refunds" tile.',
@@ -755,11 +781,11 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
       id: 'chapter-10-reports',
       number: '10',
       title: 'Executive Reports & Monthly Procurement Statements',
-      subtitle: 'Generate, archive, print PDF, and export CSV statements for accounting (CEO / Owner Login)',
+      subtitle: 'Generate, archive, print PDF, and export CSV statements for accounting (Accounts Team Login)',
       category: 'Finance & Analytics',
       audience: 'ceo',
       overview:
-        'Available exclusively on CEO / Owner logins. Build audited procurement and account statements for any timeframe (Weekly, Monthly, 3 Months, 6 Months, Yearly, or Custom Date Range), save them to your permanent Past Reports Archive, print executive PDFs, or download CSV spreadsheets.',
+        'Available exclusively on Accounts Team logins. Build audited procurement and account statements for any timeframe (Weekly, Monthly, 3 Months, 6 Months, Yearly, or Custom Date Range), save them to your permanent Past Reports Archive, print executive PDFs, or download CSV spreadsheets.',
       steps: [
         {
           stepNumber: 1,
@@ -814,7 +840,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
       category: 'Phone Alerts',
       audience: 'both',
       overview:
-        'Turn on Push Notifications once per phone or laptop so Savouré automatically alerts you on your lock screen the instant your order is Accepted, Prepared, Dispatched, or Delivered — plus (for CEO logins) whenever a new Tax Invoice, Credit Note, or Payment Confirmation is issued.',
+        'Turn on Push Notifications once per phone or laptop so Savouré automatically alerts you on your lock screen the instant your order is Accepted, Prepared, Dispatched, or Delivered — plus (for Accounts Team logins) whenever a new Tax Invoice, Credit Note, or Payment Approval is issued.',
       steps: [
         {
           stepNumber: 1,
@@ -855,8 +881,8 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
           whatToPress: 'Toggle your preferred Alert Categories ON/OFF -> Press "Send Test Push" -> Then press "10s Close-App Test" and immediately lock your phone.',
           instructions: [
             'Choose your preferred alert toggles:',
-            '• All Users (CEO & Staff): "Order Updates" (Accepted, Preparing, Dispatched, Delivered) and "Messages & Updates".',
-            '• CEO / Owner Logins Only: "New Invoices", "Credit Notes & Refunds", and "Payment Confirmations".',
+            '• All Users (Accounts Team & Staff): "Order Updates" (Accepted, Preparing, Dispatched, Delivered) and "Messages & Updates".',
+            '• Accounts Team Logins Only: "New Invoices", "Credit Notes & Refunds", and "Payment Confirmations".',
             'Press "Send Test Push" to confirm an immediate test alert arrives.',
             'Press "10s Close-App Test", then IMMEDIATELY swipe/close the app and lock your phone screen. Wait 10 seconds to verify the alert rings through on your locked screen while the app is closed.',
           ],
@@ -884,7 +910,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
           whereToGo: 'Top-right Account Profile Menu.',
           whatToPress: 'Press your Profile Button -> Press "Refresh Account Data".',
           instructions: [
-            'If you just had a new special price loaded, a payment allocated, or an order updated while your portal was open, tap your Profile Menu in the top-right corner.',
+            'If you just had a new special price loaded, a payment approved, or an order updated while your portal was open, tap your Profile Menu in the top-right corner.',
             'Press "Refresh Account Data" to pull the latest live records from Savouré ERP immediately.',
           ],
           whatHappens:
@@ -916,15 +942,21 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
 
   const allFaqs: GuideFaqItem[] = [
     {
-      question: 'Why did my login open only Ordering & Tracking without Invoices or Reports?',
+      question: 'Why did my login open only Ordering & Tracking without Invoices, Payments or Reports?',
       answer:
-        'You signed in with a Staff Ordering Login. Staff logins are intentionally restricted to Ordering and Order Tracking to protect business financial privacy. Sign out via the top-right Profile Menu and sign in with your CEO / Owner credentials to access Tax Invoices, PODs, Credit Notes, and Reports.',
+        'You signed in with a Staff Ordering Login. Staff logins are intentionally restricted to Ordering and Order Tracking to protect business financial privacy. Sign out via the top-right Profile Menu and sign in with your Accounts Team credentials to access Tax Invoices, Payments & POP, PODs, Credit Notes, and Reports.',
       audience: 'both',
+    },
+    {
+      question: 'Why did my invoice balance not decrease right after I uploaded Proof of Payment?',
+      answer:
+        'For accurate financial reconciliation, all merchant payment submissions (full or partial) remain in "Pending Approval" status until Savouré Accounts verifies your Proof of Payment against bank receipt and accepts it. Once accepted, your invoice balance deducts automatically and you receive a confirmation notification.',
+      audience: 'ceo',
     },
     {
       question: 'Can I still log in to check orders or print invoices if the daily ordering window is closed?',
       answer:
-        'Yes! Portal sign-in stays open 24/7. Even if the daily order submission window is temporarily closed, you can still sign in anytime to track deliveries, view past orders, and (for CEO logins) download Tax Invoices and Reports.',
+        'Yes! Portal sign-in stays open 24/7. Even if the daily order submission window is temporarily closed, you can still sign in anytime to track deliveries, view past orders, and (for Accounts Team logins) download Tax Invoices, submit payments, and generate Reports.',
       audience: 'both',
     },
     {
@@ -946,7 +978,7 @@ export function buildMerchantGuideData(options: MerchantGuideOptions): BuiltMerc
     {
       question: 'How do I get a PDF copy of an invoice or credit note for my accountant?',
       answer:
-        'Sign in with your CEO / Owner login, open "Invoices" or "Credit Notes & Refunds", press "View / Print", and press "Print / Save PDF". In your print dialog, select "Save as PDF". For monthly summaries, open "Reports", generate your Monthly statement, and press "Print / PDF" or "CSV".',
+        'Sign in with your Accounts Team login, open "Invoices" or "Credit Notes & Refunds", press "View / Print", and press "Print / Save PDF". In your print dialog, select "Save as PDF". For monthly summaries, open "Reports", generate your Monthly statement, and press "Print / PDF" or "CSV".',
       audience: 'ceo',
     },
     {
@@ -1021,7 +1053,7 @@ export function buildWhatsAppWelcomeText(options: MerchantGuideOptions): string 
   ];
 
   if (options.ceoUsername && options.edition !== 'staff') {
-    lines.push(`*CEO / Owner Username:* ${options.ceoUsername}`);
+    lines.push(`*Accounts Team Username:* ${options.ceoUsername}`);
   }
   if (options.staffUsername && options.edition !== 'ceo') {
     lines.push(`*Staff Ordering Username:* ${options.staffUsername}`);
@@ -1053,9 +1085,9 @@ export function buildMerchantGuideHtml(
   const isWord = mode === 'word';
   const isStandalone = mode === 'standalone';
   const audienceBadgeLabel = (audience: GuideAudience) => {
-    if (audience === 'ceo') return 'CEO / OWNER LOGIN';
+    if (audience === 'ceo') return 'ACCOUNTS TEAM LOGIN';
     if (audience === 'staff') return 'STAFF LOGIN';
-    return 'CEO & STAFF';
+    return 'ACCOUNTS TEAM & STAFF';
   };
 
   const showAccessMatrix = options.edition === 'complete' || options.edition === 'ceo';
@@ -1077,14 +1109,14 @@ export function buildMerchantGuideHtml(
     ? `
     <section class="section-block" id="access-matrix">
       <div class="chapter-kicker">ROLE PERMISSIONS COMPARISON</div>
-      <h2 class="section-heading">CEO / Owner Login vs. Staff Ordering Login</h2>
+      <h2 class="section-heading">Accounts Team Login vs. Staff Ordering Login</h2>
       <p class="section-lead">Both accounts sign in on the exact same Merchant Login screen. Your username and password automatically determine which workspace opens:</p>
       <table class="data-table">
         <thead>
           <tr>
             <th style="width: 24%;">Portal Feature</th>
             <th style="width: 34%;">What It Does</th>
-            <th style="width: 21%;">CEO / Owner Login</th>
+            <th style="width: 21%;">Accounts Team Login</th>
             <th style="width: 21%;">Staff Ordering Login</th>
           </tr>
         </thead>
@@ -1179,7 +1211,7 @@ export function buildMerchantGuideHtml(
       <div class="chapter-banner">
         <div class="chapter-kicker">QUICK ANSWERS &amp; TROUBLESHOOTING</div>
         <h2 class="chapter-title">Frequently Asked Merchant Questions</h2>
-        <p class="chapter-subtitle">Fast fixes for login, ordering cutoffs, MOQ notices, PDF invoices, and iPhone push alerts</p>
+        <p class="chapter-subtitle">Fast fixes for login, ordering cutoffs, MOQ notices, PDF invoices, payments &amp; POP, and iPhone push alerts</p>
       </div>
       ${guide.faqs
         .map(
@@ -1209,7 +1241,7 @@ export function buildMerchantGuideHtml(
         ${
           options.edition !== 'staff'
             ? `<tr>
-                <td class="meta-label">CEO / OWNER LOGIN</td>
+                <td class="meta-label">ACCOUNTS TEAM LOGIN</td>
                 <td class="meta-val">Username: <strong>${escapeHtml(options.ceoUsername || '__________________________')}</strong> &nbsp;|&nbsp; Password: <em>[Provided separately via WhatsApp/Dispatch]</em></td>
               </tr>`
             : ''

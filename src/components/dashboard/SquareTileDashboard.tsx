@@ -40,6 +40,8 @@ const MODULE_CATEGORY_MAP: Record<string, Exclude<CategoryFilterId, 'all'>> = {
   'invoice-studio': 'sales',
   quotations: 'sales',
   payments: 'sales',
+  'payment-approvals': 'sales',
+  'price-lists': 'sales',
   'credit-notes': 'sales',
   customers: 'sales',
   crm: 'sales',
@@ -136,6 +138,9 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   // Compute live operational counts for the top summary strip
   const operationalMetrics = useMemo(() => {
     const pendingOrders = (erp.merchantOrders || []).filter((o: any) => o.status === 'PENDING').length;
+    const pendingPaymentApprovals = (erp.merchantPaymentSubmissions || []).filter(
+      (s) => s.status === 'PENDING'
+    ).length;
     const overdueInvoices = erp.invoices.filter((i) => i.status === 'Overdue').length;
     const unpaidInvoices = erp.invoices.filter((i) => i.balanceDue > 0).length;
     const totalBalanceDue = erp.invoices.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
@@ -146,13 +151,20 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
 
     return {
       pendingOrders,
+      pendingPaymentApprovals,
       overdueInvoices,
       unpaidInvoices,
       totalBalanceDue,
       newEnquiries,
       outOfStockCount,
     };
-  }, [erp.merchantOrders, erp.invoices, erp.enquiries, erp.stockItemStatuses]);
+  }, [
+    erp.merchantOrders,
+    erp.merchantPaymentSubmissions,
+    erp.invoices,
+    erp.enquiries,
+    erp.stockItemStatuses,
+  ]);
 
   // Compute live actionable notifications
   const notificationsList = useMemo(() => {
@@ -164,6 +176,17 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       moduleId: string;
       subId?: string;
     }[] = [];
+
+    if (operationalMetrics.pendingPaymentApprovals > 0) {
+      list.push({
+        id: 'pending-pop-approvals',
+        title: `${operationalMetrics.pendingPaymentApprovals} Merchant POP${operationalMetrics.pendingPaymentApprovals === 1 ? '' : 's'} Awaiting Approval`,
+        desc: 'Review Proof of Payment before deducting from invoice balances.',
+        type: 'warning',
+        moduleId: 'payment-approvals',
+        subId: 'pending-approvals',
+      });
+    }
 
     if (operationalMetrics.pendingOrders > 0) {
       list.push({
@@ -271,6 +294,10 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         return Boolean(perms.quotations);
       case 'payments':
         return Boolean(perms.payments);
+      case 'payment-approvals':
+        return Boolean(perms.paymentApprovals ?? perms.payments ?? perms.invoices);
+      case 'price-lists':
+        return Boolean(perms.priceLists ?? perms.catalog ?? perms.merchants);
       case 'customers':
         return Boolean(perms.customers);
       case 'catalog':

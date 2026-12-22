@@ -85,7 +85,8 @@ import {
   MerchantPortalSettings,
   CreditNote,
   CustomerEnquiry,
-  AttendanceRecord
+  AttendanceRecord,
+  MerchantPaymentSubmission
 } from '../../types/erp';
 import { checkMerchantPortalAccess } from '../../utils/merchantRules';
 
@@ -113,6 +114,7 @@ export interface ERPContextState {
   users: User[];
   company: CompanySettings;
   merchantOrders?: MerchantOrder[];
+  merchantPaymentSubmissions?: MerchantPaymentSubmission[];
   showcaseProducts?: any[];
   merchantSettings?: MerchantPortalSettings;
 }
@@ -1922,7 +1924,7 @@ export const ERP_MODULES: ERPModule[] = [
     subcategories: [
       {
         id: 'complete-manual',
-        title: 'Complete Manual (CEO + Staff)',
+        title: 'Complete Manual (Accounts Team + Staff)',
         subtitle: 'Full 12-chapter master guide covering every single screen, tab, and button',
         icon: BookOpen,
         actionType: 'view',
@@ -1930,12 +1932,12 @@ export const ERP_MODULES: ERPModule[] = [
         targetConfig: { initialEdition: 'complete' }
       },
       {
-        id: 'ceo-edition',
-        title: 'CEO / Owner Executive Edition',
-        subtitle: 'Tailored guide for store owners & finance managers (ordering + billing + reports)',
+        id: 'accounts-edition',
+        title: 'Accounts Team Edition',
+        subtitle: 'Tailored guide for store accounts teams & finance managers (ordering, billing, payments & reports)',
         icon: ShieldCheck,
         actionType: 'view',
-        badge: () => 'CEO',
+        badge: () => 'Accounts',
         targetConfig: { initialEdition: 'ceo' }
       },
       {
@@ -1955,6 +1957,108 @@ export const ERP_MODULES: ERPModule[] = [
         actionType: 'view',
         badge: () => 'Send',
         targetConfig: { initialEdition: 'complete', initialFocusDownload: true }
+      }
+    ]
+  },
+
+  // 28. Merchant Payment Approvals & Proof of Payment Verification
+  {
+    id: 'payment-approvals',
+    number: 28,
+    title: 'Merchant Payment Approvals',
+    shortTitle: 'POP Approvals',
+    subtitle: 'Verify POPs & Credit Invoices',
+    description: 'Review merchant full and partial EFT payment submissions with Proof of Payment attachments. Invoices are only deducted once an Admin verifies funds and clicks Accept.',
+    icon: ShieldCheck,
+    badge: (ctx) => {
+      const pending = (ctx.merchantPaymentSubmissions || []).filter((s) => s.status === 'PENDING').length;
+      return pending > 0 ? `${pending} pending` : 'Verified';
+    },
+    subcategories: [
+      {
+        id: 'pending-approvals',
+        title: 'Pending Verification Queue',
+        subtitle: 'Inspect Proof of Payment uploads and approve before deducting invoice balances',
+        icon: Clock,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const pending = (ctx.merchantPaymentSubmissions || []).filter((s) => s.status === 'PENDING').length;
+          return pending > 0 ? `${pending} open` : undefined;
+        },
+        targetConfig: { initialStatusFilter: 'PENDING' }
+      },
+      {
+        id: 'approved-payments',
+        title: 'Approved & Credited POPs',
+        subtitle: 'Audit trail of verified merchant payments already deducted from tax invoices',
+        icon: CheckCircle2,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const approved = (ctx.merchantPaymentSubmissions || []).filter((s) => s.status === 'APPROVED').length;
+          return approved > 0 ? `${approved}` : undefined;
+        },
+        targetConfig: { initialStatusFilter: 'APPROVED' }
+      },
+      {
+        id: 'declined-payments',
+        title: 'Declined Submissions',
+        subtitle: 'Rejected or unverified POPs where invoice balances remained untouched',
+        icon: AlertTriangle,
+        actionType: 'filter',
+        badge: (ctx) => {
+          const rejected = (ctx.merchantPaymentSubmissions || []).filter((s) => s.status === 'REJECTED').length;
+          return rejected > 0 ? `${rejected}` : undefined;
+        },
+        targetConfig: { initialStatusFilter: 'REJECTED' }
+      },
+      {
+        id: 'all-submissions',
+        title: 'All Merchant Payment Submissions',
+        subtitle: 'Full submission log across all statuses with Proof of Payment viewer',
+        icon: CreditCard,
+        actionType: 'filter',
+        targetConfig: { initialStatusFilter: 'ALL' }
+      }
+    ]
+  },
+
+  // 29. Live Downloadable Price Lists & Special Rates Generator
+  {
+    id: 'price-lists',
+    number: 29,
+    title: 'Price Lists & Special Rates',
+    shortTitle: 'Price Lists',
+    subtitle: 'Live Wholesale & Contract Sheets',
+    description: 'Auto-updating downloadable wholesale price lists and bespoke merchant special-rate price sheets in PDF, Excel CSV, Word, HTML, and WhatsApp formats — always synced with live ERP prices.',
+    icon: Tag,
+    badge: () => 'PDF · CSV · DOC',
+    subcategories: [
+      {
+        id: 'standard-price-list',
+        title: 'Standard Wholesale Price List',
+        subtitle: 'Live master wholesale price sheet auto-synced to current catalog & variant rates',
+        icon: FileSpreadsheet,
+        actionType: 'tab',
+        badge: (ctx) => `${ctx.products.length} items`,
+        targetConfig: { initialTab: 'standard' }
+      },
+      {
+        id: 'special-rates-list',
+        title: 'Special Rates Price List',
+        subtitle: 'Generate a personalized contract price list showing custom merchant rates & savings',
+        icon: Percent,
+        actionType: 'tab',
+        badge: () => 'Contract',
+        targetConfig: { initialTab: 'special' }
+      },
+      {
+        id: 'quick-price-editor',
+        title: 'Live Quick Price Updater',
+        subtitle: 'Update standard catalog or merchant special prices and refresh all downloadable lists immediately',
+        icon: SlidersHorizontal,
+        actionType: 'tab',
+        badge: () => 'Live Sync',
+        targetConfig: { initialTab: 'quick-edit' }
       }
     ]
   }
