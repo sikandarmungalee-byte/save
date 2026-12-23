@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   X,
   ArrowRight,
+  ArrowLeft,
   Layers,
   Download,
   ShoppingBag,
@@ -20,6 +21,14 @@ import {
   Inbox,
   AlertTriangle,
   ChevronRight,
+  Receipt,
+  Truck,
+  Store,
+  Users2,
+  Factory,
+  Landmark,
+  LayoutGrid,
+  ShieldCheck,
 } from 'lucide-react';
 import { InstallAppBanner } from '../InstallAppBanner';
 import { openUniversalInstallModal } from '../UniversalInstallModal';
@@ -32,50 +41,138 @@ interface SquareTileDashboardProps {
   onGoToWebsite?: () => void;
 }
 
-type CategoryFilterId = 'all' | 'sales' | 'orders' | 'production' | 'admin';
+type WorkspaceHubId =
+  | 'sales-billing'
+  | 'orders-pos'
+  | 'merchants-portal'
+  | 'customers-crm'
+  | 'bakery-stock'
+  | 'team-admin';
 
-const MODULE_CATEGORY_MAP: Record<string, Exclude<CategoryFilterId, 'all'>> = {
-  dashboard: 'sales',
-  invoices: 'sales',
-  'invoice-studio': 'sales',
-  quotations: 'sales',
-  payments: 'sales',
-  'payment-approvals': 'sales',
-  'price-lists': 'sales',
-  'credit-notes': 'sales',
-  customers: 'sales',
-  crm: 'sales',
-  enquiries: 'sales',
+interface WorkspaceHubDefinition {
+  id: WorkspaceHubId;
+  title: string;
+  shortTitle: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
 
-  'merchant-orders': 'orders',
-  'delivery-notes': 'orders',
-  pos: 'orders',
-  merchants: 'orders',
-  'merchant-controls': 'orders',
-  'merchant-guide': 'orders',
-  'website-showcase': 'orders',
+const WORKSPACE_HUBS: WorkspaceHubDefinition[] = [
+  {
+    id: 'sales-billing',
+    title: 'Sales, Billing & Pricing',
+    shortTitle: 'Sales & Billing',
+    description:
+      'Financial overview, tax invoices, luxury studio, quotations, receivables, POP approvals, credits, and price lists.',
+    icon: Receipt,
+  },
+  {
+    id: 'orders-pos',
+    title: 'Orders, Dispatch & POS',
+    shortTitle: 'Orders & POS',
+    description:
+      'Incoming merchant wholesale orders, delivery notes with digital POD signatures, and counter POS till.',
+    icon: Truck,
+  },
+  {
+    id: 'merchants-portal',
+    title: 'Merchants & Storefront',
+    shortTitle: 'Merchants',
+    description:
+      'Retail hub accounts, ordering windows & MOQ controls, downloadable merchant guides, and public website.',
+    icon: Store,
+  },
+  {
+    id: 'customers-crm',
+    title: 'Customers, CRM & Enquiries',
+    shortTitle: 'Customers & CRM',
+    description:
+      'Commercial customer accounts, branch delivery sites, sales lead pipeline, and incoming trade enquiries.',
+    icon: Users2,
+  },
+  {
+    id: 'bakery-stock',
+    title: 'Bakery Production & Stock',
+    shortTitle: 'Bakery & Stock',
+    description:
+      'Product catalogue, supplier purchase slips, stock movements, barcode scanner, and factory production lines.',
+    icon: Factory,
+  },
+  {
+    id: 'team-admin',
+    title: 'Team, Finance & System',
+    shortTitle: 'Team & System',
+    description:
+      'Staff payroll, QR clock-in attendance, general ledger, 52-week reports, user accounts, database, and company settings.',
+    icon: Landmark,
+  },
+];
 
-  catalog: 'production',
-  stock: 'production',
-  'barcode-scanner': 'production',
-  'production-line': 'production',
+const MODULE_HUB_MAP: Record<string, WorkspaceHubId> = {
+  // 1. Sales, Billing & Pricing (8 modules)
+  dashboard: 'sales-billing',
+  invoices: 'sales-billing',
+  'invoice-studio': 'sales-billing',
+  quotations: 'sales-billing',
+  payments: 'sales-billing',
+  'payment-approvals': 'sales-billing',
+  'credit-notes': 'sales-billing',
+  'price-lists': 'sales-billing',
 
-  payroll: 'admin',
-  attendance: 'admin',
-  accounting: 'admin',
-  reports: 'admin',
-  users: 'admin',
-  database: 'admin',
-  settings: 'admin',
+  // 2. Orders, Dispatch & POS (3 modules)
+  'merchant-orders': 'orders-pos',
+  'delivery-notes': 'orders-pos',
+  pos: 'orders-pos',
+
+  // 3. Merchants & Storefront (4 modules)
+  merchants: 'merchants-portal',
+  'merchant-controls': 'merchants-portal',
+  'merchant-guide': 'merchants-portal',
+  'website-showcase': 'merchants-portal',
+
+  // 4. Customers, CRM & Enquiries (3 modules)
+  customers: 'customers-crm',
+  crm: 'customers-crm',
+  enquiries: 'customers-crm',
+
+  // 5. Bakery Production & Stock (4 modules)
+  catalog: 'bakery-stock',
+  stock: 'bakery-stock',
+  'barcode-scanner': 'bakery-stock',
+  'production-line': 'bakery-stock',
+
+  // 6. Team, Finance & System (7 modules)
+  payroll: 'team-admin',
+  attendance: 'team-admin',
+  accounting: 'team-admin',
+  reports: 'team-admin',
+  users: 'team-admin',
+  database: 'team-admin',
+  settings: 'team-admin',
 };
 
-const CATEGORY_TABS: { id: CategoryFilterId; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'sales', label: 'Sales & Billing' },
-  { id: 'orders', label: 'Orders & POS' },
-  { id: 'production', label: 'Stock & Bakery' },
-  { id: 'admin', label: 'Team & Admin' },
-];
+const getHubForModule = (moduleId: string): WorkspaceHubId => {
+  return MODULE_HUB_MAP[moduleId] || 'team-admin';
+};
+
+const formatRoleLabel = (role?: string): string => {
+  switch (role) {
+    case 'super_admin':
+      return 'Super Admin';
+    case 'admin':
+      return 'Administrator';
+    case 'accountant':
+      return 'Financial Controller';
+    case 'logistics':
+      return 'Logistics & Dispatch';
+    case 'sales':
+      return 'Sales Team';
+    case 'staff':
+      return 'Operations Staff';
+    default:
+      return role ? role.replace(/_/g, ' ') : 'Administrator';
+  }
+};
 
 export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   onSelectModule,
@@ -87,10 +184,12 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   const { currentUser, lockApp, logout, refreshData, syncStatus } = erp;
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeCategory, setActiveCategory] = useState<CategoryFilterId>('all');
+  const [selectedHubId, setSelectedHubId] = useState<WorkspaceHubId | null>(null);
+  const [showAllModulesMode, setShowAllModulesMode] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showPushModal, setShowPushModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showLockConfirm, setShowLockConfirm] = useState(false);
   const [isStandalonePWA, setIsStandalonePWA] = useState(false);
 
   useEffect(() => {
@@ -107,17 +206,22 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       if (e.key === 'Escape') {
         setShowNotifications(false);
         setShowProfileMenu(false);
+        setShowLockConfirm(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Formatted current date (desktop full + mobile compact)
-  const { fullDate, shortDate } = useMemo(() => {
+  // Time-of-day greeting & formatted current date
+  const { timeGreeting, fullDate, shortDate } = useMemo(() => {
     try {
       const now = new Date();
+      const hour = now.getHours();
+      const greeting =
+        hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
       return {
+        timeGreeting: greeting,
         fullDate: new Intl.DateTimeFormat('en-ZA', {
           weekday: 'long',
           day: 'numeric',
@@ -131,11 +235,11 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         }).format(now),
       };
     } catch {
-      return { fullDate: 'Today', shortDate: 'Today' };
+      return { timeGreeting: 'Welcome', fullDate: 'Today', shortDate: 'Today' };
     }
   }, []);
 
-  // Compute live operational counts for the top summary strip
+  // Compute live operational counts for the summary strip & hub alerts
   const operationalMetrics = useMemo(() => {
     const pendingOrders = (erp.merchantOrders || []).filter((o: any) => o.status === 'PENDING').length;
     const pendingPaymentApprovals = (erp.merchantPaymentSubmissions || []).filter(
@@ -148,6 +252,10 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
     const outOfStockCount = (erp.stockItemStatuses || []).filter(
       (s) => s.isFinished || s.quantityOnHand <= 0
     ).length;
+    const inTransit = erp.deliveryNotes.filter((d) => d.status === 'In Transit').length;
+    const onShiftCount = (erp.attendanceRecords || []).filter(
+      (r) => r.status === 'CLOCKED_IN'
+    ).length;
 
     return {
       pendingOrders,
@@ -157,6 +265,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       totalBalanceDue,
       newEnquiries,
       outOfStockCount,
+      inTransit,
+      onShiftCount,
     };
   }, [
     erp.merchantOrders,
@@ -164,6 +274,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
     erp.invoices,
     erp.enquiries,
     erp.stockItemStatuses,
+    erp.deliveryNotes,
+    erp.attendanceRecords,
   ]);
 
   // Compute live actionable notifications
@@ -224,11 +336,10 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       });
     }
 
-    const inTransit = erp.deliveryNotes.filter((d) => d.status === 'In Transit').length;
-    if (inTransit > 0) {
+    if (operationalMetrics.inTransit > 0) {
       list.push({
         id: 'in-transit',
-        title: `${inTransit} Active Deliveries in Transit`,
+        title: `${operationalMetrics.inTransit} Active Deliveries in Transit`,
         desc: 'Fleet dispatches out for store delivery and POD sign-off.',
         type: 'info',
         moduleId: 'delivery-notes',
@@ -271,7 +382,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
     }
 
     return list;
-  }, [erp.invoices, erp.deliveryNotes, erp.quotations, operationalMetrics]);
+  }, [erp.invoices, erp.quotations, operationalMetrics]);
 
   // Permission check for current user
   const isModuleAllowed = (moduleId: string): boolean => {
@@ -349,44 +460,91 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
     return ERP_MODULES.filter((m) => isModuleAllowed(m.id));
   }, [currentUser]);
 
-  // Count per category for segmented tabs
-  const categoryCounts = useMemo(() => {
-    const counts: Record<CategoryFilterId, number> = {
-      all: allowedModules.length,
-      sales: 0,
-      orders: 0,
-      production: 0,
-      admin: 0,
-    };
-    allowedModules.forEach((m) => {
-      const cat = MODULE_CATEGORY_MAP[m.id] || 'admin';
-      counts[cat] += 1;
-    });
-    return counts;
-  }, [allowedModules]);
+  // Build populated hubs containing only the user's permitted modules (zero hidden/lost modules)
+  const visibleHubs = useMemo(() => {
+    return WORKSPACE_HUBS.map((hub) => {
+      const modules = allowedModules.filter((m) => getHubForModule(m.id) === hub.id);
+      const totalTools = modules.reduce((sum, m) => sum + m.subcategories.length, 0);
 
-  // Filtered modules (search overrides category filter so users never miss a match)
-  const filteredModules = useMemo(() => {
+      let highlightText: string | undefined;
+      let isUrgent = false;
+
+      if (hub.id === 'sales-billing') {
+        if (operationalMetrics.pendingPaymentApprovals > 0) {
+          highlightText = `${operationalMetrics.pendingPaymentApprovals} POP pending`;
+          isUrgent = true;
+        } else if (operationalMetrics.overdueInvoices > 0) {
+          highlightText = `${operationalMetrics.overdueInvoices} overdue`;
+          isUrgent = true;
+        } else if (operationalMetrics.unpaidInvoices > 0) {
+          highlightText = `${operationalMetrics.unpaidInvoices} unpaid`;
+        }
+      } else if (hub.id === 'orders-pos') {
+        if (operationalMetrics.pendingOrders > 0) {
+          highlightText = `${operationalMetrics.pendingOrders} pending orders`;
+          isUrgent = true;
+        } else if (operationalMetrics.inTransit > 0) {
+          highlightText = `${operationalMetrics.inTransit} in transit`;
+        }
+      } else if (hub.id === 'merchants-portal') {
+        const merchantCount = erp.users.filter((u) => u.role === 'merchant').length;
+        highlightText = `${merchantCount} merchant logins`;
+      } else if (hub.id === 'customers-crm') {
+        if (operationalMetrics.newEnquiries > 0) {
+          highlightText = `${operationalMetrics.newEnquiries} new enquiries`;
+          isUrgent = true;
+        } else {
+          highlightText = `${erp.customers.length} accounts`;
+        }
+      } else if (hub.id === 'bakery-stock') {
+        if (operationalMetrics.outOfStockCount > 0) {
+          highlightText = `${operationalMetrics.outOfStockCount} out of stock`;
+          isUrgent = true;
+        } else {
+          highlightText = `${erp.products.length} products`;
+        }
+      } else if (hub.id === 'team-admin') {
+        if (operationalMetrics.onShiftCount > 0) {
+          highlightText = `${operationalMetrics.onShiftCount} on shift`;
+        } else {
+          highlightText = `${erp.staff.length} staff`;
+        }
+      }
+
+      return {
+        ...hub,
+        modules,
+        totalTools,
+        highlightText,
+        isUrgent,
+      };
+    }).filter((hub) => hub.modules.length > 0);
+  }, [allowedModules, operationalMetrics, erp.users, erp.customers.length, erp.products.length, erp.staff.length]);
+
+  const activeHub = useMemo(() => {
+    if (!selectedHubId) return null;
+    return visibleHubs.find((h) => h.id === selectedHubId) || null;
+  }, [selectedHubId, visibleHubs]);
+
+  // Global search results across ALL permitted modules & subcategories
+  const searchMatchedModules = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    if (q) {
-      return allowedModules.filter((m) => {
-        const matchModule =
-          m.title.toLowerCase().includes(q) ||
-          m.shortTitle.toLowerCase().includes(q) ||
-          m.subtitle.toLowerCase().includes(q) ||
-          m.description.toLowerCase().includes(q);
-        const matchSub = m.subcategories.some(
-          (s) => s.title.toLowerCase().includes(q) || s.subtitle.toLowerCase().includes(q)
-        );
-        return matchModule || matchSub;
-      });
-    }
+    if (!q) return [];
+    return allowedModules.filter((m) => {
+      const hubMeta = WORKSPACE_HUBS.find((h) => h.id === getHubForModule(m.id));
+      const matchModule =
+        m.title.toLowerCase().includes(q) ||
+        m.shortTitle.toLowerCase().includes(q) ||
+        m.subtitle.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        (hubMeta && hubMeta.title.toLowerCase().includes(q));
+      const matchSub = m.subcategories.some(
+        (s) => s.title.toLowerCase().includes(q) || s.subtitle.toLowerCase().includes(q)
+      );
+      return matchModule || matchSub;
+    });
+  }, [searchQuery, allowedModules]);
 
-    if (activeCategory === 'all') return allowedModules;
-    return allowedModules.filter((m) => (MODULE_CATEGORY_MAP[m.id] || 'admin') === activeCategory);
-  }, [searchQuery, activeCategory, allowedModules]);
-
-  // Matching subcategories for quick jump when search is active
   const matchingSubcategories = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return [];
@@ -407,8 +565,9 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   }, [searchQuery, allowedModules]);
 
   const userName = currentUser?.name || 'Master Admin';
-  const firstName = userName.split(' ')[0] || userName;
+  const roleLabel = formatRoleLabel(currentUser?.role);
   const anyMenuOpen = showNotifications || showProfileMenu;
+  const isSearching = searchQuery.trim().length > 0;
 
   const isUrgentBadge = (text?: string) => {
     if (!text) return false;
@@ -417,12 +576,90 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       lower.includes('overdue') ||
       lower.includes('out of stock') ||
       lower.includes('paused') ||
-      lower.includes('closed')
+      lower.includes('closed') ||
+      lower.includes('pending')
+    );
+  };
+
+  const handleOpenHub = (hubId: WorkspaceHubId) => {
+    setSelectedHubId(hubId);
+    setShowAllModulesMode(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackToHubs = () => {
+    setSelectedHubId(null);
+    setShowAllModulesMode(false);
+    setSearchQuery('');
+  };
+
+  const renderModuleTile = (module: ERPModule, showHubCaption = false) => {
+    const IconComponent = module.icon;
+    const badgeText = module.badge ? module.badge(erp) : undefined;
+    const urgent = isUrgentBadge(badgeText);
+    const hubMeta = showHubCaption
+      ? WORKSPACE_HUBS.find((h) => h.id === getHubForModule(module.id))
+      : undefined;
+
+    return (
+      <button
+        key={module.id}
+        type="button"
+        onClick={() => onSelectModule(module.id)}
+        className="group relative flex flex-col justify-between p-4 sm:p-5 rounded-2xl bg-white border border-stone-200 hover:border-[#CC8468] hover:bg-[#FAF7F2]/40 shadow-2xs hover:shadow-md active:scale-[0.985] transition-all duration-150 cursor-pointer text-left min-h-[152px] sm:min-h-[178px] select-none"
+      >
+        {/* Top Row: Icon + Number / Live Metric */}
+        <div className="flex items-start justify-between gap-2 w-full">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#FAF7F2] border border-stone-200 group-hover:border-[#391E0F] group-hover:bg-[#391E0F] flex items-center justify-center text-[#391E0F] group-hover:text-white transition-colors shrink-0">
+            <IconComponent className="w-5 h-5" />
+          </div>
+
+          <div className="flex flex-col items-end min-w-0">
+            <span className="text-[11px] font-mono tabular-nums font-semibold text-stone-400 group-hover:text-[#391E0F] transition-colors">
+              {String(module.number).padStart(2, '0')}
+            </span>
+            {badgeText && (
+              <span
+                className={`text-[11px] font-mono tabular-nums font-semibold leading-tight text-right truncate max-w-[125px] mt-0.5 ${
+                  urgent ? 'text-rose-700' : 'text-[#9D4D32]'
+                }`}
+              >
+                {badgeText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom: Title, Subtitle & Tool Count */}
+        <div className="mt-3.5 sm:mt-4 w-full">
+          {hubMeta && (
+            <div className="text-[10px] uppercase tracking-wider font-semibold text-[#9D4D32] mb-1 truncate">
+              {hubMeta.shortTitle}
+            </div>
+          )}
+          <h3 className="font-serif font-bold text-[15px] sm:text-base text-[#2B150A] group-hover:text-[#391E0F] leading-snug tracking-tight">
+            {module.title}
+          </h3>
+          <p className="text-xs text-stone-500 leading-snug mt-1 line-clamp-2">
+            {module.subtitle}
+          </p>
+
+          <div className="flex items-center justify-between pt-2.5 mt-3 border-t border-stone-100 text-[11px] text-stone-500 group-hover:text-[#9D4D32] transition-colors">
+            <span className="font-medium tabular-nums">
+              {module.subcategories.length} sub-tools
+            </span>
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <span>Open</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+            </span>
+          </div>
+        </div>
+      </button>
     );
   };
 
   return (
-    <div className="flex-1 w-full bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
+    <div className="flex-1 w-full bg-[#FAF7F2]/35 text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
       {/* Backdrop for open header popovers */}
       {anyMenuOpen && (
         <div
@@ -436,12 +673,17 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       )}
 
       {/* ============================================================ */}
-      {/* 1. COMPACT SINGLE-ROW STICKY HEADER (<=56px + SAFE AREA TOP) */}
+      {/* 1. COMPACT SINGLE-ROW STICKY HEADER                          */}
       {/* ============================================================ */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200/90 pt-[env(safe-area-inset-top)]">
         <div className="max-w-[1600px] mx-auto h-14 sm:h-16 px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5 sm:gap-4">
-          {/* Left: Compact Brand Crest & Wordmark */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
+          {/* Left: Compact Brand Crest & Wordmark (clicks home to all workspaces) */}
+          <button
+            type="button"
+            onClick={handleBackToHubs}
+            title="Return to Admin ERP Home"
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0 text-left cursor-pointer"
+          >
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#391E0F] to-[#2B150A] border border-[#CC8468]/45 flex items-center justify-center shadow-xs shrink-0">
               <span className="font-serif font-bold text-lg sm:text-xl text-[#E0A282] leading-none">
                 S
@@ -455,9 +697,9 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                 Enterprise Bakery ERP
               </div>
             </div>
-          </div>
+          </button>
 
-          {/* Center: Desktop Integrated Search Bar */}
+          {/* Center: Desktop Integrated Global Search Bar */}
           <div className="hidden md:block flex-1 max-w-xl mx-4">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#CC8468]" />
@@ -465,7 +707,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search modules, invoices, stock, POS, payroll..."
+                placeholder="Search any module, invoice, price list, POP, stock, POS, payroll..."
                 className="w-full bg-stone-50 border border-stone-200 focus:border-[#CC8468] focus:bg-white focus:ring-1 focus:ring-[#CC8468] rounded-xl pl-10 pr-9 py-2 text-sm text-[#2B150A] placeholder-stone-400 outline-none transition-all"
               />
               {searchQuery && (
@@ -509,7 +751,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
               </button>
             )}
 
-            {/* Desktop/Browser Install App Button (hidden when already installed on Home Screen) */}
+            {/* Desktop/Browser Install App Button */}
             {!isStandalonePWA && (
               <button
                 type="button"
@@ -522,7 +764,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
               </button>
             )}
 
-            {/* Notifications & Push Alerts Trigger (44x44 touch target on phone) */}
+            {/* Notifications & Push Alerts Trigger */}
             <div className="relative">
               <button
                 type="button"
@@ -531,7 +773,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                   setShowProfileMenu(false);
                 }}
                 aria-label="Operational notifications and push alerts"
-                className={`relative min-w-[42px] min-h-[42px] sm:min-w-0 sm:min-h-0 sm:p-2 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                className={`relative min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-2 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   showNotifications
                     ? 'bg-[#391E0F] border-[#391E0F] text-white'
                     : 'bg-white border-stone-200 text-[#391E0F] hover:bg-stone-50'
@@ -604,7 +846,6 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                     )}
                   </div>
 
-                  {/* Real Device Push Notification Settings & Test Push Shortcut */}
                   {currentUser && currentUser.role !== 'merchant' && (
                     <div className="pt-2.5 mt-2.5 border-t border-stone-100">
                       <button
@@ -647,7 +888,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                   setShowNotifications(false);
                 }}
                 aria-label="Account menu"
-                className={`flex items-center gap-2 min-h-[42px] sm:min-h-0 px-1.5 sm:px-2.5 py-1 rounded-xl border transition-colors cursor-pointer ${
+                className={`flex items-center gap-2 min-h-[44px] sm:min-h-0 px-1.5 sm:px-2.5 py-1 rounded-xl border transition-colors cursor-pointer ${
                   showProfileMenu
                     ? 'bg-[#391E0F] border-[#391E0F] text-white'
                     : 'bg-white border-stone-200 hover:bg-stone-50 text-[#2B150A]'
@@ -662,7 +903,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                 </div>
                 <div className="hidden sm:block text-left">
                   <div
-                    className={`text-xs font-bold leading-tight truncate max-w-[110px] ${
+                    className={`text-xs font-bold leading-tight truncate max-w-[130px] ${
                       showProfileMenu ? 'text-white' : 'text-[#2B150A]'
                     }`}
                   >
@@ -673,9 +914,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                       showProfileMenu ? 'text-[#E0A282]' : 'text-stone-400'
                     }`}
                   >
-                    {currentUser?.role === 'super_admin'
-                      ? 'Super Admin'
-                      : currentUser?.role || 'Admin'}
+                    {roleLabel}
                   </div>
                 </div>
                 <ChevronDown
@@ -724,17 +963,19 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        onSelectModule('settings');
-                      }}
-                      className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#2B150A] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
-                    >
-                      <Layers className="w-4 h-4 text-[#CC8468]" />
-                      <span>Company Profile &amp; Banking</span>
-                    </button>
+                    {isModuleAllowed('settings') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowProfileMenu(false);
+                          onSelectModule('settings');
+                        }}
+                        className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#2B150A] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
+                      >
+                        <Layers className="w-4 h-4 text-[#CC8468]" />
+                        <span>Company Profile &amp; Banking</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -752,9 +993,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                       type="button"
                       onClick={() => {
                         setShowProfileMenu(false);
-                        if (window.confirm('Lock ERP screen with PIN? (Default PIN: 1234)')) {
-                          lockApp();
-                        }
+                        setShowLockConfirm(true);
                       }}
                       className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#2B150A] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
                     >
@@ -811,49 +1050,10 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
       </header>
 
       {/* ============================================================ */}
-      {/* 2. MAIN WORKSPACE CONTENT (100% SCROLLABLE, ZERO CLIPPING)   */}
+      {/* 2. MAIN WORKSPACE CONTENT                                    */}
       {/* ============================================================ */}
-      <main className="flex-1 w-full max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-10">
-        {/* Welcome Heading Row */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 sm:gap-4 mb-4 sm:mb-6">
-          <div className="min-w-0">
-            <h1 className="font-serif text-xl sm:text-2xl lg:text-[28px] font-bold text-[#2B150A] tracking-tight leading-tight">
-              Welcome back, {firstName}
-            </h1>
-            <p className="text-xs sm:text-sm text-stone-500 mt-0.5 tabular-nums">
-              <span className="sm:hidden">{shortDate}</span>
-              <span className="hidden sm:inline">{fullDate}</span>
-              <span className="mx-1.5 text-stone-300">·</span>
-              <span>{allowedModules.length} workspace modules</span>
-            </p>
-          </div>
-
-          {/* Desktop Quick Actions */}
-          <div className="hidden sm:flex items-center gap-2 shrink-0">
-            {currentUser && currentUser.role !== 'merchant' && (
-              <button
-                type="button"
-                onClick={() => setShowPushModal(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 hover:border-[#CC8468] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#391E0F] whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <Bell className="w-3.5 h-3.5 text-[#B86643]" />
-                <span>Push Alerts</span>
-              </button>
-            )}
-            {isModuleAllowed('invoices') && (
-              <button
-                type="button"
-                onClick={() => onSelectSubcategory('invoices', 'create-tax-invoice')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] text-xs font-semibold text-[#FFF8F0] whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#DE9E74]" />
-                <span>New Invoice</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile Search Bar (Scrollable — keeps sticky bar tiny, 16px prevents iOS zoom) */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-12">
+        {/* Mobile Global Search Bar (16px font prevents iOS Safari zoom) */}
         <div className="md:hidden mb-4">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#CC8468]" />
@@ -861,8 +1061,8 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search modules, invoices, stock..."
-              className="w-full min-h-[44px] bg-[#FAF7F2] border border-stone-200 focus:border-[#CC8468] focus:bg-white rounded-xl pl-10 pr-10 py-2.5 text-base text-[#2B150A] placeholder-stone-400 outline-none transition-colors"
+              placeholder="Search any module, invoice, stock..."
+              className="w-full min-h-[44px] bg-white border border-stone-200 focus:border-[#CC8468] rounded-xl pl-10 pr-10 py-2.5 text-base text-[#2B150A] placeholder-stone-400 outline-none transition-colors"
             />
             {searchQuery && (
               <button
@@ -877,293 +1077,582 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
           </div>
         </div>
 
-        {/* Direct Subcategory Matches when Searching */}
-        {searchQuery && matchingSubcategories.length > 0 && (
-          <section className="mb-5 sm:mb-6 p-3.5 sm:p-4 rounded-2xl bg-[#FAF7F2] border border-stone-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] uppercase tracking-wider text-[#391E0F] font-bold">
-                Quick Jump ({matchingSubcategories.length})
-              </span>
+        {/* ============================================================ */}
+        {/* VIEW A: GLOBAL SEARCH RESULTS (ACROSS ALL 29 MODULES)        */}
+        {/* ============================================================ */}
+        {isSearching ? (
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#2B150A] tracking-tight">
+                  Search results for &ldquo;{searchQuery.trim()}&rdquo;
+                </h1>
+                <p className="text-xs sm:text-sm text-stone-500 mt-0.5 tabular-nums">
+                  {searchMatchedModules.length} matching modules · {matchingSubcategories.length}{' '}
+                  quick-jump tools
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="text-xs text-[#9D4D32] hover:text-[#2B150A] font-semibold cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white hover:border-[#CC8468] text-xs font-semibold text-[#391E0F] transition-colors cursor-pointer"
               >
-                Clear
+                Clear Search
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
-              {matchingSubcategories.map(({ module: mod, subcategory: sub }) => {
-                const SubIcon = sub.icon;
-                return (
-                  <button
-                    key={`${mod.id}-${sub.id}`}
-                    type="button"
-                    onClick={() => {
-                      onSelectSubcategory(mod.id, sub.id);
-                      setSearchQuery('');
-                    }}
-                    className="p-3 rounded-xl bg-white hover:bg-stone-50 border border-stone-200 hover:border-[#CC8468] text-left transition-colors flex items-center gap-3 cursor-pointer"
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-stone-100 text-[#391E0F] flex items-center justify-center shrink-0">
-                      <SubIcon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-[#2B150A] truncate">
-                        {sub.title}
-                      </div>
-                      <div className="text-[11px] text-stone-500 truncate">{mod.shortTitle}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
 
-        {/* Live Operational Summary Strip (Compact 2x2 on Phone, 4-Column on Desktop) */}
-        {!searchQuery && (
-          <section
-            aria-label="Live Operational Summary"
-            className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 mb-5 sm:mb-7"
-          >
-            <button
-              type="button"
-              onClick={() => onSelectModule('merchant-orders')}
-              className="group text-left p-3 sm:p-4 rounded-2xl bg-[#FAF7F2]/80 hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                  Pending Orders
-                </span>
-                <ShoppingBag className="w-4 h-4 text-[#B86643] shrink-0" />
-              </div>
-              <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
-                  {operationalMetrics.pendingOrders}
-                </span>
-                <span className="text-[11px] text-[#9D4D32] font-medium hidden sm:inline-flex items-center gap-0.5">
-                  Review <ChevronRight className="w-3 h-3" />
-                </span>
-              </div>
-            </button>
+            {/* Direct Subcategory Matches */}
+            {matchingSubcategories.length > 0 && (
+              <section className="mb-6 p-4 rounded-2xl bg-white border border-stone-200">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] uppercase tracking-wider text-[#9D4D32] font-bold">
+                    Quick Jump Tools ({matchingSubcategories.length})
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                  {matchingSubcategories.map(({ module: mod, subcategory: sub }) => {
+                    const SubIcon = sub.icon;
+                    return (
+                      <button
+                        key={`${mod.id}-${sub.id}`}
+                        type="button"
+                        onClick={() => {
+                          onSelectSubcategory(mod.id, sub.id);
+                          setSearchQuery('');
+                        }}
+                        className="p-3 rounded-xl bg-[#FAF7F2]/60 hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] text-left transition-colors flex items-center gap-3 cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-white border border-stone-200 text-[#391E0F] flex items-center justify-center shrink-0">
+                          <SubIcon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-[#2B150A] truncate">
+                            {sub.title}
+                          </div>
+                          <div className="text-[11px] text-stone-500 truncate">{mod.shortTitle}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onSelectModule('invoices')}
-              className="group text-left p-3 sm:p-4 rounded-2xl bg-[#FAF7F2]/80 hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                  Unpaid Invoices
-                </span>
-                <FileText className="w-4 h-4 text-[#B86643] shrink-0" />
+            {/* Matching Module Tiles */}
+            {searchMatchedModules.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
+                {searchMatchedModules.map((mod) => renderModuleTile(mod, true))}
               </div>
-              <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                <span
-                  className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
-                    operationalMetrics.overdueInvoices > 0 ? 'text-rose-700' : 'text-[#2B150A]'
-                  }`}
+            ) : (
+              <div className="text-center py-14 px-4 bg-white rounded-2xl border border-stone-200">
+                <Search className="w-10 h-10 mx-auto text-[#CC8468] mb-3" />
+                <h3 className="font-serif text-base sm:text-lg font-bold text-[#2B150A]">
+                  No modules matching &ldquo;{searchQuery}&rdquo;
+                </h3>
+                <p className="text-xs text-stone-500 mt-1 max-w-md mx-auto">
+                  Try searching for invoice, price list, POP, orders, stock, POS, payroll, or
+                  settings.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  {operationalMetrics.unpaidInvoices}
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-stone-500 truncate">
-                  R{Math.round(operationalMetrics.totalBalanceDue).toLocaleString('en-ZA')}
-                </span>
+                  Back to Workspaces
+                </button>
               </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectModule('enquiries')}
-              className="group text-left p-3 sm:p-4 rounded-2xl bg-[#FAF7F2]/80 hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                  New Enquiries
-                </span>
-                <Inbox className="w-4 h-4 text-[#B86643] shrink-0" />
-              </div>
-              <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
-                  {operationalMetrics.newEnquiries}
-                </span>
-                <span className="text-[11px] text-stone-500 hidden sm:inline">Website &amp; Trade</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectModule('stock')}
-              className="group text-left p-3 sm:p-4 rounded-2xl bg-[#FAF7F2]/80 hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                  Out of Stock
-                </span>
-                <AlertTriangle
-                  className={`w-4 h-4 shrink-0 ${
-                    operationalMetrics.outOfStockCount > 0 ? 'text-rose-600' : 'text-[#B86643]'
-                  }`}
-                />
-              </div>
-              <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                <span
-                  className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
-                    operationalMetrics.outOfStockCount > 0 ? 'text-rose-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {operationalMetrics.outOfStockCount}
-                </span>
-                <span className="text-[11px] text-stone-500 hidden sm:inline">
-                  {operationalMetrics.outOfStockCount > 0 ? 'Needs bake' : 'All stocked'}
-                </span>
-              </div>
-            </button>
-          </section>
-        )}
-
-        {/* Install App Banner (only in browser, never when already installed on iPhone Home Screen) */}
-        {!isStandalonePWA && (
-          <div className="mb-5 sm:mb-6">
-            <InstallAppBanner />
+            )}
           </div>
-        )}
+        ) : activeHub ? (
+          /* ============================================================ */
+          /* VIEW B: DRILLED-IN WORKSPACE SUB-TILES                       */
+          /* ============================================================ */
+          <div>
+            {/* Back Button & Quick Workspace Switcher */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5">
+              <button
+                type="button"
+                onClick={() => setSelectedHubId(null)}
+                className="self-start inline-flex items-center gap-2 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] text-xs font-semibold text-[#2B150A] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 text-[#B86643]" />
+                <span>All Workspaces</span>
+              </button>
 
-        {/* Directory Header & Interactive Category Filter Tabs */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4 sm:mb-5">
-          <div className="flex items-baseline justify-between md:justify-start gap-2.5">
-            <h2 className="font-serif text-lg sm:text-xl font-bold text-[#2B150A] tracking-tight">
-              Operations &amp; Modules
-            </h2>
-            <span className="text-xs font-mono tabular-nums text-stone-500">
-              {filteredModules.length} shown
-            </span>
-          </div>
-
-          {/* Segmented Category Filter Tabs (Horizontally scrollable on Phone) */}
-          {!searchQuery && (
-            <div
-              role="tablist"
-              aria-label="Filter modules by department"
-              className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
-            >
-              {CATEGORY_TABS.filter((tab) => tab.id === 'all' || categoryCounts[tab.id] > 0).map(
-                (tab) => {
-                  const isActive = activeCategory === tab.id;
+              {/* Horizontal Workspace Switcher for 1-tap jumping between departments */}
+              <div
+                role="tablist"
+                aria-label="Switch workspace"
+                className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+              >
+                {visibleHubs.map((hub) => {
+                  const isCurrent = hub.id === activeHub.id;
                   return (
                     <button
-                      key={tab.id}
+                      key={hub.id}
                       type="button"
                       role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveCategory(tab.id)}
-                      className={`min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isActive
+                      aria-selected={isCurrent}
+                      onClick={() => setSelectedHubId(hub.id)}
+                      className={`min-h-[40px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        isCurrent
                           ? 'bg-[#2B150A] text-[#FFF8F0]'
                           : 'bg-white border border-stone-200 text-[#391E0F] hover:border-[#CC8468] hover:bg-[#FAF7F2]'
                       }`}
                     >
-                      {tab.label}
+                      <span>{hub.shortTitle}</span>
                       <span
                         className={`ml-1.5 font-mono tabular-nums text-[11px] ${
-                          isActive ? 'text-[#DE9E74]' : 'text-stone-400'
+                          isCurrent ? 'text-[#DE9E74]' : 'text-stone-400'
                         }`}
                       >
-                        {categoryCounts[tab.id]}
+                        {hub.modules.length}
                       </span>
                     </button>
                   );
-                }
-              )}
+                })}
+              </div>
             </div>
-          )}
-        </div>
 
-        {/* ============================================================ */}
-        {/* 3. RESPONSIVE MODULE GRID (ADAPTIVE PHONE + RICH DESKTOP)    */}
-        {/* ============================================================ */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5 lg:gap-4">
-          {filteredModules.map((module) => {
-            const IconComponent = module.icon;
-            const badgeText = module.badge ? module.badge(erp) : undefined;
-            const urgent = isUrgentBadge(badgeText);
-
-            return (
-              <button
-                key={module.id}
-                type="button"
-                onClick={() => onSelectModule(module.id)}
-                className="group relative flex flex-col justify-between p-3.5 sm:p-4 lg:p-5 rounded-2xl bg-white border border-stone-200 hover:border-[#CC8468] hover:bg-[#FAF7F2]/40 shadow-2xs hover:shadow-md active:scale-[0.98] transition-all duration-150 cursor-pointer text-left min-h-[116px] sm:min-h-[168px] select-none"
-              >
-                {/* Top Row: Icon + Metric/Number */}
-                <div className="flex items-start justify-between gap-2 w-full">
-                  <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-[#FAF7F2] border border-stone-200 group-hover:border-[#391E0F] group-hover:bg-[#391E0F] flex items-center justify-center text-[#391E0F] group-hover:text-white transition-colors shrink-0">
-                    <IconComponent className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+            {/* Active Workspace Header Banner */}
+            <section className="rounded-3xl bg-gradient-to-br from-[#23140C] via-[#1A0F0A] to-[#2E1A10] text-white p-5 sm:p-7 mb-6 border border-[#3E2417] shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-4 min-w-0">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#391E0F] border border-[#CC8468]/40 flex items-center justify-center text-[#E0A282] shrink-0">
+                    <activeHub.icon className="w-6 h-6 sm:w-7 sm:h-7" />
                   </div>
-
-                  <div className="flex flex-col items-end min-w-0">
-                    <span className="hidden sm:inline text-[11px] font-mono tabular-nums font-semibold text-stone-400 group-hover:text-[#391E0F] transition-colors">
-                      {String(module.number).padStart(2, '0')}
-                    </span>
-                    {badgeText && (
-                      <span
-                        className={`text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold leading-tight text-right truncate max-w-[92px] sm:max-w-[115px] mt-0.5 ${
-                          urgent ? 'text-rose-700' : 'text-[#9D4D32]'
-                        }`}
-                      >
-                        {badgeText}
-                      </span>
-                    )}
+                  <div className="min-w-0">
+                    <div className="text-[11px] uppercase tracking-wider text-[#DE9E74] font-semibold">
+                      Workspace · {activeHub.modules.length} modules · {activeHub.totalTools} tools
+                    </div>
+                    <h1 className="font-serif text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1 [text-wrap:balance]">
+                      {activeHub.title}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-stone-300 mt-1.5 max-w-2xl leading-relaxed">
+                      {activeHub.description}
+                    </p>
                   </div>
                 </div>
 
-                {/* Bottom: Clean Title + Subtitle (Never Clipped) */}
-                <div className="mt-3 sm:mt-4 w-full">
-                  <h3 className="font-serif font-bold text-[13px] sm:text-[15px] text-[#2B150A] group-hover:text-[#391E0F] leading-snug tracking-tight">
-                    <span className="sm:hidden">{module.shortTitle}</span>
-                    <span className="hidden sm:inline">{module.title}</span>
-                  </h3>
-                  <p className="text-[11px] sm:text-xs text-stone-500 leading-snug mt-1 line-clamp-1 sm:line-clamp-2">
-                    {module.subtitle}
-                  </p>
-
-                  {/* Desktop Subcategory Count Footer */}
-                  <div className="hidden sm:flex items-center justify-between pt-2.5 mt-3 border-t border-stone-100 text-[11px] text-stone-400 group-hover:text-[#9D4D32] transition-colors">
-                    <span className="font-medium tabular-nums">
-                      {module.subcategories.length} tools
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                {activeHub.highlightText && (
+                  <div className="sm:text-right shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/10">
+                    <div className="text-[11px] uppercase tracking-wider text-stone-400">
+                      Live Status
+                    </div>
+                    <div
+                      className={`font-mono tabular-nums text-sm sm:text-base font-bold mt-0.5 ${
+                        activeHub.isUrgent ? 'text-[#F6B48F]' : 'text-[#E0A282]'
+                      }`}
+                    >
+                      {activeHub.highlightText}
+                    </div>
                   </div>
+                )}
+              </div>
+            </section>
+
+            {/* Module Sub-Tiles inside the selected Workspace */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
+              {activeHub.modules.map((mod) => renderModuleTile(mod, false))}
+            </div>
+          </div>
+        ) : (
+          /* ============================================================ */
+          /* VIEW C: ADMIN ERP HOME — EXECUTIVE WELCOME + WORKSPACE HUBS  */
+          /* ============================================================ */
+          <div>
+            {/* Executive Welcome Hero */}
+            <section className="rounded-3xl bg-gradient-to-br from-[#23140C] via-[#1A0F0A] to-[#2E1A10] text-white p-5 sm:p-7 lg:p-8 mb-5 sm:mb-6 border border-[#3E2417] shadow-sm">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#DE9E74] tabular-nums">
+                    <span>{timeGreeting}</span>
+                    <span className="mx-2 text-[#DE9E74]/40">·</span>
+                    <span>{roleLabel}</span>
+                    <span className="mx-2 text-[#DE9E74]/40">·</span>
+                    <span className="sm:hidden">{shortDate}</span>
+                    <span className="hidden sm:inline">{fullDate}</span>
+                  </div>
+
+                  <h1 className="font-serif text-2xl sm:text-3xl lg:text-[38px] font-bold tracking-tight text-white mt-2 leading-[1.12] [text-wrap:balance]">
+                    Welcome, {userName}
+                  </h1>
+
+                  <p className="text-xs sm:text-sm text-stone-300 mt-2 max-w-2xl leading-relaxed">
+                    Your {allowedModules.length} ERP modules are organized into{' '}
+                    {visibleHubs.length} focused workspaces below. Open any workspace to access its
+                    modules, or search above to jump anywhere instantly.
+                  </p>
+                </div>
+
+                {/* Focused Primary Actions */}
+                <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+                  {isModuleAllowed('invoices') && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSubcategory('invoices', 'create-tax-invoice')}
+                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-[#CC8468] hover:bg-[#B86E52] text-[#1A0F0A] text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>New Invoice</span>
+                    </button>
+                  )}
+
+                  {isModuleAllowed('merchant-orders') && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSubcategory('merchant-orders', 'orders-pending')}
+                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      <ShoppingBag className="w-4 h-4 text-[#DE9E74]" />
+                      <span>
+                        Review Orders
+                        {operationalMetrics.pendingOrders > 0
+                          ? ` (${operationalMetrics.pendingOrders})`
+                          : ''}
+                      </span>
+                    </button>
+                  )}
+
+                  {currentUser && currentUser.role !== 'merchant' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPushModal(true)}
+                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/15 text-stone-200 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      <Bell className="w-4 h-4 text-[#DE9E74]" />
+                      <span>Push Alerts</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Pending Merchant POP Action Strip (only when POPs are awaiting admin verification) */}
+            {operationalMetrics.pendingPaymentApprovals > 0 && isModuleAllowed('payment-approvals') && (
+              <button
+                type="button"
+                onClick={() => onSelectSubcategory('payment-approvals', 'pending-approvals')}
+                className="w-full mb-5 p-3.5 sm:px-5 rounded-2xl bg-[#FFF7ED] hover:bg-[#FFEDD5]/70 border border-[#E6B89C] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <ShieldCheck className="w-5 h-5 text-[#9D4D32] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs sm:text-sm font-bold text-[#2B150A]">
+                      {operationalMetrics.pendingPaymentApprovals} Merchant Proof of Payment
+                      {operationalMetrics.pendingPaymentApprovals === 1 ? '' : 's'} awaiting your
+                      approval
+                    </span>
+                    <span className="hidden md:inline text-xs text-stone-600 ml-2">
+                      Invoice totals remain untouched until you verify and accept.
+                    </span>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-[#9D4D32] whitespace-nowrap inline-flex items-center gap-1 shrink-0">
+                  <span>Review Queue</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+
+            {/* Live Operational Summary Strip (Compact 2x2 on Phone, 4-Column on Desktop) */}
+            <section
+              aria-label="Live Operational Summary"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 mb-6 sm:mb-7"
+            >
+              <button
+                type="button"
+                onClick={() => onSelectModule('merchant-orders')}
+                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
+                    Pending Orders
+                  </span>
+                  <ShoppingBag className="w-4 h-4 text-[#B86643] shrink-0" />
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
+                    {operationalMetrics.pendingOrders}
+                  </span>
+                  <span className="text-[11px] text-[#9D4D32] font-medium hidden sm:inline-flex items-center gap-0.5">
+                    Review <ChevronRight className="w-3 h-3" />
+                  </span>
                 </div>
               </button>
-            );
-          })}
-        </div>
 
-        {/* Empty Search State */}
-        {filteredModules.length === 0 && (
-          <div className="text-center py-14 px-4 bg-[#FAF7F2]/60 rounded-2xl border border-stone-200 mt-4">
-            <Search className="w-10 h-10 mx-auto text-[#CC8468] mb-3" />
-            <h3 className="font-serif text-base sm:text-lg font-bold text-[#2B150A]">
-              No modules matching &ldquo;{searchQuery}&rdquo;
-            </h3>
-            <p className="text-xs text-stone-500 mt-1 max-w-md mx-auto">
-              Try searching by invoice, stock, POS, payroll, or reset your filter.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setActiveCategory('all');
-              }}
-              className="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Show All Modules
-            </button>
+              <button
+                type="button"
+                onClick={() => onSelectModule('invoices')}
+                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
+                    Unpaid Invoices
+                  </span>
+                  <FileText className="w-4 h-4 text-[#B86643] shrink-0" />
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <span
+                    className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                      operationalMetrics.overdueInvoices > 0 ? 'text-rose-700' : 'text-[#2B150A]'
+                    }`}
+                  >
+                    {operationalMetrics.unpaidInvoices}
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-stone-500 truncate">
+                    R{Math.round(operationalMetrics.totalBalanceDue).toLocaleString('en-ZA')}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectModule('enquiries')}
+                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
+                    New Enquiries
+                  </span>
+                  <Inbox className="w-4 h-4 text-[#B86643] shrink-0" />
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
+                    {operationalMetrics.newEnquiries}
+                  </span>
+                  <span className="text-[11px] text-stone-500 hidden sm:inline">
+                    Website &amp; Trade
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectModule('stock')}
+                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
+                    Out of Stock
+                  </span>
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${
+                      operationalMetrics.outOfStockCount > 0 ? 'text-rose-600' : 'text-[#B86643]'
+                    }`}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <span
+                    className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                      operationalMetrics.outOfStockCount > 0 ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {operationalMetrics.outOfStockCount}
+                  </span>
+                  <span className="text-[11px] text-stone-500 hidden sm:inline">
+                    {operationalMetrics.outOfStockCount > 0 ? 'Needs bake' : 'All stocked'}
+                  </span>
+                </div>
+              </button>
+            </section>
+
+            {/* Install App Banner (only in browser, never when already installed on Home Screen) */}
+            {!isStandalonePWA && (
+              <div className="mb-6">
+                <InstallAppBanner />
+              </div>
+            )}
+
+            {/* Section Header with Hub / All-Modules Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 sm:mb-5">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="font-serif text-lg sm:text-xl font-bold text-[#2B150A] tracking-tight">
+                  {showAllModulesMode ? 'All ERP Modules' : 'ERP Workspaces'}
+                </h2>
+                <span className="text-xs font-mono tabular-nums text-stone-500">
+                  {showAllModulesMode
+                    ? `${allowedModules.length} modules`
+                    : `${visibleHubs.length} workspaces · ${allowedModules.length} modules`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowAllModulesMode((prev) => !prev)}
+                className="inline-flex items-center gap-2 min-h-[40px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] text-xs font-semibold text-[#391E0F] transition-colors cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-[#B86643]" />
+                <span>
+                  {showAllModulesMode
+                    ? 'Group into Workspaces'
+                    : `View All ${allowedModules.length} Modules`}
+                </span>
+              </button>
+            </div>
+
+            {/* ============================================================ */}
+            {/* PRIMARY VIEW: 6 EXECUTIVE WORKSPACE HUB TILES                */}
+            {/* ============================================================ */}
+            {!showAllModulesMode ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+                {visibleHubs.map((hub) => {
+                  const HubIcon = hub.icon;
+                  const previewNames = hub.modules.slice(0, 4).map((m) => m.shortTitle);
+                  const remainingCount = Math.max(0, hub.modules.length - previewNames.length);
+
+                  return (
+                    <button
+                      key={hub.id}
+                      type="button"
+                      onClick={() => handleOpenHub(hub.id)}
+                      className="group relative flex flex-col justify-between p-5 sm:p-6 rounded-2xl bg-white border border-stone-200 hover:border-[#CC8468] hover:bg-[#FAF7F2]/40 shadow-2xs hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer text-left min-h-[212px] sm:min-h-[232px] select-none"
+                    >
+                      {/* Top Row: Hub Icon + Module Count & Live Signal */}
+                      <div className="flex items-start justify-between gap-3 w-full">
+                        <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-stone-200 group-hover:border-[#391E0F] group-hover:bg-[#391E0F] flex items-center justify-center text-[#391E0F] group-hover:text-[#E0A282] transition-colors shrink-0">
+                          <HubIcon className="w-6 h-6" />
+                        </div>
+
+                        <div className="text-right min-w-0">
+                          <div className="text-xs font-mono tabular-nums font-semibold text-stone-500">
+                            {hub.modules.length} {hub.modules.length === 1 ? 'module' : 'modules'}
+                          </div>
+                          {hub.highlightText && (
+                            <div
+                              className={`text-xs font-mono tabular-nums font-bold mt-0.5 truncate ${
+                                hub.isUrgent ? 'text-rose-700' : 'text-[#9D4D32]'
+                              }`}
+                            >
+                              {hub.highlightText}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Middle: Title, Description & Included Sub-Modules List */}
+                      <div className="mt-4 w-full">
+                        <h3 className="font-serif font-bold text-lg sm:text-xl text-[#2B150A] group-hover:text-[#391E0F] tracking-tight leading-snug">
+                          {hub.title}
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-stone-500 leading-relaxed mt-1.5 line-clamp-2">
+                          {hub.description}
+                        </p>
+
+                        {/* Unboxed scannable preview of contained modules */}
+                        <div className="mt-3 text-[11px] text-stone-600 leading-relaxed font-medium">
+                          {previewNames.join(' · ')}
+                          {remainingCount > 0 && (
+                            <span className="text-[#9D4D32] font-semibold">
+                              {' '}
+                              · +{remainingCount} more
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Footer: Total Tools & Open Affordance */}
+                      <div className="flex items-center justify-between pt-3.5 mt-4 border-t border-stone-100 w-full text-xs">
+                        <span className="font-mono tabular-nums text-stone-400">
+                          {hub.totalTools} tools inside
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#391E0F] group-hover:text-[#9D4D32] transition-colors">
+                          <span>Open Workspace</span>
+                          <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              /* ============================================================ */
+              /* OPTIONAL FLAT VIEW: ALL 29 MODULES GROUPED BY WORKSPACE      */
+              /* ============================================================ */
+              <div className="space-y-8">
+                {visibleHubs.map((hub) => {
+                  const HubIcon = hub.icon;
+                  return (
+                    <section key={hub.id}>
+                      <div className="flex items-center justify-between gap-2 pb-2.5 mb-3.5 border-b border-stone-200/80">
+                        <div className="flex items-center gap-2.5">
+                          <HubIcon className="w-4 h-4 text-[#B86643]" />
+                          <h3 className="font-serif text-base sm:text-lg font-bold text-[#2B150A]">
+                            {hub.title}
+                          </h3>
+                          <span className="text-xs font-mono tabular-nums text-stone-400">
+                            ({hub.modules.length})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHub(hub.id)}
+                          className="text-xs font-semibold text-[#9D4D32] hover:text-[#2B150A] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>Focus</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
+                        {hub.modules.map((mod) => renderModuleTile(mod, false))}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </main>
+
+      {/* Clean In-App Lock Screen Confirmation Modal (No browser window.confirm) */}
+      {showLockConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lock-confirm-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white border border-stone-200 shadow-2xl p-6">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FAF7F2] border border-stone-200 flex items-center justify-center text-[#391E0F]">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h2
+                  id="lock-confirm-title"
+                  className="font-serif text-lg font-bold text-[#2B150A]"
+                >
+                  Lock ERP Screen?
+                </h2>
+                <p className="text-xs text-stone-500">Default unlock PIN is 1234.</p>
+              </div>
+            </div>
+            <p className="text-xs text-stone-600 leading-relaxed mb-5">
+              Your session will stay active in the background and require the security PIN to resume.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowLockConfirm(false)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-stone-200 text-xs font-semibold text-stone-600 hover:bg-stone-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLockConfirm(false);
+                  lockApp();
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#2B150A] hover:bg-[#391E0F] text-white text-xs font-semibold cursor-pointer"
+              >
+                Lock Screen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
