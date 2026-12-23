@@ -399,7 +399,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                   <div className="text-[11px] text-neutral-400 mt-1 font-mono space-x-3">
                     <span>Reg No: {selectedCustomer.registrationNumber || 'N/A'}</span>
                     <span>·</span>
-                    <span>SARS VAT: {selectedCustomer.vatNumber || 'Exempt'}</span>
+                    <span>SARS VAT: {selectedCustomer.vatNumber || 'VAT 0'}</span>
                   </div>
                 </div>
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useERP } from '../context/ERPContext';
 import { CompanySettings } from '../types/erp';
+import { compressImageFileForCloud } from '../utils/cloudImageHelper';
 import {
   Building2,
   Save,
@@ -30,21 +31,22 @@ export const CompanySettingsView: React.FC = () => {
     { name: 'Apex Artisanal Logo', url: '/src/assets/images/apex_bakery_logo_1790773495656.jpg' },
   ];
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please upload an image file (PNG, JPG, SVG, WEBP).');
+    try {
+      const compressed = await compressImageFileForCloud(file, {
+        maxDimension: 512,
+        quality: 0.8,
+        maxDataUrlChars: 60_000,
+        preferPngForTransparency: true,
+      });
+      setForm(prev => ({ ...prev, logoUrl: compressed }));
+      setErrorMsg(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Please upload a valid JPG, PNG, or WebP image file.');
       setTimeout(() => setErrorMsg(null), 5000);
-      return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setForm(prev => ({ ...prev, logoUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

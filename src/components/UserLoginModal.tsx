@@ -5,10 +5,11 @@ import { LogIn, Key, X, Smartphone, AlertCircle, CheckCircle2 } from 'lucide-rea
 interface UserLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onGoToWebsite?: () => void;
 }
 
-export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, login, logout, users } = useERP();
+export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose, onGoToWebsite }) => {
+  const { currentUser, login, logout } = useERP();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -17,6 +18,9 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
 
   if (!isOpen) return null;
 
+  const isAdminSession = Boolean(currentUser && currentUser.role !== 'merchant');
+  const isMerchantSession = Boolean(currentUser && currentUser.role === 'merchant');
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -24,7 +28,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
     setLoading(true);
 
     try {
-      const user = await login(email, password);
+      const user = await login(email, password, { portal: 'admin' });
       setSuccessMsg(`Welcome, ${user.name}!`);
       setTimeout(() => {
         setEmail('');
@@ -43,10 +47,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white border border-[#E8DDD5] rounded-2xl p-6 sm:p-7 shadow-2xl relative text-[#2B150A]">
-        {currentUser && (
+        {isAdminSession && (
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 p-1.5 rounded-lg text-[#7A685D] hover:text-[#2B150A] hover:bg-[#FAF5F0] transition-colors"
+            className="absolute top-4 right-4 p-1.5 rounded-lg text-[#7A685D] hover:text-[#2B150A] hover:bg-[#FAF5F0] transition-colors cursor-pointer"
             title="Close"
           >
             <X className="w-5 h-5" />
@@ -60,18 +64,38 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
           </div>
           <div>
             <h2 className="text-lg font-serif font-bold text-[#2B150A] tracking-wide flex items-center gap-2">
-              <span>Savouré ERP</span>
+              <span>Savouré Admin ERP</span>
               <span className="text-[10px] font-sans font-semibold uppercase px-1.5 py-0.5 rounded bg-stone-100 text-[#391E0F] border border-stone-200">
-                Multi-Device
+                Staff Only
               </span>
             </h2>
             <p className="text-xs text-stone-500">
-              {currentUser
+              {isAdminSession && currentUser
                 ? `Currently signed in as ${currentUser.name}`
-                : 'Sign in with your enterprise credentials to access your business'}
+                : 'Sign in with your internal Admin ERP credentials'}
             </p>
           </div>
         </div>
+
+        {isMerchantSession && (
+          <div className="p-3 mb-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              <span>
+                You are signed in with a <strong>Merchant Portal</strong> account. Merchant logins cannot access the Admin ERP — sign in with an Admin account below or return to the Merchant Portal.
+              </span>
+            </div>
+            {onGoToWebsite && (
+              <button
+                type="button"
+                onClick={onGoToWebsite}
+                className="w-full py-2 px-3 rounded-lg bg-[#391E0F] hover:bg-[#2B150A] text-white font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Return to Merchant Portal &amp; Website
+              </button>
+            )}
+          </div>
+        )}
 
         {error && (
           <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
@@ -100,7 +124,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
                 autoFocus
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter username"
+                placeholder="Enter admin username"
                 className="w-full px-3.5 py-2.5 text-xs bg-stone-50 border border-stone-200 rounded-xl text-[#2B150A] placeholder-stone-400 focus:outline-none focus:border-[#CC8468] focus:bg-white shadow-2xs"
               />
             </div>
@@ -128,11 +152,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
             className="w-full py-2.5 px-4 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs cursor-pointer"
           >
             <LogIn className="w-4 h-4 text-[#E0A282]" />
-            <span>{loading ? 'Authenticating...' : 'Sign In'}</span>
+            <span>{loading ? 'Authenticating...' : 'Sign In to Admin ERP'}</span>
           </button>
         </form>
 
-        {currentUser && (
+        {isAdminSession && (
           <div className="mt-4 pt-3 border-t border-stone-200 flex items-center justify-between">
             <span className="text-[11px] text-[#7A685D]">Signed in on this device</span>
             <button
@@ -142,16 +166,26 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose 
                 setError(null);
                 setSuccessMsg('You have been signed out.');
               }}
-              className="text-[11px] text-rose-600 hover:text-rose-700 font-semibold"
+              className="text-[11px] text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
             >
               Sign Out of this Device
             </button>
           </div>
         )}
 
-        <div className="mt-4 pt-3 border-t border-[#E8DDD5] text-[11px] text-[#7A685D] text-center leading-relaxed">
-          <span>Enterprise database synchronized across multiple devices in real-time.</span>
-          <div className="mt-0.5 text-[10px] text-[#A8988D]">Only signed-in Super Admins can manage and create users.</div>
+        <div className="mt-4 pt-3 border-t border-[#E8DDD5] text-[11px] text-[#7A685D] text-center leading-relaxed space-y-1">
+          <span>Admin &amp; internal staff access only. Merchant accounts must sign in via the Merchant Portal.</span>
+          {onGoToWebsite && !isMerchantSession && (
+            <div>
+              <button
+                type="button"
+                onClick={onGoToWebsite}
+                className="text-[11px] font-semibold text-[#9D4D32] hover:underline cursor-pointer"
+              >
+                Go to Public Website &amp; Merchant Portal →
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

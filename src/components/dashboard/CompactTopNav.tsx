@@ -63,7 +63,7 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
   const ModuleIcon = currentModule.icon;
 
   const isModuleAllowed = (moduleId: string): boolean => {
-    if (!currentUser) return true;
+    if (!currentUser || currentUser.role === 'merchant') return false;
     if (currentUser.role === 'super_admin') return true;
     const perms = currentUser.permissions;
     if (!perms) return false;

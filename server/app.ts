@@ -119,10 +119,11 @@ app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
+  const { email, password, portal } = req.body;
   const db = getDatabase();
   const cleanEmail = (email || '').toLowerCase().trim();
   const cleanPassword = (password || '').trim();
+  const requestedPortal = portal === 'admin' || portal === 'merchant' ? portal : undefined;
 
   let user = db.users.find(
     (u) =>
@@ -217,6 +218,25 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     });
     saveDatabase(db);
     return res.status(401).json({ error: 'Incorrect password. Please verify your password and try again.' });
+  }
+
+  // Strictly prevent Merchant accounts from signing into the Admin ERP
+  if (requestedPortal === 'admin' && user.role === 'merchant') {
+    db.loginLogs.unshift({
+      id: 'log_' + Date.now(),
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      action: 'LOGIN',
+      status: 'FAILED',
+      timestamp: new Date().toISOString(),
+      device: req.headers['user-agent'] || 'Web Browser',
+      details: 'Login blocked: Merchant account attempted Admin ERP sign-in',
+    });
+    saveDatabase(db);
+    return res.status(403).json({
+      error: 'Merchant accounts cannot sign in to the Admin ERP. Please use the Merchant Portal login.',
+    });
   }
 
   // Portal access is always open 24/7 for merchants (ordering window only governs order submissions)
@@ -1387,7 +1407,8 @@ app.post('/api/sync', (req: Request, res: Response) => {
   try {
     const payload = req.body;
     if (payload && typeof payload === 'object') {
-      const current = getDatabase();
+      const current = getDatabase() as any;
+
       // Merge attendanceRecords by ID (keeping latest updatedAt) so worker QR punches are never lost
       let mergedAttendance = current.attendanceRecords || [];
       if (Array.isArray(payload.attendanceRecords)) {
@@ -1406,12 +1427,22 @@ app.post('/api/sync', (req: Request, res: Response) => {
           (a, b) => new Date(b.clockInIso).getTime() - new Date(a.clockInIso).getTime()
         );
       }
-      const updated = {
+
+      const updated: any = {
         ...current,
         ...payload,
         attendanceRecords: mergedAttendance,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
       };
+
+      // Keep high-volume log arrays bounded on the server mirror as well
+      if (Array.isArray(updated.loginLogs) && updated.loginLogs.length > 200) {
+        updated.loginLogs = updated.loginLogs.slice(0, 200);
+      }
+      if (Array.isArray(updated.liveNews) && updated.liveNews.length > 80) {
+        updated.liveNews = updated.liveNews.slice(0, 80);
+      }
+
       saveDatabase(updated);
       res.json({ success: true, lastUpdated: updated.lastUpdated });
     } else {

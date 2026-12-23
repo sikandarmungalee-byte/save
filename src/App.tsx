@@ -34,6 +34,7 @@ import { AttendanceClockView } from './components/AttendanceClockView';
 import { WorkerClockStationView } from './components/WorkerClockStationView';
 import { ShowcaseApp } from './components/showcase/ShowcaseApp';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { CloudSyncAlertBanner } from './components/CloudSyncAlertBanner';
 import { ShieldCheck } from 'lucide-react';
 
 // New Square-Tile Architecture Components
@@ -108,8 +109,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({
 
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
 
-  // Automatically prompt for sign-in or initial setup if no user is active
-  const shouldShowLogin = isLoginModalOpen || !currentUser;
+  // Strictly require a signed-in non-merchant Admin ERP account
+  const isAuthorizedAdminUser = Boolean(currentUser && currentUser.role !== 'merchant');
+  const shouldShowLogin = isLoginModalOpen || !isAuthorizedAdminUser;
 
   // Resolve current active module object
   const activeModule: ERPModule | undefined = currentModuleId
@@ -151,9 +153,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({
     setCurrentSubcategoryId(null);
   };
 
-  // Permission check for active user
+  // Permission check for active user (strictly block merchant accounts from Admin ERP)
   const isModuleAllowed = (moduleId: string): boolean => {
-    if (!currentUser) return true;
+    if (!currentUser || currentUser.role === 'merchant') return false;
     if (currentUser.role === 'super_admin') return true;
     const perms = currentUser.permissions;
     if (!perms) return false;
@@ -517,6 +519,19 @@ const MainLayout: React.FC<MainLayoutProps> = ({
     }
   };
 
+  // Never render Admin ERP workspace, tiles, KPIs, or live news until a valid non-merchant Admin user is signed in
+  if (!isAuthorizedAdminUser) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#FAF5F0] text-[#2B150A] flex flex-col font-sans">
+        <UserLoginModal
+          isOpen={true}
+          onClose={() => setIsLoginModalOpen(false)}
+          onGoToWebsite={onGoToWebsite}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip bg-white text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
       {/* Security PIN Screen Lock Overlay */}
@@ -529,6 +544,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({
       <UserLoginModal
         isOpen={shouldShowLogin}
         onClose={() => setIsLoginModalOpen(false)}
+        onGoToWebsite={onGoToWebsite}
       />
 
       {/* SCREEN 1: MAIN SQUARE-TILE DASHBOARD HOMEPAGE */}
@@ -756,6 +772,7 @@ export default function App() {
     <ErrorBoundary>
       <ERPProvider>
         <AppContent />
+        <CloudSyncAlertBanner />
       </ERPProvider>
     </ErrorBoundary>
   );

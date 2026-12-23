@@ -53,7 +53,7 @@ import {
   formatDurationHM,
 } from '../utils/southAfricaTime';
 import { db, testFirebaseConnection, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../lib/firebase';
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { LEGACY_SHOWCASE_IDS, SHOWCASE_COLLECTION, ShowcaseProductItem } from '../components/showcase/showcaseData';
 import { dispatchOrderPushNotification } from '../lib/fcmNotifications';
 import { dispatchAppPushEvent } from '../lib/pushClient';
@@ -65,6 +65,14 @@ import {
   evaluateMerchantOrderMOQ,
 } from '../utils/merchantRules';
 import { savePaymentProof } from '../utils/paymentProofStorage';
+import {
+  MERGEABLE_ID_COLLECTIONS,
+  CollectionBaselineMap,
+  buildServerBaselineSnapshot,
+  updateBaselineForKeys,
+  threeWayMergeCollection,
+  enforceCloudPayloadBudget,
+} from '../utils/cloudMergeHelper';
 
 // Safe API caller for local / server endpoints
 async function safeFetchJson<T = any>(
@@ -319,7 +327,7 @@ function stripLegacyDemoData(raw: Partial<ERPDatabase>): { cleaned: Partial<ERPD
 interface ERPContextType {
   currentUser: User | null;
   setCurrentUser: (u: User | null) => void;
-  login: (email: string, password: string) => Promise<User>;
+  login: (email: string, password: string, options?: { portal?: 'admin' | 'merchant' }) => Promise<User>;
   logout: () => void;
   users: User[];
   company: CompanySettings;
@@ -344,6 +352,10 @@ interface ERPContextType {
   unlockApp: (pin: string) => boolean;
   syncStatus: 'synced' | 'syncing' | 'offline';
   lastSynced: string | null;
+  cloudSyncError: string | null;
+  pendingRetryCount: number;
+  retryCloudSync: () => Promise<void>;
+  dismissCloudSyncError: () => void;
   refreshData: () => Promise<void>;
   
   // User Management
@@ -771,12 +783,27 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('syncing');
   const [lastSynced, setLastSynced] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [pendingRetryCount, setPendingRetryCount] = useState<number>(0);
 
   const isWritingCloud = useRef(false);
+  const syncStatusRef = useRef<'synced' | 'syncing' | 'offline'>(syncStatus);
+  useEffect(() => {
+    syncStatusRef.current = syncStatus;
+  }, [syncStatus]);
+  const currentUserRef = useRef<User | null>(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
   const lastSyncedTimestampRef = useRef<number>(0);
+  const lastServerSnapshotMsRef = useRef<number>(0);
   const hasCleanedCloudDemoRef = useRef<boolean>(false);
+  const hasHealedInvoicesRef = useRef<boolean>(false);
   const hasFirestoreSnapshotRef = useRef<boolean>(false);
   const lastSafetyBackupTsRef = useRef<number>(0);
+  const serverBaselineRef = useRef<CollectionBaselineMap>({});
+  const cloudWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingFailedWritesRef = useRef<Array<Partial<ERPDatabase>>>([]);
   const merchantSettingsRef = useRef<MerchantPortalSettings>(merchantSettings);
   useEffect(() => {
     merchantSettingsRef.current = merchantSettings;
@@ -888,49 +915,173 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  // Synchronize state directly to Cloud Firestore (multi-device real-time sync)
-  const syncToCloud = useCallback(async (data: Partial<ERPDatabase>) => {
-    isWritingCloud.current = true;
-    setSyncStatus('syncing');
-    const nowIso = new Date().toISOString();
-    lastSyncedTimestampRef.current = Date.now();
-    const sanitized = sanitizeForCloud(data);
-    let firestoreOk = false;
-
-    try {
-      await setDoc(doc(db, 'erp', 'main'), {
-        ...sanitized,
-        lastUpdated: nowIso,
-      }, { merge: true });
-      firestoreOk = true;
-      setSyncStatus('synced');
-      setLastSynced(new Date().toLocaleTimeString());
-    } catch (err: any) {
-      if (isFirestoreOfflineError(err)) {
-        console.warn('[Firebase Cloud Sync] Client operating offline; changes cached locally.');
-      } else {
-        handleFirestoreError(err, OperationType.WRITE, 'erp/main');
-      }
-      setSyncStatus('offline');
-    }
-
-    // Background mirror to Node.js backend database when reachable
-    try {
-      await safeFetchJson('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...sanitized, lastUpdated: nowIso }),
-      });
-    } catch (serverErr: any) {
-      if (!firestoreOk) {
-        console.warn('[Server Sync Notice]:', serverErr?.message);
-      }
-    }
-
-    setTimeout(() => {
-      isWritingCloud.current = false;
-    }, 600);
+  const dismissCloudSyncError = useCallback(() => {
+    setCloudSyncError(null);
   }, []);
+
+  // Queue a failed cloud write so it is automatically retried when connectivity returns
+  const enqueueFailedCloudWrite = useCallback((payload: Partial<ERPDatabase>) => {
+    const queue = pendingFailedWritesRef.current;
+    if (queue.length > 0) {
+      // Merge into the latest queued delta to avoid unbounded growth
+      queue[queue.length - 1] = { ...queue[queue.length - 1], ...payload };
+    } else {
+      queue.push(payload);
+    }
+    setPendingRetryCount(queue.length);
+  }, []);
+
+  // Synchronize state directly to Cloud Firestore using atomic 3-way-merge transactions
+  // so simultaneous users (merchants, staff, workers, admins) NEVER overwrite each other's records.
+  const syncToCloud = useCallback(async (data: Partial<ERPDatabase>) => {
+    const sanitized = sanitizeForCloud(data) as Partial<ERPDatabase>;
+
+    const executeWrite = async () => {
+      isWritingCloud.current = true;
+      setSyncStatus('syncing');
+      const nowIso = new Date().toISOString();
+      lastSyncedTimestampRef.current = Date.now();
+      let firestoreOk = false;
+      let committedPayload: Record<string, any> = sanitized as Record<string, any>;
+
+      try {
+        const erpRef = doc(db, 'erp', 'main');
+        const writtenFields = await runTransaction(db, async (tx) => {
+          const snap = await tx.get(erpRef);
+          const serverData = snap.exists() ? (snap.data() as Record<string, any>) : {};
+
+          const mergedFields: Record<string, any> = {};
+          const mergeableSet = new Set<string>(MERGEABLE_ID_COLLECTIONS as readonly string[]);
+
+          for (const [key, incomingVal] of Object.entries(sanitized)) {
+            if (mergeableSet.has(key) && Array.isArray(incomingVal)) {
+              if (snap.exists() && Array.isArray(serverData[key])) {
+                mergedFields[key] = threeWayMergeCollection(
+                  incomingVal,
+                  serverData[key],
+                  serverBaselineRef.current[key]
+                );
+              } else {
+                mergedFields[key] = incomingVal;
+              }
+            } else {
+              mergedFields[key] = incomingVal;
+            }
+          }
+
+          // Enforce document size budget so erp/main never exceeds Firestore's 1 MiB limit
+          const projectedDoc = {
+            ...serverData,
+            ...mergedFields,
+            lastUpdated: nowIso,
+          };
+          const { payload: budgetedDoc, estimatedBytes, trimmed } = enforceCloudPayloadBudget(projectedDoc);
+
+          if (trimmed) {
+            if (Array.isArray(budgetedDoc.loginLogs)) {
+              mergedFields.loginLogs = budgetedDoc.loginLogs;
+            }
+            if (Array.isArray(budgetedDoc.liveNews)) {
+              mergedFields.liveNews = budgetedDoc.liveNews;
+            }
+          }
+
+          if (estimatedBytes > 1_020_000) {
+            throw new Error(
+              'CLOUD_DOC_SIZE_LIMIT: Cloud database document is near the 1 MB limit. Please archive older records or remove large embedded files before saving.'
+            );
+          }
+
+          tx.set(
+            erpRef,
+            {
+              ...mergedFields,
+              lastUpdated: nowIso,
+            },
+            { merge: true }
+          );
+
+          return mergedFields;
+        });
+
+        committedPayload = writtenFields;
+        updateBaselineForKeys(serverBaselineRef.current, writtenFields, Object.keys(writtenFields));
+        firestoreOk = true;
+        lastServerSnapshotMsRef.current = Date.now();
+        setSyncStatus('synced');
+        setLastSynced(new Date().toLocaleTimeString());
+        setCloudSyncError(null);
+      } catch (err: any) {
+        const rawMsg = String(err?.message || '');
+        const lowerMsg = rawMsg.toLowerCase();
+
+        if (rawMsg.includes('CLOUD_DOC_SIZE_LIMIT') || lowerMsg.includes('exceeds the maximum allowed size')) {
+          handleFirestoreError(err, OperationType.WRITE, 'erp/main');
+          setCloudSyncError(
+            'Cloud save hit the 1 MB document limit. Your changes are kept locally — please reduce large image uploads or archive old records.'
+          );
+          setSyncStatus('offline');
+        } else if (lowerMsg.includes('quota exceeded') || lowerMsg.includes('resource-exhausted')) {
+          handleFirestoreError(err, OperationType.WRITE, 'erp/main');
+          enqueueFailedCloudWrite(sanitized);
+          setCloudSyncError(
+            'Daily cloud database quota reached. Your changes are saved locally and queued — quota resets daily at midnight Pacific time.'
+          );
+          setSyncStatus('offline');
+        } else if (isFirestoreOfflineError(err)) {
+          console.warn('[Firebase Cloud Sync] Client operating offline; changes cached locally and queued for retry.');
+          enqueueFailedCloudWrite(sanitized);
+          setCloudSyncError(
+            'Internet connection interrupted — your changes are saved locally and will sync automatically when you reconnect.'
+          );
+          setSyncStatus('offline');
+        } else {
+          handleFirestoreError(err, OperationType.WRITE, 'erp/main');
+          enqueueFailedCloudWrite(sanitized);
+          setCloudSyncError(
+            'Cloud save encountered a temporary error. Your changes are saved locally — click Retry Save to sync now.'
+          );
+          setSyncStatus('offline');
+        }
+      }
+
+      // Background mirror to Node.js backend database when reachable
+      try {
+        await safeFetchJson('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...committedPayload, lastUpdated: nowIso }),
+        });
+      } catch (serverErr: any) {
+        if (!firestoreOk) {
+          console.warn('[Server Sync Notice]:', serverErr?.message);
+        }
+      }
+
+      setTimeout(() => {
+        isWritingCloud.current = false;
+      }, 450);
+    };
+
+    const nextInChain = cloudWriteChainRef.current.then(executeWrite, executeWrite);
+    cloudWriteChainRef.current = nextInChain.catch(() => {});
+    return nextInChain;
+  }, [enqueueFailedCloudWrite]);
+
+  // Flush any queued offline/failed cloud writes
+  const retryCloudSync = useCallback(async () => {
+    const queued = pendingFailedWritesRef.current.splice(0, pendingFailedWritesRef.current.length);
+    setPendingRetryCount(0);
+    if (queued.length === 0) {
+      setCloudSyncError(null);
+      return;
+    }
+    const mergedPending = queued.reduce<Partial<ERPDatabase>>(
+      (acc, chunk) => ({ ...acc, ...chunk }),
+      {}
+    );
+    await syncToCloud(mergedPending);
+  }, [syncToCloud]);
 
   // Apply an authoritative database snapshot across all 24 collections
   const applyDatabaseSnapshot = useCallback((
@@ -982,8 +1133,19 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setInvoices(healedInvs);
       cleaned.invoices = healedInvs;
-      if (changed && !isWritingCloud.current && persistCleanedToCloud) {
-        syncToCloud({ invoices: healedInvs });
+      // Only run one-time invoice heal persistence from an Admin session (never from concurrent merchant listeners)
+      const isSignedInAdmin = Boolean(currentUserRef.current && currentUserRef.current.role !== 'merchant');
+      if (
+        changed &&
+        isSignedInAdmin &&
+        !hasHealedInvoicesRef.current &&
+        !isWritingCloud.current &&
+        persistCleanedToCloud
+      ) {
+        hasHealedInvoicesRef.current = true;
+        setTimeout(() => {
+          void syncToCloud({ invoices: healedInvs });
+        }, 1200);
       }
     }
 
@@ -1117,7 +1279,9 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         firestoreLoaded = true;
         if (snap.exists()) {
           const cloudData = snap.data() as Partial<ERPDatabase>;
-          applyDatabaseSnapshot(cloudData, { respectEmptyArrays: true });
+          const { cleaned } = applyDatabaseSnapshot(cloudData, { respectEmptyArrays: true });
+          serverBaselineRef.current = buildServerBaselineSnapshot(cleaned);
+          lastServerSnapshotMsRef.current = Date.now();
         }
         setSyncStatus('synced');
         setLastSynced(new Date().toLocaleTimeString());
@@ -1159,6 +1323,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // REAL-TIME CLOUD FIRESTORE & SERVER SYNCHRONIZATION
   useEffect(() => {
     let mounted = true;
+    let backupTimerId: ReturnType<typeof setTimeout> | null = null;
     setSyncStatus('syncing');
 
     // Verify live Cloud Firestore connectivity on boot
@@ -1189,8 +1354,18 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           persistCleanedToCloud: true,
         });
 
-        // If cloud document still held legacy demo artifacts, permanently scrub them once
-        if (stripped && !hasCleanedCloudDemoRef.current) {
+        // Update 3-way merge baseline whenever an authoritative server snapshot arrives
+        if (!snapshot.metadata.fromCache) {
+          serverBaselineRef.current = buildServerBaselineSnapshot(cleaned);
+          lastServerSnapshotMsRef.current = Date.now();
+        }
+
+        const isSignedInAdmin = Boolean(
+          currentUserRef.current && currentUserRef.current.role !== 'merchant'
+        );
+
+        // If cloud document still held legacy demo artifacts, scrub once from an Admin session (outside snapshot tick)
+        if (stripped && isSignedInAdmin && !hasCleanedCloudDemoRef.current) {
           hasCleanedCloudDemoRef.current = true;
           const scrubPayload = sanitizeForCloud({
             users: cleaned.users,
@@ -1208,15 +1383,17 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             categories: cleaned.categories ?? [],
             lastUpdated: new Date().toISOString(),
           });
-          setDoc(doc(db, 'erp', 'main'), scrubPayload, { merge: true }).catch(() => {});
-          safeFetchJson('/api/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(scrubPayload),
-          }).catch(() => {});
+          setTimeout(() => {
+            setDoc(doc(db, 'erp', 'main'), scrubPayload, { merge: true }).catch(() => {});
+            safeFetchJson('/api/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(scrubPayload),
+            }).catch(() => {});
+          }, 1500);
         }
 
-        // Periodic automatic cloud safety backup whenever live non-empty ERP data is present (max once per 15 min)
+        // Scheduled Admin-only safety backup (max once per 30 min, deferred outside onSnapshot)
         const hasRealBusinessData =
           (cleaned.products?.length || 0) > 0 ||
           (cleaned.customers?.length || 0) > 0 ||
@@ -1224,24 +1401,29 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           (cleaned.merchantOrders?.length || 0) > 0;
         const nowMs = Date.now();
         if (
+          isSignedInAdmin &&
           hasRealBusinessData &&
           !snapshot.metadata.fromCache &&
-          nowMs - lastSafetyBackupTsRef.current > 15 * 60 * 1000
+          nowMs - lastSafetyBackupTsRef.current > 30 * 60 * 1000
         ) {
           lastSafetyBackupTsRef.current = nowMs;
-          const backupDoc = sanitizeForCloud({
-            ...cleaned,
-            backupSavedAt: new Date().toISOString(),
-          });
-          setDoc(doc(db, 'erp_backups', 'latest_nonempty'), backupDoc, { merge: false }).catch(() => {});
+          const { payload: safeBackup } = enforceCloudPayloadBudget(
+            sanitizeForCloud({
+              ...cleaned,
+              backupSavedAt: new Date().toISOString(),
+            })
+          );
+          if (backupTimerId) clearTimeout(backupTimerId);
+          backupTimerId = setTimeout(() => {
+            if (!mounted) return;
+            setDoc(doc(db, 'erp_backups', 'latest_nonempty'), safeBackup, { merge: false }).catch(() => {});
+          }, 8000);
         }
 
         setSyncStatus('synced');
         setLastSynced(new Date().toLocaleTimeString());
       } else {
         // CRITICAL DATA PROTECTION: Never overwrite erp/main with empty arrays when !snapshot.exists().
-        // A transient offline/cache miss can emit !snapshot.exists() before the server responds;
-        // calling setDoc(initialPayload) here previously risked wiping the entire database.
         if (snapshot.metadata.fromCache) {
           return;
         }
@@ -1259,27 +1441,37 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncStatus('offline');
     });
 
-    const handleFocusSync = () => {
-      refreshData();
+    // Only re-fetch when coming back online or returning to a stale/offline tab (>5 min),
+    // avoiding redundant Firestore reads on every tab switch while onSnapshot is live.
+    const handleOnlineReconnect = () => {
+      if (pendingFailedWritesRef.current.length > 0) {
+        void retryCloudSync();
+      }
+      void refreshData();
     };
+
     const handleVisibilitySync = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        refreshData();
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      if (pendingFailedWritesRef.current.length > 0) {
+        void retryCloudSync();
+      }
+      const isStale = Date.now() - lastServerSnapshotMsRef.current > 5 * 60 * 1000;
+      if (syncStatusRef.current === 'offline' || isStale) {
+        void refreshData();
       }
     };
 
-    window.addEventListener('focus', handleFocusSync);
-    window.addEventListener('online', handleFocusSync);
+    window.addEventListener('online', handleOnlineReconnect);
     document.addEventListener('visibilitychange', handleVisibilitySync);
 
     return () => {
       mounted = false;
+      if (backupTimerId) clearTimeout(backupTimerId);
       unsub();
-      window.removeEventListener('focus', handleFocusSync);
-      window.removeEventListener('online', handleFocusSync);
+      window.removeEventListener('online', handleOnlineReconnect);
       document.removeEventListener('visibilitychange', handleVisibilitySync);
     };
-  }, [applyDatabaseSnapshot, refreshData]);
+  }, [applyDatabaseSnapshot, refreshData, retryCloudSync]);
 
   // User Login Logs & Security Audit
   const recordLoginLog = useCallback(async (logData: Partial<UserLoginLog>) => {
@@ -1305,9 +1497,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser, persistToLocal, syncToCloud]);
 
   // Authentication: Login & Logout (supports username or email)
-  const login = async (identifier: string, password: string): Promise<User> => {
+  const login = async (
+    identifier: string,
+    password: string,
+    options?: { portal?: 'admin' | 'merchant' }
+  ): Promise<User> => {
     const cleanId = identifier.trim().toLowerCase();
     const cleanPassword = password.trim();
+    const portal = options?.portal;
 
     // Check Master Admin credentials (tolerant to username 'admin' or email, and password casing)
     if (cleanId === 'admin@savoure.co.za' || cleanId === 'admin') {
@@ -1391,7 +1588,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await safeFetchJson<{ success: boolean; user: User }>('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: identifier.trim(), password: password.trim() }),
+          body: JSON.stringify({ email: identifier.trim(), password: password.trim(), portal }),
         });
         if (res.ok && res.data?.user && !isLegacyDemoUser(res.data.user)) {
           matchedUser = res.data.user;
@@ -1399,7 +1596,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           throw new Error(res.error);
         }
       } catch (err: any) {
-        if (err?.message && (err.message.includes('closed') || err.message.includes('paused') || err.message.includes('window') || err.message.includes('disabled'))) {
+        if (
+          err?.message &&
+          (err.message.includes('closed') ||
+            err.message.includes('paused') ||
+            err.message.includes('window') ||
+            err.message.includes('disabled') ||
+            err.message.includes('Merchant accounts') ||
+            err.message.includes('Admin ERP'))
+        ) {
           throw err;
         }
       }
@@ -1432,6 +1637,21 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           details: 'Login blocked: User account is inactive/suspended',
         });
         throw new Error('This user account has been disabled by an administrator.');
+      }
+
+      // Strictly prevent Merchant accounts from signing into the Admin ERP
+      if (portal === 'admin' && matchedUser.role === 'merchant') {
+        await recordLoginLog({
+          userId: matchedUser.id,
+          userName: matchedUser.name,
+          userEmail: matchedUser.email,
+          action: 'LOGIN',
+          status: 'FAILED',
+          details: 'Login blocked: Merchant account attempted Admin ERP sign-in',
+        });
+        throw new Error(
+          'Merchant accounts cannot access the Admin ERP. Please sign in through the Merchant Portal instead.'
+        );
       }
 
       // Portal access is always open 24/7 for merchants; ordering window & cutoff apply when placing orders
@@ -5637,6 +5857,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         unlockApp,
         syncStatus,
         lastSynced,
+        cloudSyncError,
+        pendingRetryCount,
+        retryCloudSync,
+        dismissCloudSyncError,
         refreshData,
         createUser,
         updateUser,

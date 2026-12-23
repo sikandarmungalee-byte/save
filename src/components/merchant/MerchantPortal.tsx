@@ -2688,8 +2688,8 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                     <span className="font-mono text-emerald-700 font-semibold">Included (Free)</span>
                   </div>
                   <div className="flex justify-between text-[#66483B]">
-                    <span>VAT (0% - Staple Food Exemption)</span>
-                    <span className="font-mono font-semibold text-emerald-700">{currencySymbol} 0.00 (Zero-Rated)</span>
+                    <span>VAT 0</span>
+                    <span className="font-mono font-semibold text-emerald-700">{currencySymbol} 0.00</span>
                   </div>
                   <div className="flex justify-between text-base font-serif font-bold text-[#2B150A] pt-2 border-t border-[#E8D9CD]">
                     <span>Total Order Amount</span>
@@ -3577,8 +3577,8 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 <span className="font-mono text-emerald-700 font-semibold">Included (Free)</span>
               </div>
               <div className="flex justify-between text-[#66483B]">
-                <span>VAT (0% - Staple Food Exemption)</span>
-                <span className="font-mono text-emerald-700 font-semibold">R 0.00 (Zero-Rated)</span>
+                <span>VAT 0</span>
+                <span className="font-mono text-emerald-700 font-semibold">R 0.00</span>
               </div>
               <div className="flex justify-between text-base font-serif font-bold text-[#2B150A] pt-2 border-t border-[#E8D9CD]">
                 <span>Grand Total (ZAR)</span>

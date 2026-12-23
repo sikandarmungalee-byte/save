@@ -1754,7 +1754,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({ initialTab = 'ov
                 <tr>
                   <td className="py-2.5 px-4 text-[#EDE6DE]">
                     <span className="font-mono text-[#DE9E74] font-bold mr-2">Box 2:</span>
-                    Zero-Rated Supplies (Exports / Exempt Foodstuffs)
+                    VAT 0 Supplies
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono text-[#8A776B]">{currency} 0.00</td>
                 </tr>

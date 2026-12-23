@@ -275,7 +275,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
 
   // Permission check for current user
   const isModuleAllowed = (moduleId: string): boolean => {
-    if (!currentUser) return true;
+    if (!currentUser || currentUser.role === 'merchant') return false;
     if (currentUser.role === 'super_admin') return true;
     const perms = currentUser.permissions;
     if (!perms) return false;

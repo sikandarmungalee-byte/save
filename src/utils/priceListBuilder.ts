@@ -296,7 +296,7 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
       row.dimensions,
     ];
     if (showMoq) cols.push(row.moq > 0 ? row.moq : 'Standard');
-    if (showVat) cols.push(row.vatApplicable ? '15% VAT' : 'Zero-Rated');
+    if (showVat) cols.push(row.vatApplicable ? '15% VAT' : 'VAT 0');
     if (isSpecial && showStd) {
       cols.push(row.standardPrice.toFixed(2));
       cols.push(row.effectivePrice.toFixed(2));
@@ -375,7 +375,7 @@ export function buildPriceListHtml(
             </td>
             <td>${escapeHtml(row.packSpec)}${row.dimensions && row.dimensions !== 'Standard' ? `<div class="dim-sub">${escapeHtml(row.dimensions)}</div>` : ''}</td>
             ${showMoq ? `<td class="num">${row.moq > 0 ? escapeHtml(row.moq) : '—'}</td>` : ''}
-            ${showVat ? `<td class="center">${row.vatApplicable ? '15% VAT' : 'Zero-Rated'}</td>` : ''}
+            ${showVat ? `<td class="center">${row.vatApplicable ? '15% VAT' : 'VAT 0'}</td>` : ''}
             ${
               isSpecial && showStd
                 ? `<td class="num muted">${escapeHtml(list.currencySymbol)} ${row.standardPrice.toFixed(2)}</td>

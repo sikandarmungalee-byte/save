@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useERP } from '../context/ERPContext';
 import { StockPurchase, StockItemStatus, StockPurchaseItem, StockMovement, StockMovementType, Product } from '../types/erp';
 import { BarcodeScanner, BarcodeMetadata, parseBarcodeMetadata } from './BarcodeScanner';
+import { compressImageFileForCloud } from '../utils/cloudImageHelper';
 import {
   Package,
   Plus,
@@ -101,6 +102,7 @@ export const StockCapturingView: React.FC<StockCapturingViewProps> = ({
 
   // New Purchase Modal State
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(initialOpenCreate);
+  const [slipUploadError, setSlipUploadError] = useState<string | null>(null);
   const [purchaseForm, setPurchaseForm] = useState({
     supplierName: '',
     supplierInvoiceNumber: '',
@@ -303,24 +305,23 @@ export const StockCapturingView: React.FC<StockCapturingViewProps> = ({
     }
   };
 
-  // Handle Slip File Upload
-  const handleSlipFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle Slip File Upload (automatically compressed so cloud storage stays fast and under Firestore 1 MiB limit)
+  const handleSlipFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload an image file (PNG, JPG, JPEG, WEBP).');
-      return;
+    setSlipUploadError(null);
+    try {
+      const compressed = await compressImageFileForCloud(file, {
+        maxDimension: 900,
+        quality: 0.7,
+        maxDataUrlChars: 80_000,
+      });
+      setPurchaseForm((prev) => ({ ...prev, slipImageUrl: compressed }));
+    } catch (err: any) {
+      setSlipUploadError(err?.message || 'Please upload a valid JPG, PNG, or WebP slip photo.');
+    } finally {
+      e.target.value = '';
     }
-
-    // Read as Base64 for instant local preview and persistent cloud storage
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPurchaseForm((prev) => ({ ...prev, slipImageUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   // Add Item Line to Purchase
@@ -1676,8 +1677,14 @@ export const StockCapturingView: React.FC<StockCapturingViewProps> = ({
                       <span>{purchaseForm.slipImageUrl ? 'Change Slip Photo' : 'Upload or Snap Slip Photo'}</span>
                     </label>
                     <p className="text-[11px] text-[#8A776B] mt-1.5">
-                      Supports phone camera snapshots and high-res store receipts (JPG, PNG). Automatically synced to cloud.
+                      Supports phone camera snapshots and store receipts (JPG, PNG, WebP). Automatically compressed &amp; synced to cloud.
                     </p>
+                    {slipUploadError && (
+                      <p className="text-[11px] text-red-400 mt-1 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{slipUploadError}</span>
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { useERP } from '../../context/ERPContext';
 import { BusinessSettings as BusinessSettingsType } from '../../types/erp';
+import { compressImageFileForCloud } from '../../utils/cloudImageHelper';
 import {
   Building2,
   Upload,
@@ -27,22 +28,22 @@ export const BusinessSettings: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        setError('Image file is too large. Please select an image under 3MB.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result) {
-          setForm((prev) => ({ ...prev, logo: result }));
-          setError(null);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const compressed = await compressImageFileForCloud(file, {
+        maxDimension: 512,
+        quality: 0.8,
+        maxDataUrlChars: 60_000,
+        preferPngForTransparency: true,
+      });
+      setForm((prev) => ({ ...prev, logo: compressed }));
+      setError(null);
+    } catch (err: any) {
+      setError(err?.message || 'Could not process logo image. Please upload a JPG, PNG, or WebP file.');
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 

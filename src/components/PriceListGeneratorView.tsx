@@ -972,7 +972,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                           )}
                           {showVatColumn && (
                             <td className="py-3 px-4 text-center text-stone-600 whitespace-nowrap">
-                              {row.vatApplicable ? '15% VAT' : 'Zero-Rated'}
+                              {row.vatApplicable ? '15% VAT' : 'VAT 0'}
                             </td>
                           )}
                           {effectiveMode === 'special' && showStandardPriceColumn ? (

@@ -654,7 +654,7 @@ export const POSModuleView: React.FC<POSModuleViewProps> = ({ initialSubcategory
                       onChange={(e) => setIsVatZeroRated(e.target.checked)}
                       className="rounded text-[#CC8468] focus:ring-0"
                     />
-                    <span>Zero-Rated Staple (0% VAT)</span>
+                    <span>VAT 0</span>
                   </label>
                 </div>
 
@@ -1148,7 +1148,7 @@ export const POSModuleView: React.FC<POSModuleViewProps> = ({ initialSubcategory
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>VAT ({lastCompletedTx.vat > 0 ? '15%' : '0% ZERO-RATED'}):</span>
+                  <span>{lastCompletedTx.vat > 0 ? 'VAT (15%):' : 'VAT 0:'}</span>
                   <span>R {lastCompletedTx.vat.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between font-bold text-sm text-stone-900 pt-1 border-t border-stone-300">

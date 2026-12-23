@@ -65,7 +65,7 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
     setError(null);
 
     try {
-      const authenticatedUser = await login(identifier.trim(), password.trim());
+      const authenticatedUser = await login(identifier.trim(), password.trim(), { portal: 'merchant' });
       onLoginSuccess(authenticatedUser);
     } catch (err: any) {
       setError(
