@@ -130,7 +130,7 @@
   align-items: center;
   width: max-content;
   will-change: transform;
-  animation: savoureNewsMarquee 65s linear infinite;
+  animation: savoureNewsMarquee 180s linear infinite;
 }
 
 .savoure-news-marquee-wrap:hover .savoure-news-marquee,

@@ -606,22 +606,27 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         key={module.id}
         type="button"
         onClick={() => onSelectModule(module.id)}
-        className="group relative flex flex-col justify-between p-4 sm:p-5 rounded-2xl bg-white border border-stone-200 hover:border-[#CC8468] hover:bg-[#FAF7F2]/40 shadow-2xs hover:shadow-md active:scale-[0.985] transition-all duration-150 cursor-pointer text-left min-h-[152px] sm:min-h-[178px] select-none"
+        className="group relative overflow-hidden flex flex-col justify-between p-4 sm:p-5 rounded-2xl bg-white/95 border border-[#E5D7C6] hover:border-[#C27852] shadow-[0_2px_8px_-4px_rgba(43,21,10,0.06)] hover:shadow-[0_14px_28px_-12px_rgba(43,21,10,0.14)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-150 cursor-pointer text-left min-h-[152px] sm:min-h-[178px] select-none"
       >
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2B150A] via-[#CC8468] to-[#E6B392] opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+          aria-hidden="true"
+        />
+
         {/* Top Row: Icon + Number / Live Metric */}
         <div className="flex items-start justify-between gap-2 w-full">
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#FAF7F2] border border-stone-200 group-hover:border-[#391E0F] group-hover:bg-[#391E0F] flex items-center justify-center text-[#391E0F] group-hover:text-white transition-colors shrink-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#FAF4EC] border border-[#E5D7C6] group-hover:border-[#2B150A] group-hover:bg-gradient-to-br group-hover:from-[#3E2112] group-hover:to-[#2B150A] flex items-center justify-center text-[#391E0F] group-hover:text-[#E6AC87] transition-all shrink-0">
             <IconComponent className="w-5 h-5" />
           </div>
 
           <div className="flex flex-col items-end min-w-0">
-            <span className="text-[11px] font-mono tabular-nums font-semibold text-stone-400 group-hover:text-[#391E0F] transition-colors">
+            <span className="text-[11px] font-mono tabular-nums font-semibold text-[#A68E7E] group-hover:text-[#391E0F] transition-colors">
               {String(module.number).padStart(2, '0')}
             </span>
             {badgeText && (
               <span
                 className={`text-[11px] font-mono tabular-nums font-semibold leading-tight text-right truncate max-w-[125px] mt-0.5 ${
-                  urgent ? 'text-rose-700' : 'text-[#9D4D32]'
+                  urgent ? 'text-rose-700' : 'text-[#A05232]'
                 }`}
               >
                 {badgeText}
@@ -633,18 +638,18 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
         {/* Bottom: Title, Subtitle & Tool Count */}
         <div className="mt-3.5 sm:mt-4 w-full">
           {hubMeta && (
-            <div className="text-[10px] uppercase tracking-wider font-semibold text-[#9D4D32] mb-1 truncate">
+            <div className="text-[10px] uppercase tracking-wider font-semibold text-[#A05232] mb-1 truncate">
               {hubMeta.shortTitle}
             </div>
           )}
-          <h3 className="font-serif font-bold text-[15px] sm:text-base text-[#2B150A] group-hover:text-[#391E0F] leading-snug tracking-tight">
+          <h3 className="font-serif font-bold text-[15px] sm:text-base text-[#23120A] group-hover:text-[#3A1E10] leading-snug tracking-tight">
             {module.title}
           </h3>
-          <p className="text-xs text-stone-500 leading-snug mt-1 line-clamp-2">
+          <p className="text-xs text-[#6B574B] leading-snug mt-1 line-clamp-2">
             {module.subtitle}
           </p>
 
-          <div className="flex items-center justify-between pt-2.5 mt-3 border-t border-stone-100 text-[11px] text-stone-500 group-hover:text-[#9D4D32] transition-colors">
+          <div className="flex items-center justify-between pt-2.5 mt-3 border-t border-[#F0E6DA] text-[11px] text-[#7A6457] group-hover:text-[#9D4D32] transition-colors">
             <span className="font-medium tabular-nums">
               {module.subcategories.length} sub-tools
             </span>
@@ -659,7 +664,7 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
   };
 
   return (
-    <div className="flex-1 w-full bg-[#FAF7F2]/35 text-[#2B150A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
+    <div className="flex-1 w-full bg-gradient-to-b from-[#F8F3EC] via-[#FAF7F2] to-[#F3ECE1] text-[#23120A] flex flex-col font-sans selection:bg-[#CC8468] selection:text-white">
       {/* Backdrop for open header popovers */}
       {anyMenuOpen && (
         <div
@@ -1258,53 +1263,229 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
           </div>
         ) : (
           /* ============================================================ */
-          /* VIEW C: ADMIN ERP HOME — EXECUTIVE WELCOME + WORKSPACE HUBS  */
+          /* VIEW C: ADMIN ERP HOME — REFINED WELCOME + 6 TILES FIRST     */
           /* ============================================================ */
           <div>
-            {/* Executive Welcome Hero */}
-            <section className="rounded-3xl bg-gradient-to-br from-[#23140C] via-[#1A0F0A] to-[#2E1A10] text-white p-5 sm:p-7 lg:p-8 mb-5 sm:mb-6 border border-[#3E2417] shadow-sm">
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#DE9E74] tabular-nums">
-                    <span>{timeGreeting}</span>
-                    <span className="mx-2 text-[#DE9E74]/40">·</span>
-                    <span>{roleLabel}</span>
-                    <span className="mx-2 text-[#DE9E74]/40">·</span>
-                    <span className="sm:hidden">{shortDate}</span>
-                    <span className="hidden sm:inline">{fullDate}</span>
-                  </div>
+            {/* Compact Editorial Welcome Bar + Small View Tab Switcher */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 mb-5 sm:mb-6 pb-4 border-b border-[#E5D7C6]/80">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.12em] text-[#9D4D32] tabular-nums">
+                  <span className="w-5 h-[1.5px] bg-[#C87D55] shrink-0" aria-hidden="true" />
+                  <span>{timeGreeting}</span>
+                  <span className="text-[#C87D55]/60">·</span>
+                  <span>{roleLabel}</span>
+                  <span className="hidden sm:inline text-[#C87D55]/60">·</span>
+                  <span className="hidden sm:inline font-normal normal-case tracking-normal text-[#7A6457]">
+                    {fullDate}
+                  </span>
+                </div>
+                <h1 className="font-serif text-2xl sm:text-[28px] lg:text-[32px] font-bold tracking-tight text-[#23120A] leading-[1.15] mt-1">
+                  Welcome, {userName}
+                </h1>
+                <p className="sm:hidden text-xs text-[#7A6457] mt-0.5 tabular-nums">{shortDate}</p>
+              </div>
 
-                  <h1 className="font-serif text-2xl sm:text-3xl lg:text-[38px] font-bold tracking-tight text-white mt-2 leading-[1.12] [text-wrap:balance]">
-                    Welcome, {userName}
-                  </h1>
-
-                  <p className="text-xs sm:text-sm text-stone-300 mt-2 max-w-2xl leading-relaxed">
-                    Your {allowedModules.length} ERP modules are organized into{' '}
-                    {visibleHubs.length} focused workspaces below. Open any workspace to access its
-                    modules, or search above to jump anywhere instantly.
-                  </p>
+              {/* Right: Small Sculpted Tab Switcher (Workspaces vs All Tiles) + New Invoice */}
+              <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                <div
+                  role="tablist"
+                  aria-label="Dashboard view"
+                  className="inline-flex items-center p-1 rounded-xl bg-[#EDE4D8]/80 border border-[#DFD1C0] shadow-2xs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!showAllModulesMode}
+                    onClick={() => setShowAllModulesMode(false)}
+                    className={`min-h-[36px] sm:min-h-[32px] px-3.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                      !showAllModulesMode
+                        ? 'bg-[#26130A] text-[#FFF8F0] shadow-xs'
+                        : 'text-[#5D483C] hover:text-[#23120A]'
+                    }`}
+                  >
+                    <span>Workspaces</span>
+                    <span
+                      className={`ml-1.5 font-mono tabular-nums text-[11px] ${
+                        !showAllModulesMode ? 'text-[#E3A680]' : 'text-[#8E7769]'
+                      }`}
+                    >
+                      {visibleHubs.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={showAllModulesMode}
+                    onClick={() => setShowAllModulesMode(true)}
+                    className={`min-h-[36px] sm:min-h-[32px] px-3.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                      showAllModulesMode
+                        ? 'bg-[#26130A] text-[#FFF8F0] shadow-xs'
+                        : 'text-[#5D483C] hover:text-[#23120A]'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>All Tiles</span>
+                    <span
+                      className={`font-mono tabular-nums text-[11px] ${
+                        showAllModulesMode ? 'text-[#E3A680]' : 'text-[#8E7769]'
+                      }`}
+                    >
+                      {allowedModules.length}
+                    </span>
+                  </button>
                 </div>
 
-                {/* Focused Primary Actions */}
-                <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+                {isModuleAllowed('invoices') && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSubcategory('invoices', 'create-tax-invoice')}
+                    className="hidden md:inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-xl bg-gradient-to-b from-[#3A1F10] to-[#26130A] hover:from-[#472614] hover:to-[#2E170C] border border-[#CC8468]/30 text-[#FFF8F0] text-xs font-semibold whitespace-nowrap shadow-xs transition-all cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#E3A680]" />
+                    <span>New Invoice</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* ============================================================ */}
+            {/* PRIMARY ABOVE-THE-FOLD VIEW: 6 FOCUSED WORKSPACE TILES       */}
+            {/* ============================================================ */}
+            {!showAllModulesMode ? (
+              <section aria-label="ERP Workspaces">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+                  {visibleHubs.map((hub, idx) => {
+                    const HubIcon = hub.icon;
+                    const previewNames = hub.modules.slice(0, 4).map((m) => m.shortTitle);
+                    const remainingCount = Math.max(0, hub.modules.length - previewNames.length);
+
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        onClick={() => handleOpenHub(hub.id)}
+                        className="group relative overflow-hidden flex flex-col justify-between p-5 sm:p-6 rounded-2xl bg-white/95 border border-[#E5D7C6] hover:border-[#C27852] shadow-[0_2px_10px_-4px_rgba(43,21,10,0.06)] hover:shadow-[0_16px_32px_-12px_rgba(43,21,10,0.16)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.995] transition-all duration-200 cursor-pointer text-left min-h-[200px] sm:min-h-[218px] select-none"
+                      >
+                        {/* Subtle top architectural copper accent reveal on hover */}
+                        <div
+                          className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#2B150A] via-[#CC8468] to-[#E6B392] opacity-35 group-hover:opacity-100 transition-opacity duration-200"
+                          aria-hidden="true"
+                        />
+
+                        {/* Subtle warm ambient corner glow */}
+                        <div
+                          className="pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full bg-[#F2E4D4]/55 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                          aria-hidden="true"
+                        />
+
+                        {/* Top Row: Signature Espresso Medallion + Index & Live Signal */}
+                        <div className="relative flex items-start justify-between gap-3 w-full">
+                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#3E2112] via-[#2B150A] to-[#1A0C06] ring-1 ring-[#CC8468]/35 shadow-sm flex items-center justify-center text-[#E6AC87] group-hover:scale-[1.04] transition-transform duration-200 shrink-0">
+                            <HubIcon className="w-5 h-5" />
+                          </div>
+
+                          <div className="text-right min-w-0">
+                            <div className="flex items-center justify-end gap-2">
+                              <span className="text-[11px] font-mono tabular-nums text-[#A68E7E]">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="text-[#DFD1C0]">·</span>
+                              <span className="text-xs font-mono tabular-nums font-semibold text-[#6B574B]">
+                                {hub.modules.length}{' '}
+                                {hub.modules.length === 1 ? 'module' : 'modules'}
+                              </span>
+                            </div>
+                            {hub.highlightText && (
+                              <div
+                                className={`text-xs font-mono tabular-nums font-bold mt-1 truncate ${
+                                  hub.isUrgent ? 'text-rose-700' : 'text-[#A05232]'
+                                }`}
+                              >
+                                {hub.highlightText}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Middle: Editorial Title, Description & Included Sub-Modules */}
+                        <div className="relative mt-4 w-full">
+                          <h2 className="font-serif font-bold text-[19px] sm:text-[21px] text-[#23120A] group-hover:text-[#3A1E10] tracking-tight leading-snug">
+                            {hub.title}
+                          </h2>
+                          <p className="text-xs sm:text-[13px] text-[#6B574B] leading-relaxed mt-1.5 line-clamp-2">
+                            {hub.description}
+                          </p>
+
+                          <div className="mt-3 text-[11px] text-[#5A4538] leading-relaxed font-medium">
+                            {previewNames.join(' · ')}
+                            {remainingCount > 0 && (
+                              <span className="text-[#A05232] font-semibold">
+                                {' '}
+                                · +{remainingCount} more
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Footer: Tool Count & Open Workspace */}
+                        <div className="relative flex items-center justify-between pt-3.5 mt-4 border-t border-[#F0E6DA] w-full text-xs">
+                          <span className="font-mono tabular-nums text-[#8E7769]">
+                            {hub.totalTools} tools
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#2B150A] group-hover:text-[#9D4D32] transition-colors">
+                            <span>Open Workspace</span>
+                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform duration-200" />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : (
+              /* ============================================================ */
+              /* ALL TILES TAB: EVERY PERMITTED MODULE TILE IMMEDIATELY SHOWN */
+              /* ============================================================ */
+              <section aria-label="All ERP Module Tiles">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-3.5">
+                  {allowedModules.map((mod) => renderModuleTile(mod, true))}
+                </div>
+              </section>
+            )}
+
+            {/* ============================================================ */}
+            {/* BELOW THE TILES: LIVE OPERATIONS SUMMARY & QUICK ACTIONS     */}
+            {/* ============================================================ */}
+            <section
+              aria-label="Live Operational Summary"
+              className="mt-8 pt-6 border-t border-[#E5D7C6]/80"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+                <div className="flex items-baseline gap-2.5">
+                  <h2 className="font-serif text-base sm:text-lg font-bold text-[#23120A] tracking-tight">
+                    Live Operations
+                  </h2>
+                  <span className="text-xs text-[#7A6457]">Real-time snapshot</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   {isModuleAllowed('invoices') && (
                     <button
                       type="button"
                       onClick={() => onSelectSubcategory('invoices', 'create-tax-invoice')}
-                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-[#CC8468] hover:bg-[#B86E52] text-[#1A0F0A] text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                      className="md:hidden inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#26130A] text-[#FFF8F0] text-xs font-semibold cursor-pointer"
                     >
-                      <FileText className="w-4 h-4" />
+                      <FileText className="w-3.5 h-3.5 text-[#E3A680]" />
                       <span>New Invoice</span>
                     </button>
                   )}
-
                   {isModuleAllowed('merchant-orders') && (
                     <button
                       type="button"
                       onClick={() => onSelectSubcategory('merchant-orders', 'orders-pending')}
-                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#FAF7F2] border border-[#E5D7C6] hover:border-[#C27852] text-xs font-semibold text-[#391E0F] transition-colors cursor-pointer"
                     >
-                      <ShoppingBag className="w-4 h-4 text-[#DE9E74]" />
+                      <ShoppingBag className="w-3.5 h-3.5 text-[#B86643]" />
                       <span>
                         Review Orders
                         {operationalMetrics.pendingOrders > 0
@@ -1313,292 +1494,150 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                       </span>
                     </button>
                   )}
-
                   {currentUser && currentUser.role !== 'merchant' && (
                     <button
                       type="button"
                       onClick={() => setShowPushModal(true)}
-                      className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/15 text-stone-200 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[38px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#FAF7F2] border border-[#E5D7C6] hover:border-[#C27852] text-xs font-semibold text-[#391E0F] transition-colors cursor-pointer"
                     >
-                      <Bell className="w-4 h-4 text-[#DE9E74]" />
+                      <Bell className="w-3.5 h-3.5 text-[#B86643]" />
                       <span>Push Alerts</span>
                     </button>
                   )}
                 </div>
               </div>
-            </section>
 
-            {/* Pending Merchant POP Action Strip (only when POPs are awaiting admin verification) */}
-            {operationalMetrics.pendingPaymentApprovals > 0 && isModuleAllowed('payment-approvals') && (
-              <button
-                type="button"
-                onClick={() => onSelectSubcategory('payment-approvals', 'pending-approvals')}
-                className="w-full mb-5 p-3.5 sm:px-5 rounded-2xl bg-[#FFF7ED] hover:bg-[#FFEDD5]/70 border border-[#E6B89C] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <ShieldCheck className="w-5 h-5 text-[#9D4D32] shrink-0" />
-                  <div className="min-w-0">
-                    <span className="text-xs sm:text-sm font-bold text-[#2B150A]">
-                      {operationalMetrics.pendingPaymentApprovals} Merchant Proof of Payment
-                      {operationalMetrics.pendingPaymentApprovals === 1 ? '' : 's'} awaiting your
-                      approval
+              {/* Pending Merchant POP Verification Alert (only when POPs are awaiting admin verification) */}
+              {operationalMetrics.pendingPaymentApprovals > 0 && isModuleAllowed('payment-approvals') && (
+                <button
+                  type="button"
+                  onClick={() => onSelectSubcategory('payment-approvals', 'pending-approvals')}
+                  className="w-full mb-4 p-3.5 sm:px-5 rounded-2xl bg-[#FFF6EB] hover:bg-[#FFEDD8]/80 border border-[#E3B594] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer shadow-2xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ShieldCheck className="w-5 h-5 text-[#9D4D32] shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-xs sm:text-sm font-bold text-[#23120A]">
+                        {operationalMetrics.pendingPaymentApprovals} Merchant Proof of Payment
+                        {operationalMetrics.pendingPaymentApprovals === 1 ? '' : 's'} awaiting your
+                        approval
+                      </span>
+                      <span className="hidden md:inline text-xs text-[#6B574B] ml-2">
+                        Invoice totals remain untouched until you verify and accept.
+                      </span>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-[#9D4D32] whitespace-nowrap inline-flex items-center gap-1 shrink-0">
+                    <span>Review Queue</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+              )}
+
+              {/* 4-Column Live KPI Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <button
+                  type="button"
+                  onClick={() => onSelectModule('merchant-orders')}
+                  className="group text-left p-4 rounded-2xl bg-white/95 hover:bg-white border border-[#E5D7C6] hover:border-[#C27852] shadow-2xs hover:shadow-sm transition-all cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#6B574B] truncate">
+                      Pending Orders
                     </span>
-                    <span className="hidden md:inline text-xs text-stone-600 ml-2">
-                      Invoice totals remain untouched until you verify and accept.
+                    <ShoppingBag className="w-4 h-4 text-[#B86643] shrink-0" />
+                  </div>
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#23120A]">
+                      {operationalMetrics.pendingOrders}
+                    </span>
+                    <span className="text-[11px] text-[#9D4D32] font-medium hidden sm:inline-flex items-center gap-0.5">
+                      Review <ChevronRight className="w-3 h-3" />
                     </span>
                   </div>
-                </div>
-                <span className="text-xs font-bold text-[#9D4D32] whitespace-nowrap inline-flex items-center gap-1 shrink-0">
-                  <span>Review Queue</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </span>
-              </button>
-            )}
+                </button>
 
-            {/* Live Operational Summary Strip (Compact 2x2 on Phone, 4-Column on Desktop) */}
-            <section
-              aria-label="Live Operational Summary"
-              className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 mb-6 sm:mb-7"
-            >
-              <button
-                type="button"
-                onClick={() => onSelectModule('merchant-orders')}
-                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                    Pending Orders
-                  </span>
-                  <ShoppingBag className="w-4 h-4 text-[#B86643] shrink-0" />
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
-                    {operationalMetrics.pendingOrders}
-                  </span>
-                  <span className="text-[11px] text-[#9D4D32] font-medium hidden sm:inline-flex items-center gap-0.5">
-                    Review <ChevronRight className="w-3 h-3" />
-                  </span>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectModule('invoices')}
+                  className="group text-left p-4 rounded-2xl bg-white/95 hover:bg-white border border-[#E5D7C6] hover:border-[#C27852] shadow-2xs hover:shadow-sm transition-all cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#6B574B] truncate">
+                      Unpaid Invoices
+                    </span>
+                    <FileText className="w-4 h-4 text-[#B86643] shrink-0" />
+                  </div>
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <span
+                      className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                        operationalMetrics.overdueInvoices > 0 ? 'text-rose-700' : 'text-[#23120A]'
+                      }`}
+                    >
+                      {operationalMetrics.unpaidInvoices}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-[#7A6457] truncate">
+                      R{Math.round(operationalMetrics.totalBalanceDue).toLocaleString('en-ZA')}
+                    </span>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onSelectModule('invoices')}
-                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                    Unpaid Invoices
-                  </span>
-                  <FileText className="w-4 h-4 text-[#B86643] shrink-0" />
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <span
-                    className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
-                      operationalMetrics.overdueInvoices > 0 ? 'text-rose-700' : 'text-[#2B150A]'
-                    }`}
-                  >
-                    {operationalMetrics.unpaidInvoices}
-                  </span>
-                  <span className="text-[11px] font-mono tabular-nums text-stone-500 truncate">
-                    R{Math.round(operationalMetrics.totalBalanceDue).toLocaleString('en-ZA')}
-                  </span>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectModule('enquiries')}
+                  className="group text-left p-4 rounded-2xl bg-white/95 hover:bg-white border border-[#E5D7C6] hover:border-[#C27852] shadow-2xs hover:shadow-sm transition-all cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#6B574B] truncate">
+                      New Enquiries
+                    </span>
+                    <Inbox className="w-4 h-4 text-[#B86643] shrink-0" />
+                  </div>
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#23120A]">
+                      {operationalMetrics.newEnquiries}
+                    </span>
+                    <span className="text-[11px] text-[#7A6457] hidden sm:inline">
+                      Website &amp; Trade
+                    </span>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onSelectModule('enquiries')}
-                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                    New Enquiries
-                  </span>
-                  <Inbox className="w-4 h-4 text-[#B86643] shrink-0" />
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#2B150A]">
-                    {operationalMetrics.newEnquiries}
-                  </span>
-                  <span className="text-[11px] text-stone-500 hidden sm:inline">
-                    Website &amp; Trade
-                  </span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectModule('stock')}
-                className="group text-left p-3.5 sm:p-4 rounded-2xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-medium text-stone-600 truncate">
-                    Out of Stock
-                  </span>
-                  <AlertTriangle
-                    className={`w-4 h-4 shrink-0 ${
-                      operationalMetrics.outOfStockCount > 0 ? 'text-rose-600' : 'text-[#B86643]'
-                    }`}
-                  />
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <span
-                    className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
-                      operationalMetrics.outOfStockCount > 0 ? 'text-rose-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    {operationalMetrics.outOfStockCount}
-                  </span>
-                  <span className="text-[11px] text-stone-500 hidden sm:inline">
-                    {operationalMetrics.outOfStockCount > 0 ? 'Needs bake' : 'All stocked'}
-                  </span>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectModule('stock')}
+                  className="group text-left p-4 rounded-2xl bg-white/95 hover:bg-white border border-[#E5D7C6] hover:border-[#C27852] shadow-2xs hover:shadow-sm transition-all cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#6B574B] truncate">
+                      Out of Stock
+                    </span>
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 ${
+                        operationalMetrics.outOfStockCount > 0 ? 'text-rose-600' : 'text-[#B86643]'
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <span
+                      className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                        operationalMetrics.outOfStockCount > 0 ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {operationalMetrics.outOfStockCount}
+                    </span>
+                    <span className="text-[11px] text-[#7A6457] hidden sm:inline">
+                      {operationalMetrics.outOfStockCount > 0 ? 'Needs bake' : 'All stocked'}
+                    </span>
+                  </div>
+                </button>
+              </div>
             </section>
 
             {/* Install App Banner (only in browser, never when already installed on Home Screen) */}
             {!isStandalonePWA && (
-              <div className="mb-6">
+              <div className="mt-6">
                 <InstallAppBanner />
-              </div>
-            )}
-
-            {/* Section Header with Hub / All-Modules Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 sm:mb-5">
-              <div className="flex items-baseline gap-2.5">
-                <h2 className="font-serif text-lg sm:text-xl font-bold text-[#2B150A] tracking-tight">
-                  {showAllModulesMode ? 'All ERP Modules' : 'ERP Workspaces'}
-                </h2>
-                <span className="text-xs font-mono tabular-nums text-stone-500">
-                  {showAllModulesMode
-                    ? `${allowedModules.length} modules`
-                    : `${visibleHubs.length} workspaces · ${allowedModules.length} modules`}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowAllModulesMode((prev) => !prev)}
-                className="inline-flex items-center gap-2 min-h-[40px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#FAF7F2] border border-stone-200 hover:border-[#CC8468] text-xs font-semibold text-[#391E0F] transition-colors cursor-pointer"
-              >
-                <LayoutGrid className="w-3.5 h-3.5 text-[#B86643]" />
-                <span>
-                  {showAllModulesMode
-                    ? 'Group into Workspaces'
-                    : `View All ${allowedModules.length} Modules`}
-                </span>
-              </button>
-            </div>
-
-            {/* ============================================================ */}
-            {/* PRIMARY VIEW: 6 EXECUTIVE WORKSPACE HUB TILES                */}
-            {/* ============================================================ */}
-            {!showAllModulesMode ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
-                {visibleHubs.map((hub) => {
-                  const HubIcon = hub.icon;
-                  const previewNames = hub.modules.slice(0, 4).map((m) => m.shortTitle);
-                  const remainingCount = Math.max(0, hub.modules.length - previewNames.length);
-
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      onClick={() => handleOpenHub(hub.id)}
-                      className="group relative flex flex-col justify-between p-5 sm:p-6 rounded-2xl bg-white border border-stone-200 hover:border-[#CC8468] hover:bg-[#FAF7F2]/40 shadow-2xs hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer text-left min-h-[212px] sm:min-h-[232px] select-none"
-                    >
-                      {/* Top Row: Hub Icon + Module Count & Live Signal */}
-                      <div className="flex items-start justify-between gap-3 w-full">
-                        <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-stone-200 group-hover:border-[#391E0F] group-hover:bg-[#391E0F] flex items-center justify-center text-[#391E0F] group-hover:text-[#E0A282] transition-colors shrink-0">
-                          <HubIcon className="w-6 h-6" />
-                        </div>
-
-                        <div className="text-right min-w-0">
-                          <div className="text-xs font-mono tabular-nums font-semibold text-stone-500">
-                            {hub.modules.length} {hub.modules.length === 1 ? 'module' : 'modules'}
-                          </div>
-                          {hub.highlightText && (
-                            <div
-                              className={`text-xs font-mono tabular-nums font-bold mt-0.5 truncate ${
-                                hub.isUrgent ? 'text-rose-700' : 'text-[#9D4D32]'
-                              }`}
-                            >
-                              {hub.highlightText}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Middle: Title, Description & Included Sub-Modules List */}
-                      <div className="mt-4 w-full">
-                        <h3 className="font-serif font-bold text-lg sm:text-xl text-[#2B150A] group-hover:text-[#391E0F] tracking-tight leading-snug">
-                          {hub.title}
-                        </h3>
-                        <p className="text-xs sm:text-[13px] text-stone-500 leading-relaxed mt-1.5 line-clamp-2">
-                          {hub.description}
-                        </p>
-
-                        {/* Unboxed scannable preview of contained modules */}
-                        <div className="mt-3 text-[11px] text-stone-600 leading-relaxed font-medium">
-                          {previewNames.join(' · ')}
-                          {remainingCount > 0 && (
-                            <span className="text-[#9D4D32] font-semibold">
-                              {' '}
-                              · +{remainingCount} more
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Footer: Total Tools & Open Affordance */}
-                      <div className="flex items-center justify-between pt-3.5 mt-4 border-t border-stone-100 w-full text-xs">
-                        <span className="font-mono tabular-nums text-stone-400">
-                          {hub.totalTools} tools inside
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#391E0F] group-hover:text-[#9D4D32] transition-colors">
-                          <span>Open Workspace</span>
-                          <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              /* ============================================================ */
-              /* OPTIONAL FLAT VIEW: ALL 29 MODULES GROUPED BY WORKSPACE      */
-              /* ============================================================ */
-              <div className="space-y-8">
-                {visibleHubs.map((hub) => {
-                  const HubIcon = hub.icon;
-                  return (
-                    <section key={hub.id}>
-                      <div className="flex items-center justify-between gap-2 pb-2.5 mb-3.5 border-b border-stone-200/80">
-                        <div className="flex items-center gap-2.5">
-                          <HubIcon className="w-4 h-4 text-[#B86643]" />
-                          <h3 className="font-serif text-base sm:text-lg font-bold text-[#2B150A]">
-                            {hub.title}
-                          </h3>
-                          <span className="text-xs font-mono tabular-nums text-stone-400">
-                            ({hub.modules.length})
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenHub(hub.id)}
-                          className="text-xs font-semibold text-[#9D4D32] hover:text-[#2B150A] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>Focus</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
-                        {hub.modules.map((mod) => renderModuleTile(mod, false))}
-                      </div>
-                    </section>
-                  );
-                })}
               </div>
             )}
           </div>

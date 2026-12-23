@@ -663,6 +663,22 @@ export const AdminLiveNewsFooter: React.FC<AdminLiveNewsFooterProps> = ({
                 className={`savoure-news-marquee ${
                   isPaused ? 'savoure-news-paused' : ''
                 }`}
+                style={{
+                  animationDuration: `${Math.max(
+                    110,
+                    Math.round(
+                      filteredTickerItems.reduce(
+                        (sum, item) =>
+                          sum +
+                          (item.tag?.length || 0) +
+                          (item.title?.length || 0) +
+                          (item.detail?.length || 0) +
+                          14,
+                        0
+                      ) * 0.22
+                    )
+                  )}s`,
+                }}
               >
                 {[0, 1].map((dupIdx) => (
                   <div
