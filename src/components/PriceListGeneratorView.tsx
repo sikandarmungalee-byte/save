@@ -19,6 +19,7 @@ import {
   StickyNote,
   Plus,
   Trash2,
+  Calendar,
 } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
 import { Customer, User } from '../types/erp';
@@ -77,8 +78,37 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
   const [showStandardPriceColumn, setShowStandardPriceColumn] = useState<boolean>(true);
   const [showMoqColumn, setShowMoqColumn] = useState<boolean>(initialTab !== 'retail');
   const [showVatColumn, setShowVatColumn] = useState<boolean>(true);
+  const [effectiveDateIso, setEffectiveDateIso] = useState<string>('');
   const [effectiveDateLabel, setEffectiveDateLabel] = useState<string>('');
   const [showOptionsDrawer, setShowOptionsDrawer] = useState<boolean>(false);
+
+  const formatIsoToDisplayDate = (iso: string): string => {
+    const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return iso;
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    try {
+      return new Intl.DateTimeFormat('en-ZA', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(new Date(Date.UTC(year, month, day)));
+    } catch {
+      return iso;
+    }
+  };
+
+  const handleEffectiveDatePickerChange = (iso: string) => {
+    setEffectiveDateIso(iso);
+    setEffectiveDateLabel(iso ? formatIsoToDisplayDate(iso) : '');
+  };
+
+  const handleResetEffectiveDate = () => {
+    setEffectiveDateIso('');
+    setEffectiveDateLabel('');
+  };
 
   // Transferable Price List Notes (saved per price list type in Cloud Firestore via company.priceListNotes)
   const [noteDraft, setNoteDraft] = useState<string>('');
@@ -735,9 +765,54 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#8D5037]" />
-            <span>Sheet Columns &amp; Date</span>
+            <span>Sheet Columns</span>
           </button>
         </div>
+
+        {/* Always-Visible Manual Effective Date Selector (Transfers to Preview + All Downloads) */}
+        {activeTab !== 'quick-edit' && (
+          <div className="mt-4 pt-4 border-t border-stone-200 flex flex-col md:flex-row md:items-end gap-3">
+            <div className="w-full md:w-52">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+                <Calendar className="w-3.5 h-3.5 text-[#8D5037]" />
+                <span>Pick Effective Date</span>
+              </label>
+              <input
+                type="date"
+                value={effectiveDateIso}
+                onChange={(e) => handleEffectiveDatePickerChange(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-300 text-xs font-semibold text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+              />
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+                Effective Date Shown on Price List (Editable)
+              </label>
+              <input
+                type="text"
+                value={effectiveDateLabel}
+                onChange={(e) => {
+                  setEffectiveDateLabel(e.target.value);
+                  if (!e.target.value.trim()) setEffectiveDateIso('');
+                }}
+                placeholder={livePriceList.effectiveDateLabel}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-medium text-[#1E0F07] placeholder:text-stone-400 focus:outline-hidden focus:border-[#CC8468]"
+              />
+            </div>
+
+            {(effectiveDateLabel.trim() !== '' || effectiveDateIso !== '') && (
+              <button
+                type="button"
+                onClick={handleResetEffectiveDate}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FBF7F1] hover:bg-[#F3E9DE] border border-stone-300 text-[#4A2E20] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer self-start md:self-auto whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#8D5037]" />
+                <span>Reset to Today</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Retail Price Info Banner when in Retail Mode and some items don't yet have a separate retail price */}
         {activeTab === 'retail' && livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
@@ -823,40 +898,25 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
 
         {/* Optional Sheet Customization Drawer */}
         {showOptionsDrawer && (
-          <div className="mt-4 pt-4 border-t border-stone-200 grid grid-cols-1 md:grid-cols-12 gap-4">
-            <div className="md:col-span-4">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                Effective Date Label
-              </label>
+          <div className="mt-4 pt-4 border-t border-stone-200 flex flex-wrap items-center gap-2.5">
+            <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
               <input
-                type="text"
-                value={effectiveDateLabel}
-                onChange={(e) => setEffectiveDateLabel(e.target.value)}
-                placeholder={livePriceList.effectiveDateLabel}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-stone-300 text-xs text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
+                type="checkbox"
+                checked={showMoqColumn}
+                onChange={(e) => setShowMoqColumn(e.target.checked)}
+                className="w-4 h-4 accent-[#1E0F07]"
               />
-            </div>
-
-            <div className="md:col-span-8 flex items-end gap-2">
-              <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
-                <input
-                  type="checkbox"
-                  checked={showMoqColumn}
-                  onChange={(e) => setShowMoqColumn(e.target.checked)}
-                  className="w-4 h-4 accent-[#1E0F07]"
-                />
-                <span>Show MOQ Column</span>
-              </label>
-              <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
-                <input
-                  type="checkbox"
-                  checked={showVatColumn}
-                  onChange={(e) => setShowVatColumn(e.target.checked)}
-                  className="w-4 h-4 accent-[#1E0F07]"
-                />
-                <span>Show VAT Column</span>
-              </label>
-            </div>
+              <span>Show MOQ Column</span>
+            </label>
+            <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
+              <input
+                type="checkbox"
+                checked={showVatColumn}
+                onChange={(e) => setShowVatColumn(e.target.checked)}
+                className="w-4 h-4 accent-[#1E0F07]"
+              />
+              <span>Show VAT Column</span>
+            </label>
           </div>
         )}
       </section>

@@ -750,7 +750,6 @@ ${htmlOpenTag}
       <div class="hero-meta">
         <strong>Effective Date:</strong> ${escapeHtml(list.effectiveDateLabel)} &nbsp;·&nbsp;
         <strong>Total SKUs Listed:</strong> ${escapeHtml(list.allRows.length)} &nbsp;·&nbsp;
-        <strong>VAT No:</strong> ${escapeHtml(options.company?.vatNumber || '4920294819')} &nbsp;·&nbsp;
         <strong>100% SANHA Halal Certified</strong>
       </div>
     </header>
