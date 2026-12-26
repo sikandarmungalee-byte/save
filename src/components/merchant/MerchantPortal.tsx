@@ -50,7 +50,8 @@ import {
   Snowflake,
   Leaf,
   Tag,
-  CreditCard
+  CreditCard,
+  ShieldAlert
 } from 'lucide-react';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { Invoice as LuxuryInvoice } from '../invoice/Invoice';
@@ -61,6 +62,7 @@ import {
   checkMerchantPortalAccess,
   evaluateDeliveryScheduleConstraint,
   evaluateMerchantOrderMOQ,
+  evaluateMerchantOutstandingHold,
   normalizeMerchantSettings,
 } from '../../utils/merchantRules';
 import {
@@ -533,6 +535,18 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
   const totalBalanceDue = merchantInvoices.reduce((acc, i) => acc + (Number(i.balanceDue) || 0), 0);
   const pendingOrdersCount = myOrdersList.filter((o) => o.status === 'PENDING' || o.status === 'ACCEPTED' || o.status === 'PREPARING').length;
 
+  const outstandingHold = useMemo(
+    () =>
+      evaluateMerchantOutstandingHold({
+        user: liveCurrentUser,
+        users,
+        customers,
+        invoices,
+        currency: currencySymbol,
+      }),
+    [liveCurrentUser, users, customers, invoices, currencySymbol]
+  );
+
   // Ordering catalog items (linked directly to all live ERP products added in Admin)
   const orderableProducts = useMemo(() => {
     return (products || []).filter((p) => Boolean(p && p.name && p.name.trim()));
@@ -772,6 +786,13 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
 
   const handlePlaceOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (outstandingHold.blocked) {
+      setOrderNotice(
+        isStaffMerchant ? outstandingHold.staffMessage : outstandingHold.message
+      );
+      setTimeout(() => setOrderNotice(null), 8000);
+      return;
+    }
     if (!portalAccess.orderingAllowed) {
       setOrderNotice(portalAccess.message);
       setTimeout(() => setOrderNotice(null), 6000);
@@ -1363,6 +1384,52 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
 
       {/* Main Workspace Container */}
       <main className="flex-1 max-w-[1360px] mx-auto w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-12 space-y-6">
+        {/* Account On Hold — Outstanding Balance Limit Reached Banner */}
+        {outstandingHold.blocked && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-red-50 border border-red-300 text-red-950 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-red-900">
+                  Ordering Temporarily On Hold — Account Settlement Required
+                </div>
+                <p className="text-xs text-red-800 mt-1 leading-relaxed">
+                  {isStaffMerchant ? outstandingHold.staffMessage : outstandingHold.message}
+                </p>
+                {!isStaffMerchant && (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-red-900 font-semibold">
+                    <span>
+                      Outstanding: {currencySymbol}{' '}
+                      {outstandingHold.outstandingBalance.toLocaleString('en-ZA', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                    <span className="text-red-300">·</span>
+                    <span>
+                      Hold Limit: {currencySymbol}{' '}
+                      {outstandingHold.limit.toLocaleString('en-ZA', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+            {!isStaffMerchant && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('payments')}
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>Pay &amp; Submit POP</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Portal Ordering Window Alert Banner (portal stays open 24/7 for browsing, invoices, PODs & draft carts) */}
         {!portalAccess.orderingAllowed && (
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2697,9 +2764,31 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                   </div>
                 </div>
 
+                {outstandingHold.blocked && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-[11px] leading-relaxed flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1.5">
+                      <p className="font-semibold">
+                        {isStaffMerchant ? outstandingHold.staffMessage : outstandingHold.message}
+                      </p>
+                      {!isStaffMerchant && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('payments')}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 underline underline-offset-2 hover:text-red-900 cursor-pointer"
+                        >
+                          <span>Open Payments &amp; Submit Proof of Payment</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={
+                    outstandingHold.blocked ||
                     isSubmittingOrder ||
                     selectedOrderItems.length === 0 ||
                     !portalAccess.orderingAllowed ||
@@ -2710,7 +2799,9 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                 >
                   <Send className="w-4 h-4" />
                   <span>
-                    {!portalAccess.orderingAllowed
+                    {outstandingHold.blocked
+                      ? 'Account On Hold — Settle Balance to Order'
+                      : !portalAccess.orderingAllowed
                       ? `Ordering Window Closed${portalAccess.nextOpenText ? ` (${portalAccess.nextOpenText})` : ''}`
                       : deliveryConstraint.enforced && !deliveryConstraint.valid
                       ? `Select Delivery From ${deliveryConstraint.minAllowedDate}`

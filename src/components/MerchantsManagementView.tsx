@@ -21,12 +21,14 @@ import {
   ShoppingBag,
   Users,
   CheckCircle2,
+  ShieldAlert,
 } from 'lucide-react';
 import { SpecialRatesModal } from './SpecialRatesModal';
 import {
   countActiveSpecialRates,
   findLinkedCustomerForMerchant,
 } from '../utils/merchantPricing';
+import { evaluateMerchantOutstandingHold } from '../utils/merchantRules';
 
 interface MerchantsManagementViewProps {
   initialBranchFilter?: string;
@@ -66,6 +68,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const [allowedLoginEnd, setAllowedLoginEnd] = useState('');
   const [customMoqUnits, setCustomMoqUnits] = useState('');
   const [customMinOrderValue, setCustomMinOrderValue] = useState('');
+  const [outstandingOrderBlockLimit, setOutstandingOrderBlockLimit] = useState('');
 
   // Optional Dual-Login Creation (Create CEO + Staff Ordering login together)
   const [alsoCreateStaffLogin, setAlsoCreateStaffLogin] = useState(false);
@@ -197,6 +200,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setAllowedLoginEnd('');
     setCustomMoqUnits('');
     setCustomMinOrderValue('');
+    setOutstandingOrderBlockLimit('');
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -236,6 +240,9 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setAllowedLoginEnd(ceoMerchant.allowedLoginEnd || '');
     setCustomMoqUnits(ceoMerchant.customMoqUnits ? String(ceoMerchant.customMoqUnits) : '');
     setCustomMinOrderValue(ceoMerchant.customMinOrderValue ? String(ceoMerchant.customMinOrderValue) : '');
+    setOutstandingOrderBlockLimit(
+      ceoMerchant.outstandingOrderBlockLimit ? String(ceoMerchant.outstandingOrderBlockLimit) : ''
+    );
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -270,6 +277,9 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setAllowedLoginEnd(m.allowedLoginEnd || '');
     setCustomMoqUnits(m.customMoqUnits ? String(m.customMoqUnits) : '');
     setCustomMinOrderValue(m.customMinOrderValue ? String(m.customMinOrderValue) : '');
+    setOutstandingOrderBlockLimit(
+      m.outstandingOrderBlockLimit ? String(m.outstandingOrderBlockLimit) : ''
+    );
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -319,6 +329,9 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
 
     const parsedMoqUnits = customMoqUnits ? Math.max(0, Number(customMoqUnits) || 0) : 0;
     const parsedMinOrderValue = customMinOrderValue ? Math.max(0, Number(customMinOrderValue) || 0) : 0;
+    const parsedOutstandingLimit = outstandingOrderBlockLimit
+      ? Math.max(0, Number(outstandingOrderBlockLimit) || 0)
+      : 0;
     const resolvedStoreName =
       merchantStoreName.trim() || linkedCust?.tradingName || `${assignedBranch} Wholesale Depot`;
 
@@ -341,6 +354,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           allowedLoginEnd: allowedLoginEnd.trim() || '',
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
+          outstandingOrderBlockLimit: parsedOutstandingLimit,
           ...(password.trim() ? { password: password.trim() } : {}),
         });
         setActionBanner({
@@ -367,6 +381,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           allowedLoginEnd: allowedLoginEnd.trim() || '',
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
+          outstandingOrderBlockLimit: parsedOutstandingLimit,
           specialRates: linkedCust?.specialRates || parentCeo?.specialRates,
           specialDiscountPercent: linkedCust?.specialDiscountPercent ?? parentCeo?.specialDiscountPercent,
           permissions: {
@@ -404,6 +419,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             allowedLoginEnd: allowedLoginEnd.trim() || '',
             customMoqUnits: parsedMoqUnits,
             customMinOrderValue: parsedMinOrderValue,
+            outstandingOrderBlockLimit: parsedOutstandingLimit,
             specialRates: linkedCust?.specialRates,
             specialDiscountPercent: linkedCust?.specialDiscountPercent,
             permissions: {
@@ -755,6 +771,30 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                               MOQ {m.customMoqUnits}
                             </span>
                           )}
+                          {(() => {
+                            const holdStatus = evaluateMerchantOutstandingHold({
+                              user: m,
+                              users,
+                              customers,
+                              invoices,
+                              currency: 'R',
+                            });
+                            if (!holdStatus.enforced) return null;
+                            return (
+                              <span
+                                className={`text-[9px] px-1.5 py-0.5 rounded border font-mono font-bold ${
+                                  holdStatus.blocked
+                                    ? 'bg-red-950/90 text-red-300 border-red-700'
+                                    : 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+                                }`}
+                                title={`Outstanding: R ${holdStatus.outstandingBalance.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} / Hold Limit: R ${holdStatus.limit.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`}
+                              >
+                                {holdStatus.blocked
+                                  ? `ON HOLD · R${Math.round(holdStatus.outstandingBalance).toLocaleString('en-ZA')} / R${Math.round(holdStatus.limit).toLocaleString('en-ZA')}`
+                                  : `Hold ≥ R${Math.round(holdStatus.limit).toLocaleString('en-ZA')}`}
+                              </span>
+                            );
+                          })()}
                           {(() => {
                             const linkedCust = findLinkedCustomerForMerchant(m, customers);
                             const summary = countActiveSpecialRates(m, linkedCust);
@@ -1235,6 +1275,49 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                       className="w-full px-2.5 py-1.5 bg-[#120F0D] border border-[#2C211B] rounded-lg text-xs text-white font-mono outline-none focus:border-[#C98A5B]"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Outstanding Balance Order Hold Limit */}
+              <div className="p-4 rounded-xl bg-rose-950/25 border border-rose-800/45 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-serif font-bold uppercase tracking-wider text-rose-200 flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>Outstanding Balance Order Hold Limit (R)</span>
+                  </label>
+                  <span className="text-[10px] font-mono text-rose-300">
+                    {Number(outstandingOrderBlockLimit) > 0
+                      ? `Blocks orders ≥ R ${Number(outstandingOrderBlockLimit).toLocaleString('en-ZA')}`
+                      : 'No Hold Limit'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#B8A598] leading-relaxed">
+                  Set an unpaid balance limit for this merchant. If their outstanding invoices reach or exceed this amount, both their Accounts Team and Staff logins will be blocked from placing new orders until the balance is settled and approved. Leave blank or 0 for no hold limit.
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <div className="relative flex-1 max-w-xs">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-rose-300">
+                      R
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={outstandingOrderBlockLimit}
+                      onChange={(e) => setOutstandingOrderBlockLimit(e.target.value)}
+                      placeholder="e.g. 5000 (blank = no limit)"
+                      className="w-full pl-8 pr-3 py-2 bg-[#120F0D] border border-rose-800/50 focus:border-rose-400 rounded-lg text-xs text-white font-mono outline-none"
+                    />
+                  </div>
+                  {Number(outstandingOrderBlockLimit) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOutstandingOrderBlockLimit('')}
+                      className="px-3 py-2 rounded-lg bg-[#221B17] hover:bg-[#2C211B] border border-[#3A2D25] text-[11px] text-[#EDE6DE] cursor-pointer"
+                    >
+                      Clear Limit
+                    </button>
+                  )}
                 </div>
               </div>
 

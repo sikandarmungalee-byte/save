@@ -37,6 +37,7 @@ interface BulkProductDraft {
   packSize: string;
   physicalSize: string;
   unitPrice: string;
+  retailPrice: string;
   costPrice: string;
   moq: string;
   barcode: string;
@@ -157,6 +158,7 @@ function parseBulkProductText(text: string, startingIndex: number): BulkProductD
       packSize,
       physicalSize: 'Standard',
       unitPrice,
+      retailPrice: '',
       costPrice,
       moq,
       barcode,
@@ -238,6 +240,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     packSize: 'Single / Each',
     physicalSize: 'Standard',
     unitPrice: '',
+    retailPrice: '',
     costPrice: '',
     vatApplicable: true,
     stockOnHand: '',
@@ -260,6 +263,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       packSize: 'Pack of 12 (1 Dozen)',
       physicalSize: 'Standard',
       unitPrice: '',
+      retailPrice: '',
       costPrice: '',
       vatApplicable: true,
       stockOnHand: '',
@@ -283,6 +287,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       packSize: p.packSize,
       physicalSize: p.physicalSize,
       unitPrice: p.unitPrice ? String(p.unitPrice) : '',
+      retailPrice: p.retailPrice ? String(p.retailPrice) : '',
       costPrice: p.costPrice ? String(p.costPrice) : '',
       vatApplicable: p.vatApplicable,
       stockOnHand: p.stockOnHand ? String(p.stockOnHand) : '',
@@ -341,6 +346,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       packSize: item.packSpec || item.detail || 'Pack of 12',
       physicalSize: item.sizeSpec || 'Standard',
       unitPrice: '',
+      retailPrice: '',
       costPrice: '',
       moq: '',
       barcode: '',
@@ -364,6 +370,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           packSize: 'Pack of 12 (1 Dozen)',
           physicalSize: 'Standard',
           unitPrice: '',
+          retailPrice: '',
           costPrice: '',
           moq: '',
           barcode: '',
@@ -417,6 +424,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         packSize: prev[prev.length - 1]?.packSize || 'Pack of 12 (1 Dozen)',
         physicalSize: 'Standard',
         unitPrice: '',
+        retailPrice: '',
         costPrice: '',
         moq: '',
         barcode: '',
@@ -448,6 +456,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           packSize: d.packSize.trim() || 'Pack of 12 (1 Dozen)',
           physicalSize: d.physicalSize.trim() || 'Standard',
           unitPrice: parseFloat(d.unitPrice) || 0,
+          retailPrice:
+            d.retailPrice.trim() !== '' && (parseFloat(d.retailPrice) || 0) > 0
+              ? parseFloat(d.retailPrice)
+              : undefined,
           costPrice: parseFloat(d.costPrice) || 0,
           moq: parseInt(d.moq, 10) || 0,
           barcode: d.barcode.trim() || undefined,
@@ -486,6 +498,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     }
 
     const parsedMoq = form.moq ? Math.max(0, Number(form.moq) || 0) : 0;
+    const parsedRetail =
+      form.retailPrice.trim() !== '' && Number.isFinite(Number(form.retailPrice)) && Number(form.retailPrice) > 0
+        ? Math.round(Number(form.retailPrice) * 100) / 100
+        : undefined;
 
     if (editingProduct) {
       await updateProduct(editingProduct.id, {
@@ -496,6 +512,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         packSize: form.packSize,
         physicalSize: form.physicalSize,
         unitPrice: Number(form.unitPrice),
+        retailPrice: parsedRetail,
         costPrice: Number(form.costPrice),
         vatApplicable: form.vatApplicable,
         stockOnHand: Number(form.stockOnHand),
@@ -514,6 +531,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         packSize: form.packSize,
         physicalSize: form.physicalSize,
         unitPrice: Number(form.unitPrice),
+        retailPrice: parsedRetail,
         costPrice: Number(form.costPrice),
         vatApplicable: form.vatApplicable,
         stockOnHand: Number(form.stockOnHand),
@@ -838,7 +856,12 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 const name = (formElem.elements.namedItem('quick_name') as HTMLInputElement).value;
                 const category = (formElem.elements.namedItem('quick_category') as HTMLSelectElement).value;
                 const price = parseFloat((formElem.elements.namedItem('quick_price') as HTMLInputElement).value) || 0;
-                const pack = (formElem.elements.namedItem('quick_pack') as HTMLInputElement).value || 'Single';
+                const retailRaw = (formElem.elements.namedItem('quick_retail_price') as HTMLInputElement)?.value || '';
+                const retailPrice =
+                  retailRaw.trim() !== '' && (parseFloat(retailRaw) || 0) > 0
+                    ? Math.round(parseFloat(retailRaw) * 100) / 100
+                    : undefined;
+                const pack = (formElem.elements.namedItem('quick_pack') as HTMLInputElement)?.value || 'Single';
 
                 if (!name || !sku) return;
                 createProduct({
@@ -846,6 +869,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                   name,
                   category: category || 'General',
                   unitPrice: price,
+                  retailPrice,
                   costPrice: price * 0.5,
                   packSize: pack,
                   physicalSize: 'Standard',
@@ -854,7 +878,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 });
                 formElem.reset();
               }}
-              className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2.5 items-end"
+              className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-2.5 items-end"
             >
               <div>
                 <label className="block text-[11px] font-medium text-[#A69385] mb-1">SKU Code</label>
@@ -898,13 +922,24 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#A69385] mb-1">Price ({company.currency})</label>
+                <label className="block text-[11px] font-medium text-[#A69385] mb-1">Wholesale ({company.currency})</label>
                 <input
                   name="quick_price"
                   type="number"
                   step="0.01"
                   required
                   placeholder="0.00"
+                  className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white font-mono focus:outline-hidden focus:border-[#C98A5B]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-[#DE9E74] mb-1">Retail ({company.currency})</label>
+                <input
+                  name="quick_retail_price"
+                  type="number"
+                  step="0.01"
+                  placeholder="Optional"
                   className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white font-mono focus:outline-hidden focus:border-[#C98A5B]"
                 />
               </div>
@@ -1024,7 +1059,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     <th className="py-3 px-4 font-semibold">SKU Code</th>
                     <th className="py-3 px-4 font-semibold">Product Title & Category</th>
                     <th className="py-3 px-4 font-semibold">Pack & Sizing</th>
-                    <th className="py-3 px-4 font-semibold text-right">Selling Price</th>
+                    <th className="py-3 px-4 font-semibold text-right">Wholesale Price</th>
+                    <th className="py-3 px-4 font-semibold text-right text-[#DE9E74]">Retail Price</th>
                     <th className="py-3 px-4 font-semibold text-right">Cost Price</th>
                     <th className="py-3 px-4 font-semibold text-right">Gross Margin</th>
                     <th className="py-3 px-4 font-semibold text-center">VAT</th>
@@ -1035,7 +1071,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <tbody className="divide-y divide-[#2C211B]">
                   {filteredProducts.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-16 text-center text-[#8A776B]">
+                      <td colSpan={10} className="py-16 text-center text-[#8A776B]">
                         <Package className="w-12 h-12 mx-auto mb-3 opacity-30 text-[#DE9E74]" />
                         <p className="font-serif text-lg text-white font-bold">Catalog is Empty</p>
                         <p className="text-xs text-[#A69385] mt-1 max-w-lg mx-auto">
@@ -1117,6 +1153,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
 
                           <td className="py-3 px-4 text-right font-mono font-bold text-white tabular-nums">
                             {company.currency} {uPrice.toFixed(2)}
+                          </td>
+
+                          <td className="py-3 px-4 text-right font-mono font-bold tabular-nums">
+                            {p.retailPrice && Number(p.retailPrice) > 0 ? (
+                              <span className="text-[#DE9E74]">
+                                {company.currency} {Number(p.retailPrice).toFixed(2)}
+                              </span>
+                            ) : (
+                              <span className="text-[#6E5B4F] font-normal">—</span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 text-right font-mono text-[#A69385] tabular-nums">
@@ -1362,10 +1408,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#EDE6DE] mb-1">
-                    Selling Price ({company.currency}) <span className="text-[#DE9E74]">*</span>
+                    Wholesale Price ({company.currency}) <span className="text-[#DE9E74]">*</span>
                   </label>
                   <input
                     type="number"
@@ -1375,6 +1421,21 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     value={form.unitPrice}
                     onChange={(e) => setForm({ ...form, unitPrice: e.target.value })}
                     className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white font-mono placeholder-[#6E5B4F] focus:outline-hidden focus:border-[#C98A5B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#DE9E74] mb-1">
+                    Retail Price ({company.currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="Normal retail"
+                    value={form.retailPrice}
+                    onChange={(e) => setForm({ ...form, retailPrice: e.target.value })}
+                    className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#C98A5B]/40 rounded-lg text-white font-mono placeholder-[#6E5B4F] focus:outline-hidden focus:border-[#C98A5B]"
                   />
                 </div>
 
@@ -1620,7 +1681,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                         <th className="py-2 px-2.5 min-w-[180px]">Product Name *</th>
                         <th className="py-2 px-2.5 min-w-[130px]">Category</th>
                         <th className="py-2 px-2.5 min-w-[130px]">Pack Size</th>
-                        <th className="py-2 px-2.5 w-24">Price ({company.currency})</th>
+                        <th className="py-2 px-2.5 w-24">Wholesale ({company.currency})</th>
+                        <th className="py-2 px-2.5 w-24 text-[#DE9E74]">Retail ({company.currency})</th>
                         <th className="py-2 px-2.5 w-24">Cost ({company.currency})</th>
                         <th className="py-2 px-2.5 w-20">MOQ</th>
                         <th className="py-2 px-2.5 text-center">Web</th>
@@ -1674,6 +1736,17 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                               onChange={(e) => updateBulkDraft(row.key, { unitPrice: e.target.value })}
                               placeholder="0.00"
                               className="w-22 px-2 py-1.5 text-xs font-mono bg-[#171311] border border-[#2C211B] rounded text-white focus:outline-hidden focus:border-[#C98A5B]"
+                            />
+                          </td>
+                          <td className="p-1.5">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={row.retailPrice}
+                              onChange={(e) => updateBulkDraft(row.key, { retailPrice: e.target.value })}
+                              placeholder="Optional"
+                              className="w-22 px-2 py-1.5 text-xs font-mono bg-[#171311] border border-[#C98A5B]/35 rounded text-[#DE9E74] focus:outline-hidden focus:border-[#C98A5B]"
                             />
                           </td>
                           <td className="p-1.5">

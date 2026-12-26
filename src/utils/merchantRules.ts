@@ -1,5 +1,7 @@
 import type {
+  Customer,
   DayOfWeekKey,
+  Invoice,
   MerchantDaySchedule,
   MerchantOrderItem,
   MerchantPortalSettings,
@@ -671,5 +673,187 @@ export function evaluateMerchantOrderMOQ({
     valueRemaining,
     lineViolations,
     violations,
+  };
+}
+
+export interface MerchantOutstandingHoldResult {
+  enforced: boolean;
+  blocked: boolean;
+  limit: number;
+  outstandingBalance: number;
+  unpaidInvoiceCount: number;
+  isStaffAccount: boolean;
+  message: string;
+  staffMessage: string;
+}
+
+/**
+ * Resolves a merchant's effective outstanding-balance order hold limit and compares it
+ * against all unpaid (non-Draft, non-Paid) invoices linked to that merchant or store account.
+ * Also applies to linked Staff ordering logins so staff cannot bypass a store's credit hold.
+ */
+export function evaluateMerchantOutstandingHold({
+  user,
+  users = [],
+  customers = [],
+  invoices = [],
+  currency = 'R',
+}: {
+  user?: User | null;
+  users?: User[];
+  customers?: Customer[];
+  invoices?: Invoice[];
+  currency?: string;
+}): MerchantOutstandingHoldResult {
+  const isStaffAccount = user?.merchantAccessLevel === 'staff';
+  if (!user || user.role !== 'merchant') {
+    return {
+      enforced: false,
+      blocked: false,
+      limit: 0,
+      outstandingBalance: 0,
+      unpaidInvoiceCount: 0,
+      isStaffAccount: false,
+      message: '',
+      staffMessage: '',
+    };
+  }
+
+  // Locate linked parent Accounts Team login (if this is a Staff login) or linked store logins
+  const parentUser = user.linkedCeoUserId
+    ? users.find((u) => u.id === user.linkedCeoUserId)
+    : undefined;
+
+  const siblingStoreAccounts = users.filter(
+    (u) =>
+      u.role === 'merchant' &&
+      u.id !== user.id &&
+      ((user.customerId && u.customerId === user.customerId) ||
+        (parentUser?.customerId && u.customerId === parentUser.customerId) ||
+        (user.linkedCeoUserId && u.id === user.linkedCeoUserId) ||
+        (u.linkedCeoUserId && u.linkedCeoUserId === user.id))
+  );
+
+  // Resolve effective hold limit: own limit first, else parent Accounts Team limit, else any linked store account limit
+  let limit = Math.max(0, Number(user.outstandingOrderBlockLimit) || 0);
+  if (limit <= 0 && parentUser) {
+    limit = Math.max(0, Number(parentUser.outstandingOrderBlockLimit) || 0);
+  }
+  if (limit <= 0) {
+    for (const sib of siblingStoreAccounts) {
+      const sibLimit = Math.max(0, Number(sib.outstandingOrderBlockLimit) || 0);
+      if (sibLimit > 0) {
+        limit = sibLimit;
+        break;
+      }
+    }
+  }
+
+  // Resolve linked customer record
+  const resolvedCustomerId = user.customerId || parentUser?.customerId;
+  const storeNameCandidates = [
+    user.customerName,
+    user.merchantStoreName,
+    parentUser?.customerName,
+    parentUser?.merchantStoreName,
+  ]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .map((v) => v.trim().toLowerCase());
+
+  const linkedCustomer =
+    (resolvedCustomerId ? customers.find((c) => c.id === resolvedCustomerId) : undefined) ||
+    customers.find((c) => {
+      const reg = (c.registeredName || '').trim().toLowerCase();
+      const trade = (c.tradingName || '').trim().toLowerCase();
+      return storeNameCandidates.some((s) => s && (reg === s || trade === s));
+    });
+
+  const relatedMerchantIds = new Set<string>([user.id]);
+  const relatedEmails = new Set<string>();
+  if (user.email) relatedEmails.add(user.email.trim().toLowerCase());
+  if (parentUser) {
+    relatedMerchantIds.add(parentUser.id);
+    if (parentUser.email) relatedEmails.add(parentUser.email.trim().toLowerCase());
+  }
+  siblingStoreAccounts.forEach((s) => {
+    relatedMerchantIds.add(s.id);
+    if (s.email) relatedEmails.add(s.email.trim().toLowerCase());
+  });
+
+  const targetCustomerNames = [
+    ...storeNameCandidates,
+    linkedCustomer?.registeredName?.trim().toLowerCase(),
+    linkedCustomer?.tradingName?.trim().toLowerCase(),
+  ].filter((v): v is string => Boolean(v));
+
+  const merchantNames = [
+    user.name?.trim().toLowerCase(),
+    user.merchantStoreName?.trim().toLowerCase(),
+    parentUser?.name?.trim().toLowerCase(),
+    parentUser?.merchantStoreName?.trim().toLowerCase(),
+  ].filter((v): v is string => Boolean(v));
+
+  // Match all invoices belonging to this merchant / store account
+  const matchingInvoices = (invoices || []).filter((inv) => {
+    if (resolvedCustomerId && inv.customerId === resolvedCustomerId) return true;
+    if (linkedCustomer?.id && inv.customerId === linkedCustomer.id) return true;
+    if (inv.merchantId && relatedMerchantIds.has(inv.merchantId)) return true;
+    if (inv.merchantEmail && relatedEmails.has(inv.merchantEmail.trim().toLowerCase())) return true;
+    if (inv.merchantName) {
+      const mName = inv.merchantName.trim().toLowerCase();
+      if (merchantNames.some((n) => n === mName)) return true;
+    }
+
+    const invCustomerName = (inv.customerName || '').trim().toLowerCase();
+    const invTradingName = (inv.customerTradingName || '').trim().toLowerCase();
+    return targetCustomerNames.some(
+      (name) =>
+        name &&
+        ((invCustomerName && (invCustomerName.includes(name) || name.includes(invCustomerName))) ||
+          (invTradingName && (invTradingName.includes(name) || name.includes(invTradingName))))
+    );
+  });
+
+  let outstandingSum = 0;
+  let unpaidInvoiceCount = 0;
+  for (const inv of matchingInvoices) {
+    if (inv.status === 'Draft' || inv.status === 'Paid') continue;
+    const due = Math.max(0, Number(inv.balanceDue) || 0);
+    if (due > 0.005) {
+      outstandingSum += due;
+      unpaidInvoiceCount += 1;
+    }
+  }
+
+  const outstandingBalance = Number(outstandingSum.toFixed(2));
+  const enforced = limit > 0;
+  const blocked = enforced && outstandingBalance >= limit - 0.001;
+
+  const formattedOutstanding = `${currency} ${outstandingBalance.toLocaleString('en-ZA', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+  const formattedLimit = `${currency} ${limit.toLocaleString('en-ZA', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+  const message = blocked
+    ? `Account on hold: Your current outstanding balance (${formattedOutstanding}) has reached or exceeded your ordering hold limit (${formattedLimit}). Please settle your outstanding invoices to place new orders.`
+    : '';
+
+  const staffMessage = blocked
+    ? 'Ordering is temporarily on hold pending account settlement. Please contact your Accounts Team to settle the outstanding balance with Savouré to unlock ordering.'
+    : '';
+
+  return {
+    enforced,
+    blocked,
+    limit,
+    outstandingBalance,
+    unpaidInvoiceCount,
+    isStaffAccount,
+    message,
+    staffMessage,
   };
 }

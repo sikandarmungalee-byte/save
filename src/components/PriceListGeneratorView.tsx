@@ -15,9 +15,13 @@ import {
   Sparkles,
   Save,
   RotateCcw,
+  ShoppingBag,
+  StickyNote,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
-import { Customer, Product, User } from '../types/erp';
+import { Customer, User } from '../types/erp';
 import {
   PriceListBuildOptions,
   PriceListMode,
@@ -32,8 +36,10 @@ import {
   sanitizeSpecialRates,
 } from '../utils/merchantPricing';
 
+type PriceListTab = 'standard' | 'retail' | 'special' | 'quick-edit';
+
 interface PriceListGeneratorViewProps {
-  initialTab?: 'standard' | 'special' | 'quick-edit';
+  initialTab?: PriceListTab;
 }
 
 interface SpecialAccountOption {
@@ -59,31 +65,39 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     updateProduct,
     updateUser,
     updateCustomer,
+    updateCompany,
   } = useERP();
 
-  const [activeTab, setActiveTab] = useState<'standard' | 'special' | 'quick-edit'>(initialTab);
+  const [activeTab, setActiveTab] = useState<PriceListTab>(initialTab);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [onlySpecialItems, setOnlySpecialItems] = useState<boolean>(false);
   const [showStandardPriceColumn, setShowStandardPriceColumn] = useState<boolean>(true);
-  const [showMoqColumn, setShowMoqColumn] = useState<boolean>(true);
+  const [showMoqColumn, setShowMoqColumn] = useState<boolean>(initialTab !== 'retail');
   const [showVatColumn, setShowVatColumn] = useState<boolean>(true);
   const [effectiveDateLabel, setEffectiveDateLabel] = useState<string>('');
-  const [customFooterNote, setCustomFooterNote] = useState<string>('');
   const [showOptionsDrawer, setShowOptionsDrawer] = useState<boolean>(false);
+
+  // Transferable Price List Notes (saved per price list type in Cloud Firestore via company.priceListNotes)
+  const [noteDraft, setNoteDraft] = useState<string>('');
+  const [editingNoteIdx, setEditingNoteIdx] = useState<number | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState<string>('');
+  const [savingNotes, setSavingNotes] = useState<boolean>(false);
 
   const [banner, setBanner] = useState<string | null>(null);
   const [copiedWhatsApp, setCopiedWhatsApp] = useState<boolean>(false);
 
   // Quick Price Editor inline drafts
   const [basePriceDrafts, setBasePriceDrafts] = useState<Record<string, string>>({});
+  const [retailPriceDrafts, setRetailPriceDrafts] = useState<Record<string, string>>({});
   const [specialRateDrafts, setSpecialRateDrafts] = useState<Record<string, string>>({});
   const [savingRowKey, setSavingRowKey] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setShowMoqColumn(initialTab !== 'retail');
   }, [initialTab]);
 
   // Build unified list of Merchants & Customers (putting accounts with active special rates first!)
@@ -166,7 +180,23 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [categories, products]);
 
-  const effectiveMode: PriceListMode = activeTab === 'special' ? 'special' : 'standard';
+  const effectiveMode: PriceListMode =
+    activeTab === 'special' ? 'special' : activeTab === 'retail' ? 'retail' : 'standard';
+
+  const savedNotesForMode = useMemo<string[]>(() => {
+    const raw = company?.priceListNotes?.[effectiveMode];
+    return Array.isArray(raw) ? raw.filter((n) => typeof n === 'string' && n.trim() !== '') : [];
+  }, [company?.priceListNotes, effectiveMode]);
+
+  // Combine saved notes + any text currently typed in the draft box so even unsaved notes transfer immediately
+  const activeNotesForExport = useMemo<string[]>(() => {
+    const list = [...savedNotesForMode];
+    const trimmedDraft = noteDraft.trim();
+    if (trimmedDraft && !list.includes(trimmedDraft)) {
+      list.push(trimmedDraft);
+    }
+    return list;
+  }, [savedNotesForMode, noteDraft]);
 
   const buildOptions = useMemo<PriceListBuildOptions>(
     () => ({
@@ -184,7 +214,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       showMoqColumn,
       showVatColumn,
       effectiveDateLabel,
-      customFooterNote,
+      notes: activeNotesForExport,
     }),
     [
       effectiveMode,
@@ -200,7 +230,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       showMoqColumn,
       showVatColumn,
       effectiveDateLabel,
-      customFooterNote,
+      activeNotesForExport,
     ]
   );
 
@@ -227,14 +257,93 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     setBanner(text);
     window.setTimeout(() => {
       setBanner((prev) => (prev === text ? null : prev));
-    }, 4000);
+    }, 4500);
+  };
+
+  const handleSelectTab = (nextTab: PriceListTab) => {
+    setActiveTab(nextTab);
+    setEditingNoteIdx(null);
+    if (nextTab === 'retail') {
+      setShowMoqColumn(false);
+    } else if (nextTab === 'standard' || nextTab === 'special') {
+      setShowMoqColumn(true);
+    }
+  };
+
+  const persistModeNotes = async (nextNotes: string[], message?: string) => {
+    setSavingNotes(true);
+    try {
+      const existing = company?.priceListNotes || {};
+      await updateCompany({
+        priceListNotes: {
+          ...existing,
+          [effectiveMode]: nextNotes,
+        },
+      });
+      if (message) notify(message);
+    } finally {
+      setSavingNotes(false);
+    }
+  };
+
+  const handleAddNote = async () => {
+    const cleaned = noteDraft.trim();
+    if (!cleaned) return;
+    const nextNotes = [...savedNotesForMode, cleaned];
+    setNoteDraft('');
+    await persistModeNotes(
+      nextNotes,
+      'Note added & saved — it will automatically transfer to PDF, Excel, Word, HTML, and WhatsApp downloads.'
+    );
+  };
+
+  const handleDeleteNote = async (index: number) => {
+    const nextNotes = savedNotesForMode.filter((_, i) => i !== index);
+    if (editingNoteIdx === index) {
+      setEditingNoteIdx(null);
+      setEditingNoteText('');
+    }
+    await persistModeNotes(nextNotes, 'Note removed from this price list.');
+  };
+
+  const handleSaveEditedNote = async (index: number) => {
+    const cleaned = editingNoteText.trim();
+    if (!cleaned) {
+      await handleDeleteNote(index);
+      return;
+    }
+    const nextNotes = savedNotesForMode.map((n, i) => (i === index ? cleaned : n));
+    setEditingNoteIdx(null);
+    setEditingNoteText('');
+    await persistModeNotes(nextNotes, 'Note updated and synced to all downloadable formats.');
+  };
+
+  const handleCopyNotesToAllLists = async () => {
+    const allCurrent = activeNotesForExport;
+    if (allCurrent.length === 0) return;
+    setSavingNotes(true);
+    try {
+      setNoteDraft('');
+      await updateCompany({
+        priceListNotes: {
+          standard: [...allCurrent],
+          retail: [...allCurrent],
+          special: [...allCurrent],
+        },
+      });
+      notify('Applied these notes to Wholesale, Normal Retail, and Special Rates price lists.');
+    } finally {
+      setSavingNotes(false);
+    }
   };
 
   const makeSafeFileName = (ext: string) => {
     const slug =
       effectiveMode === 'special' && selectedAccount
         ? `Special-Rates-${selectedAccount.label.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '')}`
-        : 'Wholesale-Price-List';
+        : effectiveMode === 'retail'
+          ? 'Normal-Retail-Price-List'
+          : 'Wholesale-Price-List';
     const dateSlug = new Date().toISOString().split('T')[0];
     return `Savoure-${slug}-${dateSlug}.${ext}`;
   };
@@ -267,7 +376,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         try {
           iframe.contentWindow?.focus();
           iframe.contentWindow?.print();
-          notify('Print preview opened — select "Save as PDF" to export your live price list.');
+          notify('Print preview opened — select "Save as PDF" to export your live price list with all notes.');
         } finally {
           window.setTimeout(() => {
             if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
@@ -290,7 +399,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     link.click();
     document.body.removeChild(link);
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    notify(`Downloaded ${makeSafeFileName('csv')} — opens directly in Excel & Google Sheets.`);
+    notify(`Downloaded ${makeSafeFileName('csv')} — includes all prices and notes for Excel & Google Sheets.`);
   };
 
   const handleDownloadWord = () => {
@@ -336,7 +445,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       document.body.removeChild(ta);
     }
     setCopiedWhatsApp(true);
-    notify('WhatsApp price list copied to clipboard — paste straight into any merchant chat.');
+    notify('WhatsApp price list (with all notes) copied to clipboard — paste straight into any chat.');
     window.setTimeout(() => setCopiedWhatsApp(false), 3000);
   };
 
@@ -346,7 +455,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     );
   };
 
-  // Live Quick Price Update handler (updates real ERP Product price & immediately refreshes all price lists!)
+  // Live Quick Wholesale Price Update handler (updates real ERP Product wholesale price)
   const handleSaveLiveBasePrice = async (prodId: string, sizeId: string | undefined, rowKey: string) => {
     const raw = basePriceDrafts[rowKey];
     if (raw === undefined || raw === '') return;
@@ -373,7 +482,56 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         delete copy[rowKey];
         return copy;
       });
-      notify(`Updated ${prod.name} standard price to ${livePriceList.currencySymbol} ${nextPrice.toFixed(2)} — all downloadable price lists updated automatically.`);
+      notify(`Updated ${prod.name} wholesale price to ${livePriceList.currencySymbol} ${nextPrice.toFixed(2)} — Wholesale Price List updated automatically.`);
+    } finally {
+      setSavingRowKey(null);
+    }
+  };
+
+  // Live Quick Normal Retail Price Update handler (ONLY updates retailPrice — never touches wholesale unitPrice!)
+  const handleSaveLiveRetailPrice = async (
+    prodId: string,
+    sizeId: string | undefined,
+    rowKey: string,
+    clearRetail = false
+  ) => {
+    const raw = retailPriceDrafts[rowKey];
+    const nextRetail = clearRetail ? undefined : Math.round((Number(raw) || 0) * 100) / 100;
+    if (!clearRetail && (raw === undefined || raw === '' || !Number.isFinite(nextRetail!) || nextRetail! <= 0)) {
+      return;
+    }
+
+    const prod = products.find((p) => p.id === prodId);
+    if (!prod) return;
+
+    setSavingRowKey(`ret_${rowKey}`);
+    try {
+      if (sizeId && Array.isArray(prod.sizes) && prod.sizes.length > 0) {
+        const nextSizes = prod.sizes.map((s) => {
+          if (s.id !== sizeId) return s;
+          const updated = { ...s };
+          if (clearRetail) delete updated.retailPrice;
+          else updated.retailPrice = nextRetail;
+          return updated;
+        });
+        const defaultSz = nextSizes.find((s) => s.isDefault) || nextSizes[0];
+        await updateProduct(prod.id, {
+          sizes: nextSizes,
+          retailPrice: defaultSz ? defaultSz.retailPrice : prod.retailPrice,
+        });
+      } else {
+        await updateProduct(prod.id, { retailPrice: nextRetail });
+      }
+      setRetailPriceDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[rowKey];
+        return copy;
+      });
+      notify(
+        clearRetail
+          ? `Cleared separate retail price for ${prod.name} — wholesale price unchanged.`
+          : `Updated ${prod.name} normal retail price to ${livePriceList.currencySymbol} ${nextRetail!.toFixed(2)} — Normal Retail Price List updated (wholesale price unchanged).`
+      );
     } finally {
       setSavingRowKey(null);
     }
@@ -421,7 +579,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
 
       notify(
         clearRate
-          ? `Cleared special rate for ${selectedAccount.label} — reverted to live standard price.`
+          ? `Cleared special rate for ${selectedAccount.label} — reverted to live wholesale price.`
           : `Saved special rate (${livePriceList.currencySymbol} ${parsed!.toFixed(2)}) for ${selectedAccount.label} — Special Rates Price List & Merchant Portal updated live.`
       );
     } finally {
@@ -434,6 +592,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     (a) => a.specialCount > 0 || a.discountPercent > 0
   ).length;
 
+  const modeDisplayName =
+    effectiveMode === 'retail'
+      ? 'Normal Retail Price List'
+      : effectiveMode === 'special'
+        ? 'Special Rates Price List'
+        : 'Standard Wholesale Price List';
+
   return (
     <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
       {/* Executive Header & Export Bar */}
@@ -442,13 +607,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
               <Tag className="w-3.5 h-3.5 shrink-0" />
-              <span>Auto-Synced Live Pricing · Wholesale &amp; Special Contract Rates</span>
+              <span>Auto-Synced Live Pricing · Wholesale, Normal Retail &amp; Special Rates</span>
             </div>
             <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1E0F07] tracking-tight">
               Downloadable Price Lists &amp; Special Rates
             </h1>
             <p className="text-xs sm:text-sm text-stone-600 max-w-2xl leading-relaxed">
-              Automatically synced with your live ERP Product Catalogue and Special Merchant Rates. Whenever you update any price, every downloadable price list reflects the new rate immediately.
+              Generate live Wholesale, Normal Retail, and Merchant Special Contract price lists synced directly with your ERP catalogue. Add custom notes below and they transfer automatically into every downloadable file.
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-stone-500 font-medium tabular-nums">
               <span>{livePriceList.allRows.length} Priced Lines</span>
@@ -458,6 +623,14 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               <span className="text-[#8D5037] font-semibold">
                 {accountsWithSpecialCount} Merchant{accountsWithSpecialCount === 1 ? '' : 's'} with Special Rates
               </span>
+              {activeNotesForExport.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-700 font-semibold">
+                    {activeNotesForExport.length} Note{activeNotesForExport.length === 1 ? '' : 's'} Attached
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -527,6 +700,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             {(
               [
                 { id: 'standard', label: 'Standard Wholesale Price List', icon: Tag },
+                { id: 'retail', label: 'Normal Retail Price List', icon: ShoppingBag },
                 { id: 'special', label: 'Special Rates Price List', icon: Sparkles },
                 { id: 'quick-edit', label: 'Live Quick Price Updater', icon: Edit3 },
               ] as const
@@ -537,7 +711,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleSelectTab(tab.id)}
                   className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'bg-[#1E0F07] text-white'
@@ -561,9 +735,28 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#8D5037]" />
-            <span>Sheet Columns &amp; Footer Note</span>
+            <span>Sheet Columns &amp; Date</span>
           </button>
         </div>
+
+        {/* Retail Price Info Banner when in Retail Mode and some items don't yet have a separate retail price */}
+        {activeTab === 'retail' && livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
+          <div className="mt-4 px-4 py-3 rounded-xl bg-[#FBF7F1] border border-[#E5D3C2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A2E20]">
+            <div>
+              <strong className="text-[#1E0F07]">
+                {livePriceList.retailPricedCount} of {livePriceList.allRows.length} items
+              </strong>{' '}
+              currently have a separate Normal Retail Price set (items without one temporarily display their standard price so no line downloads as {currency} 0.00). Your Wholesale Price List stays untouched.
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSelectTab('quick-edit')}
+              className="px-3 py-1.5 rounded-lg bg-[#1E0F07] hover:bg-[#331B0E] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Set Retail Prices Now →
+            </button>
+          </div>
+        )}
 
         {/* Special Rates Account Picker (Visible in Special Rates & Quick Edit tabs) */}
         {(activeTab === 'special' || activeTab === 'quick-edit') && (
@@ -631,7 +824,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         {/* Optional Sheet Customization Drawer */}
         {showOptionsDrawer && (
           <div className="mt-4 pt-4 border-t border-stone-200 grid grid-cols-1 md:grid-cols-12 gap-4">
-            <div className="md:col-span-3">
+            <div className="md:col-span-4">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
                 Effective Date Label
               </label>
@@ -644,20 +837,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               />
             </div>
 
-            <div className="md:col-span-5">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-                Custom Footer / Validity Note
-              </label>
-              <input
-                type="text"
-                value={customFooterNote}
-                onChange={(e) => setCustomFooterNote(e.target.value)}
-                placeholder="e.g. Valid for 30 days · Free refrigerated delivery on orders above R2,500"
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-stone-300 text-xs text-[#1E0F07] focus:outline-hidden focus:border-[#CC8468]"
-              />
-            </div>
-
-            <div className="md:col-span-4 flex items-end gap-2">
+            <div className="md:col-span-8 flex items-end gap-2">
               <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
                 <input
                   type="checkbox"
@@ -665,7 +845,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   onChange={(e) => setShowMoqColumn(e.target.checked)}
                   className="w-4 h-4 accent-[#1E0F07]"
                 />
-                <span>MOQ Column</span>
+                <span>Show MOQ Column</span>
               </label>
               <label className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#FBF7F1] border border-stone-200 flex items-center gap-2 cursor-pointer text-xs font-medium text-[#1E0F07]">
                 <input
@@ -674,12 +854,147 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   onChange={(e) => setShowVatColumn(e.target.checked)}
                   className="w-4 h-4 accent-[#1E0F07]"
                 />
-                <span>VAT Column</span>
+                <span>Show VAT Column</span>
               </label>
             </div>
           </div>
         )}
       </section>
+
+      {/* Dedicated Transferable Price List Notes Manager (Always visible on Price List tabs) */}
+      {activeTab !== 'quick-edit' && (
+        <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#8D5037]">
+                <StickyNote className="w-3.5 h-3.5 shrink-0" />
+                <span>Price List Notes · Transfers to All Downloads</span>
+              </div>
+              <h2 className="font-serif text-base sm:text-lg font-bold text-[#1E0F07] mt-0.5">
+                Notes for {modeDisplayName}
+              </h2>
+              <p className="text-xs text-stone-500">
+                Add delivery days, collection hours, payment/banking terms, or special notices. Every note added here transfers directly into PDF, Excel, Word, HTML, and WhatsApp exports.
+              </p>
+            </div>
+
+            {activeNotesForExport.length > 0 && (
+              <button
+                type="button"
+                disabled={savingNotes}
+                onClick={handleCopyNotesToAllLists}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FBF7F1] hover:bg-[#F3E9DE] border border-[#E2D1C2] text-[#4A2E20] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0 whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#8D5037]" />
+                <span>Copy Notes to All Price Lists</span>
+              </button>
+            )}
+          </div>
+
+          {/* Add New Note Input */}
+          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-end">
+            <div className="flex-1">
+              <textarea
+                rows={2}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder={
+                  effectiveMode === 'retail'
+                    ? 'e.g. Walk-in & retail orders available Mon–Sat 08:00–17:00 · Cash, Card & Instant EFT accepted · Pre-order 24 hours ahead for fresh trays.'
+                    : 'e.g. Free refrigerated delivery on orders over R2,500 · Cut-off time for next-day delivery is 14:00 · Strictly 30 days on approved accounts.'
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF7F1] border border-stone-300 text-xs text-[#1E0F07] placeholder:text-stone-400 focus:outline-hidden focus:border-[#CC8468] resize-y"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={!noteDraft.trim() || savingNotes}
+              onClick={handleAddNote}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1E0F07] hover:bg-[#331B0E] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 text-[#E0A282]" />
+              <span>Add &amp; Save Note</span>
+            </button>
+          </div>
+
+          {/* Saved Notes List */}
+          {savedNotesForMode.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {savedNotesForMode.map((note, idx) => (
+                <div
+                  key={`${effectiveMode}_note_${idx}`}
+                  className="px-3.5 py-2.5 rounded-xl bg-[#FBF7F1] border border-[#E5D7CA] flex items-start justify-between gap-3"
+                >
+                  {editingNoteIdx === idx ? (
+                    <div className="flex-1 flex flex-col sm:flex-row gap-2">
+                      <textarea
+                        rows={2}
+                        value={editingNoteText}
+                        onChange={(e) => setEditingNoteText(e.target.value)}
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-[#CC8468] text-xs text-[#1E0F07] focus:outline-hidden"
+                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={savingNotes}
+                          onClick={() => handleSaveEditedNote(idx)}
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#1E0F07] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Save className="w-3.5 h-3.5 text-[#E0A282]" />
+                          <span>Save</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNoteIdx(null);
+                            setEditingNoteText('');
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-600 text-xs font-medium cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <span className="mt-0.5 w-5 h-5 rounded-md bg-[#1E0F07] text-[#E0A282] text-[10px] font-mono font-bold inline-flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <p className="text-xs text-[#2B180E] whitespace-pre-line leading-relaxed break-words">
+                          {note}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNoteIdx(idx);
+                            setEditingNoteText(note);
+                          }}
+                          title="Edit note"
+                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-stone-600 hover:text-[#1E0F07] hover:border-[#CC8468] cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingNotes}
+                          onClick={() => handleDeleteNote(idx)}
+                          title="Remove note"
+                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-stone-500 hover:text-rose-700 hover:border-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Search & Category Filter Strip */}
       <section className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -726,19 +1041,19 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         </div>
       </section>
 
-      {/* TAB 3: LIVE QUICK PRICE UPDATER */}
+      {/* TAB 4: LIVE QUICK PRICE UPDATER (Wholesale + Retail + Special Rates) */}
       {activeTab === 'quick-edit' ? (
         <section className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-stone-200 bg-[#FBF7F1]">
             <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
-              Live Catalogue &amp; Contract Rate Sync
+              Live Catalogue, Retail &amp; Contract Rate Sync
             </div>
             <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1E0F07] mt-0.5">
-              Quick-Edit Prices (Instantly Updates All Price Lists &amp; Merchant Portal)
+              Quick-Edit Wholesale, Retail &amp; Special Prices
             </h2>
             <p className="text-xs text-stone-600 mt-1">
-              Update any Standard Wholesale Price or Special Rate for{' '}
-              <strong>{selectedAccount?.label || 'a selected merchant'}</strong> below. Changes save immediately to Firestore and appear instantly on downloaded PDF, Excel, Word, and HTML price lists.
+              Set or update each product&apos;s <strong>Wholesale Price</strong>, <strong>Normal Retail Price</strong>, or <strong>Special Rate</strong> for{' '}
+              <strong>{selectedAccount?.label || 'a selected merchant'}</strong> below. Updating a Retail Price never changes your Wholesale Price List.
             </p>
           </div>
 
@@ -748,7 +1063,8 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                 <tr className="bg-stone-50 border-b border-stone-200 text-[10px] uppercase tracking-wider text-stone-500">
                   <th className="py-3 px-4 font-bold">Product &amp; Pack Spec</th>
                   <th className="py-3 px-4 font-bold">Category</th>
-                  <th className="py-3 px-4 font-bold">Standard Wholesale ({currency})</th>
+                  <th className="py-3 px-4 font-bold">Wholesale Price ({currency})</th>
+                  <th className="py-3 px-4 font-bold text-[#8D5037]">Normal Retail Price ({currency})</th>
                   {selectedAccount && (
                     <th className="py-3 px-4 font-bold">
                       Special Rate — {selectedAccount.label} ({currency})
@@ -759,6 +1075,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               <tbody className="divide-y divide-stone-100">
                 {quickEditSpecialList.allRows.map((row) => {
                   const baseDraft = basePriceDrafts[row.rowKey];
+                  const retailDraft = retailPriceDrafts[row.rowKey];
                   const specDraft = specialRateDrafts[row.rowKey];
                   return (
                     <tr key={row.rowKey} className="hover:bg-[#FBF7F1]/50">
@@ -769,6 +1086,8 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-4 text-stone-600">{row.category}</td>
+
+                      {/* Wholesale Price */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           <input
@@ -795,6 +1114,63 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                         </div>
                       </td>
 
+                      {/* Normal Retail Price */}
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="Set retail..."
+                            value={
+                              retailDraft !== undefined
+                                ? retailDraft
+                                : row.hasExplicitRetailPrice && row.retailPrice !== undefined
+                                  ? row.retailPrice.toFixed(2)
+                                  : ''
+                            }
+                            onChange={(e) =>
+                              setRetailPriceDrafts((prev) => ({
+                                ...prev,
+                                [row.rowKey]: e.target.value,
+                              }))
+                            }
+                            className={`w-28 min-h-[36px] px-2.5 py-1 rounded-lg border font-mono font-bold tabular-nums focus:outline-hidden focus:border-[#CC8468] ${
+                              row.hasExplicitRetailPrice
+                                ? 'border-[#CC8468] bg-[#FBF7F1] text-[#1E0F07]'
+                                : 'border-stone-300 text-stone-700'
+                            }`}
+                          />
+                          {retailDraft !== undefined && retailDraft !== '' && (
+                            <button
+                              type="button"
+                              disabled={savingRowKey === `ret_${row.rowKey}`}
+                              onClick={() =>
+                                handleSaveLiveRetailPrice(row.productId, row.sizeId, row.rowKey, false)
+                              }
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#CC8468] hover:bg-[#B86F52] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>Save</span>
+                            </button>
+                          )}
+                          {row.hasExplicitRetailPrice && (
+                            <button
+                              type="button"
+                              title="Clear separate retail price"
+                              disabled={savingRowKey === `ret_${row.rowKey}`}
+                              onClick={() =>
+                                handleSaveLiveRetailPrice(row.productId, row.sizeId, row.rowKey, true)
+                              }
+                              className="min-h-[36px] px-2 py-1 rounded-lg bg-white border border-stone-200 hover:border-rose-300 text-stone-500 hover:text-rose-700 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Special Contract Rate */}
                       {selectedAccount && (
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-1.5">
@@ -859,12 +1235,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           </div>
         </section>
       ) : (
-        /* TAB 1 & 2: LIVE DOWNLOADABLE PRICE LIST PREVIEW */
+        /* TAB 1, 2 & 3: LIVE DOWNLOADABLE PRICE LIST PREVIEW */
         <section className="space-y-5">
           {/* Branded Preview Header */}
           <div className="bg-[#1E0F07] text-white rounded-2xl p-6 sm:p-7 border border-[#3B2317]">
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E0A282]">
-              {livePriceList.companyName} · Live Price Sheet Preview
+              {livePriceList.companyName} ·{' '}
+              {effectiveMode === 'retail' ? 'Retail Price Sheet Preview' : 'Live Price Sheet Preview'}
             </div>
             <h2 className="font-serif text-2xl sm:text-3xl font-bold mt-1.5">
               {livePriceList.title}
@@ -881,6 +1258,12 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                 <span>
                   <strong className="text-[#E0A282]">Special Contract Items:</strong>{' '}
                   {livePriceList.specialItemCount}
+                </span>
+              )}
+              {effectiveMode === 'retail' && (
+                <span>
+                  <strong className="text-[#E0A282]">Retail Priced SKUs:</strong>{' '}
+                  {livePriceList.retailPricedCount} / {livePriceList.allRows.length}
                 </span>
               )}
               <span>
@@ -933,7 +1316,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                           </>
                         ) : (
                           <th className="py-2.5 px-4 font-bold text-right">
-                            {effectiveMode === 'special' ? 'Contract Price' : 'Wholesale Price'}
+                            {effectiveMode === 'special'
+                              ? 'Contract Price'
+                              : effectiveMode === 'retail'
+                                ? 'Retail Price'
+                                : 'Wholesale Price'}
                           </th>
                         )}
                       </tr>
@@ -956,6 +1343,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                             {row.isSpecialRate && (
                               <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-[#8D5037]">
                                 · Special Rate
+                              </span>
+                            )}
+                            {effectiveMode === 'retail' && !row.hasExplicitRetailPrice && (
+                              <span className="ml-2 text-[10px] font-medium text-stone-400">
+                                (using standard price)
                               </span>
                             )}
                           </td>
@@ -1006,6 +1398,34 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               </div>
             ))
           )}
+
+          {/* Live Notes Preview Box (Mirrors exactly what transfers to downloaded PDF / Word / CSV / HTML / WhatsApp) */}
+          <div className="bg-[#FBF7F1] border border-[#E4D7CB] rounded-2xl p-5">
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8D5037] mb-2">
+              {effectiveMode === 'retail'
+                ? 'Retail Price List Notes & Terms (Included in Downloads)'
+                : 'Notes & Important Terms (Included in Downloads)'}
+            </div>
+            {livePriceList.notes.length > 0 ? (
+              livePriceList.notes.length === 1 ? (
+                <p className="text-xs text-[#3C2418] whitespace-pre-line leading-relaxed">
+                  {livePriceList.notes[0]}
+                </p>
+              ) : (
+                <ul className="list-disc pl-5 space-y-1.5 text-xs text-[#3C2418] leading-relaxed">
+                  {livePriceList.notes.map((note, idx) => (
+                    <li key={idx} className="whitespace-pre-line">
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : (
+              <p className="text-xs text-stone-500">
+                No custom notes added yet. Type any notes in the box above and they will automatically appear here and on every downloaded PDF, Excel, Word, HTML, and WhatsApp price list.
+              </p>
+            )}
+          </div>
         </section>
       )}
     </div>

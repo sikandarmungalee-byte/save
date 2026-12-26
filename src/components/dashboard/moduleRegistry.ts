@@ -2028,8 +2028,8 @@ export const ERP_MODULES: ERPModule[] = [
     number: 29,
     title: 'Price Lists & Special Rates',
     shortTitle: 'Price Lists',
-    subtitle: 'Live Wholesale & Contract Sheets',
-    description: 'Auto-updating downloadable wholesale price lists and bespoke merchant special-rate price sheets in PDF, Excel CSV, Word, HTML, and WhatsApp formats — always synced with live ERP prices.',
+    subtitle: 'Wholesale, Retail & Contract Sheets',
+    description: 'Auto-updating downloadable wholesale, normal retail, and merchant special-rate price sheets with custom transferable notes in PDF, Excel CSV, Word, HTML, and WhatsApp formats — always synced with live ERP prices.',
     icon: Tag,
     badge: () => 'PDF · CSV · DOC',
     subcategories: [
@@ -2043,6 +2043,15 @@ export const ERP_MODULES: ERPModule[] = [
         targetConfig: { initialTab: 'standard' }
       },
       {
+        id: 'retail-price-list',
+        title: 'Normal Retail Price List',
+        subtitle: 'Direct & normal retail price sheet synced live with product retail prices and transferable notes',
+        icon: Store,
+        actionType: 'tab',
+        badge: () => 'Retail',
+        targetConfig: { initialTab: 'retail' }
+      },
+      {
         id: 'special-rates-list',
         title: 'Special Rates Price List',
         subtitle: 'Generate a personalized contract price list showing custom merchant rates & savings',
@@ -2054,7 +2063,7 @@ export const ERP_MODULES: ERPModule[] = [
       {
         id: 'quick-price-editor',
         title: 'Live Quick Price Updater',
-        subtitle: 'Update standard catalog or merchant special prices and refresh all downloadable lists immediately',
+        subtitle: 'Update wholesale, retail, or merchant special prices and refresh all downloadable lists immediately',
         icon: SlidersHorizontal,
         actionType: 'tab',
         badge: () => 'Live Sync',

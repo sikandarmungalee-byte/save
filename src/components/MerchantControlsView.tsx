@@ -84,6 +84,7 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
         allowedLoginEnd: string;
         customMoqUnits: string;
         customMinOrderValue: string;
+        outstandingOrderBlockLimit: string;
       }
     >
   >({});
@@ -129,6 +130,9 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
           allowedLoginEnd: m.allowedLoginEnd || '',
           customMoqUnits: m.customMoqUnits ? String(m.customMoqUnits) : '',
           customMinOrderValue: m.customMinOrderValue ? String(m.customMinOrderValue) : '',
+          outstandingOrderBlockLimit: m.outstandingOrderBlockLimit
+            ? String(m.outstandingOrderBlockLimit)
+            : '',
         };
         const existing = prev[m.id];
         if (existing) {
@@ -137,7 +141,8 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
             existing.allowedLoginStart !== stored.allowedLoginStart ||
             existing.allowedLoginEnd !== stored.allowedLoginEnd ||
             existing.customMoqUnits !== stored.customMoqUnits ||
-            existing.customMinOrderValue !== stored.customMinOrderValue;
+            existing.customMinOrderValue !== stored.customMinOrderValue ||
+            existing.outstandingOrderBlockLimit !== stored.outstandingOrderBlockLimit;
           next[m.id] = wasDirty && m.id in prev ? existing : stored;
         } else {
           next[m.id] = stored;
@@ -333,6 +338,7 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
     if (!edit) return;
     const customMoq = Math.max(0, parseInt(edit.customMoqUnits, 10) || 0);
     const customVal = Math.max(0, parseFloat(edit.customMinOrderValue) || 0);
+    const holdLimit = Math.max(0, parseFloat(edit.outstandingOrderBlockLimit) || 0);
     setSavingMerchantId(merchant.id);
     setSaveError(null);
     try {
@@ -342,6 +348,7 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
         allowedLoginEnd: edit.allowedLoginEnd.trim() || undefined,
         customMoqUnits: customMoq,
         customMinOrderValue: customVal,
+        outstandingOrderBlockLimit: holdLimit,
       });
       if ((customMoq > 0 || customVal > 0) && !draft.enforceMoq) {
         const nextDraft = { ...draft, enforceMoq: true };
@@ -389,6 +396,7 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
       m.bypassLoginHours ||
       (m.customMoqUnits || 0) > 0 ||
       (m.customMinOrderValue || 0) > 0 ||
+      (m.outstandingOrderBlockLimit || 0) > 0 ||
       Boolean(m.allowedLoginStart && m.allowedLoginEnd)
   ).length;
 
@@ -1411,6 +1419,7 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
                     <th className="py-3 px-4">Custom Ordering Window</th>
                     <th className="py-3 px-4">Custom Min Packs</th>
                     <th className="py-3 px-4">Custom Min Spend ({currency})</th>
+                    <th className="py-3 px-4">Order Hold Limit ({currency})</th>
                     <th className="py-3 px-4 text-right">Save</th>
                   </tr>
                 </thead>
@@ -1422,6 +1431,9 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
                       allowedLoginEnd: m.allowedLoginEnd || '',
                       customMoqUnits: m.customMoqUnits ? String(m.customMoqUnits) : '',
                       customMinOrderValue: m.customMinOrderValue ? String(m.customMinOrderValue) : '',
+                      outstandingOrderBlockLimit: m.outstandingOrderBlockLimit
+                        ? String(m.outstandingOrderBlockLimit)
+                        : '',
                     };
 
                     const isMerchantModified =
@@ -1429,7 +1441,9 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
                       edit.allowedLoginStart !== (m.allowedLoginStart || '') ||
                       edit.allowedLoginEnd !== (m.allowedLoginEnd || '') ||
                       (parseInt(edit.customMoqUnits, 10) || 0) !== (m.customMoqUnits || 0) ||
-                      (parseFloat(edit.customMinOrderValue) || 0) !== (m.customMinOrderValue || 0);
+                      (parseFloat(edit.customMinOrderValue) || 0) !== (m.customMinOrderValue || 0) ||
+                      (parseFloat(edit.outstandingOrderBlockLimit) || 0) !==
+                        (m.outstandingOrderBlockLimit || 0);
 
                     return (
                       <tr key={m.id} className="hover:bg-[#221B17]/50 transition-colors">
@@ -1524,6 +1538,23 @@ export const MerchantControlsView: React.FC<MerchantControlsViewProps> = ({
                               }))
                             }
                             className="w-28 px-2.5 py-1.5 bg-[#120F0D] border border-[#3A2D25] rounded-lg text-xs font-mono text-white"
+                          />
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <input
+                            type="number"
+                            min={0}
+                            step="100"
+                            placeholder="No limit"
+                            value={edit.outstandingOrderBlockLimit}
+                            onChange={(e) =>
+                              setMerchantEdits((prev) => ({
+                                ...prev,
+                                [m.id]: { ...edit, outstandingOrderBlockLimit: e.target.value },
+                              }))
+                            }
+                            className="w-28 px-2.5 py-1.5 bg-[#120F0D] border border-rose-900/60 focus:border-rose-400 rounded-lg text-xs font-mono text-white"
                           />
                         </td>
 

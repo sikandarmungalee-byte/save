@@ -63,6 +63,7 @@ import {
   checkMerchantPortalAccess,
   evaluateDeliveryScheduleConstraint,
   evaluateMerchantOrderMOQ,
+  evaluateMerchantOutstandingHold,
 } from '../utils/merchantRules';
 import { savePaymentProof } from '../utils/paymentProofStorage';
 import {
@@ -1785,6 +1786,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       allowedLoginEnd: data.allowedLoginEnd || undefined,
       customMoqUnits: data.customMoqUnits !== undefined ? Number(data.customMoqUnits) : undefined,
       customMinOrderValue: data.customMinOrderValue !== undefined ? Number(data.customMinOrderValue) : undefined,
+      outstandingOrderBlockLimit:
+        data.outstandingOrderBlockLimit !== undefined
+          ? Math.max(0, Number(data.outstandingOrderBlockLimit) || 0)
+          : undefined,
       specialRates: data.specialRates,
       specialDiscountPercent:
         data.specialDiscountPercent !== undefined ? Number(data.specialDiscountPercent) : undefined,
@@ -2089,6 +2094,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       packSize: data.packSize || 'Single / Each',
       physicalSize: data.physicalSize || 'Standard',
       unitPrice: Number(data.unitPrice) || 0,
+      retailPrice:
+        data.retailPrice !== undefined && data.retailPrice !== null && Number.isFinite(Number(data.retailPrice)) && Number(data.retailPrice) > 0
+          ? Math.round(Number(data.retailPrice) * 100) / 100
+          : undefined,
       costPrice: Number(data.costPrice) || 0,
       vatApplicable: data.vatApplicable !== undefined ? data.vatApplicable : true,
       stockOnHand: Number(data.stockOnHand) || 0,
@@ -2134,6 +2143,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         packSize: (data.packSize || '').trim() || 'Pack of 12 (1 Dozen)',
         physicalSize: (data.physicalSize || '').trim() || 'Standard',
         unitPrice: Math.max(0, Number(data.unitPrice) || 0),
+        retailPrice:
+          data.retailPrice !== undefined && data.retailPrice !== null && Number.isFinite(Number(data.retailPrice)) && Number(data.retailPrice) > 0
+            ? Math.round(Number(data.retailPrice) * 100) / 100
+            : undefined,
         costPrice: Math.max(0, Number(data.costPrice) || 0),
         vatApplicable: data.vatApplicable !== undefined ? data.vatApplicable : true,
         stockOnHand: Math.max(0, Number(data.stockOnHand) || 0),
@@ -5042,6 +5055,19 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const liveSettings = merchantSettingsRef.current || merchantSettings;
 
     if (liveUser?.role === 'merchant') {
+      const holdCheck = evaluateMerchantOutstandingHold({
+        user: liveUser,
+        users: usersRef.current,
+        customers,
+        invoices: invoicesRef.current,
+        currency: company?.currency || 'R',
+      });
+      if (holdCheck.blocked) {
+        throw new Error(
+          holdCheck.isStaffAccount ? holdCheck.staffMessage : holdCheck.message
+        );
+      }
+
       const accessCheck = checkMerchantPortalAccess(liveSettings, liveUser, now, 'order');
       if (!accessCheck.allowed) {
         throw new Error(accessCheck.message);

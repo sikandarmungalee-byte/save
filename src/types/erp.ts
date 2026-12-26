@@ -68,6 +68,7 @@ export interface User {
   allowedLoginEnd?: string;   // Optional custom end time "HH:MM"
   customMoqUnits?: number;    // Optional per-merchant total minimum order quantity (packs/units)
   customMinOrderValue?: number; // Optional per-merchant minimum order amount (R)
+  outstandingOrderBlockLimit?: number; // Optional per-merchant unpaid invoice limit (R); ordering is blocked when outstanding >= this amount until settled
   specialRates?: Record<string, number>; // Custom per-product (or productId___sizeId) unit prices for this merchant
   specialDiscountPercent?: number; // Optional blanket % discount when no per-product override is set
   avatar?: string;
@@ -119,6 +120,11 @@ export interface CompanySettings {
   website?: string;
   invoicePrefix?: string;
   footerText?: string;
+  priceListNotes?: {
+    standard?: string[];
+    retail?: string[];
+    special?: string[];
+  };
 }
 
 export interface InvoiceCustomerData {
@@ -188,7 +194,8 @@ export interface Product {
   category: string;
   packSize: string; // e.g. "Pack of 6", "Pack of 12", "Single / Each", "Crate of 24"
   physicalSize: string; // e.g. "Standard 20cm", "Large 30cm", "Cocktail / Bite Size", "500g Loaf"
-  unitPrice: number;
+  unitPrice: number; // Wholesale selling price
+  retailPrice?: number; // Normal retail selling price
   costPrice: number;
   vatApplicable: boolean;
   stockOnHand: number;
@@ -207,7 +214,8 @@ export interface ProductSizeOption {
   shortName: string; // e.g. "Standard (20cm)"
   dimensions: string; // e.g. "20cm × 20cm"
   packSpec: string; // e.g. "30 Sheets / 200g"
-  price: number; // e.g. 42.50
+  price: number; // Wholesale price e.g. 42.50
+  retailPrice?: number; // Optional normal retail price for this size
   badge?: string; // e.g. "Popular", "Best Value", "Bulk"
   isDefault?: boolean;
 }

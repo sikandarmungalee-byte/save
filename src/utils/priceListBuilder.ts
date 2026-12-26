@@ -14,7 +14,7 @@ import {
   resolveMerchantProductRate,
 } from './merchantPricing';
 
-export type PriceListMode = 'standard' | 'special';
+export type PriceListMode = 'standard' | 'retail' | 'special';
 
 export interface PriceListLineRow {
   rowKey: string;
@@ -28,9 +28,11 @@ export interface PriceListLineRow {
   moq: number;
   vatApplicable: boolean;
   standardPrice: number;
+  retailPrice?: number;
+  hasExplicitRetailPrice: boolean;
   effectivePrice: number;
   isSpecialRate: boolean;
-  rateSource: 'size_rate' | 'product_rate' | 'discount_percent' | 'standard';
+  rateSource: 'size_rate' | 'product_rate' | 'discount_percent' | 'retail' | 'standard';
   savingsPerUnit: number;
   discountPercentApplied: number;
 }
@@ -56,6 +58,7 @@ export interface PriceListBuildOptions {
   showVatColumn?: boolean;
   effectiveDateLabel?: string;
   customFooterNote?: string;
+  notes?: string[];
 }
 
 export interface BuiltPriceList {
@@ -75,6 +78,8 @@ export interface BuiltPriceList {
   groups: PriceListCategoryGroup[];
   allRows: PriceListLineRow[];
   specialItemCount: number;
+  retailPricedCount: number;
+  notes: string[];
   supportWhatsApp: string;
   supportEmail: string;
 }
@@ -91,6 +96,7 @@ function getEffectiveProductSizes(prod: Product): ProductSizeOption[] {
       dimensions: prod.physicalSize || 'Standard',
       packSpec: prod.packSize || 'Commercial Pack',
       price: Number(prod.unitPrice) || 0,
+      retailPrice: prod.retailPrice,
       isDefault: true,
     },
   ];
@@ -107,6 +113,21 @@ function formatSouthAfricanToday(): string {
   } catch {
     return new Date().toISOString().split('T')[0];
   }
+}
+
+function collectTransferableNotes(notes?: string[], customFooterNote?: string): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const pushClean = (raw?: string) => {
+    const cleaned = (raw || '').trim();
+    if (!cleaned) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    result.push(cleaned);
+  };
+  (notes || []).forEach((n) => pushClean(n));
+  pushClean(customFooterNote);
+  return result;
 }
 
 export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceList {
@@ -134,7 +155,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         linkedCustomer?.registeredName ||
         options.selectedMerchantUser?.name ||
         'Selected Commercial Partner'
-      : 'All Commercial Wholesale Partners';
+      : options.mode === 'retail'
+        ? 'Direct & Normal Retail Customers'
+        : 'All Commercial Wholesale Partners';
 
   const recipientBranch =
     options.mode === 'special'
@@ -158,6 +181,21 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     const sizes = getEffectiveProductSizes(prod);
     sizes.forEach((sz, idx) => {
       const hasRealSize = Boolean(sz.id);
+      const wholesalePrice = Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100;
+
+      const rawRetail = hasRealSize
+        ? sz.retailPrice !== undefined && sz.retailPrice !== null && Number(sz.retailPrice) > 0
+          ? Number(sz.retailPrice)
+          : prod.retailPrice !== undefined && prod.retailPrice !== null && Number(prod.retailPrice) > 0
+            ? Number(prod.retailPrice)
+            : undefined
+        : prod.retailPrice !== undefined && prod.retailPrice !== null && Number(prod.retailPrice) > 0
+          ? Number(prod.retailPrice)
+          : undefined;
+
+      const explicitRetailPrice = rawRetail !== undefined ? Math.round(rawRetail * 100) / 100 : undefined;
+      const hasExplicitRetailPrice = explicitRetailPrice !== undefined;
+
       const resolved =
         options.mode === 'special'
           ? resolveMerchantProductRate({
@@ -166,14 +204,23 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
               user: options.selectedMerchantUser,
               customer: linkedCustomer,
             })
-          : {
-              standardPrice: Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100,
-              effectivePrice: Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100,
-              isSpecialRate: false,
-              source: 'standard' as const,
-              savingsPerUnit: 0,
-              discountPercentApplied: 0,
-            };
+          : options.mode === 'retail'
+            ? {
+                standardPrice: wholesalePrice,
+                effectivePrice: explicitRetailPrice !== undefined ? explicitRetailPrice : wholesalePrice,
+                isSpecialRate: false,
+                source: (hasExplicitRetailPrice ? 'retail' : 'standard') as 'retail' | 'standard',
+                savingsPerUnit: 0,
+                discountPercentApplied: 0,
+              }
+            : {
+                standardPrice: wholesalePrice,
+                effectivePrice: wholesalePrice,
+                isSpecialRate: false,
+                source: 'standard' as const,
+                savingsPerUnit: 0,
+                discountPercentApplied: 0,
+              };
 
       if (options.mode === 'special' && options.onlySpecialItems && !resolved.isSpecialRate) {
         return;
@@ -203,6 +250,8 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         moq: Number(prod.moq) || Number(options.merchantSettings?.globalMinLineQty) || 0,
         vatApplicable: Boolean(prod.vatApplicable),
         standardPrice: resolved.standardPrice,
+        retailPrice: explicitRetailPrice,
+        hasExplicitRetailPrice,
         effectivePrice: resolved.effectivePrice,
         isSpecialRate: resolved.isSpecialRate,
         rateSource: resolved.source,
@@ -226,18 +275,24 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
 
   const effectiveDateLabel = options.effectiveDateLabel?.trim() || formatSouthAfricanToday();
   const specialItemCount = rows.filter((r) => r.isSpecialRate).length;
+  const retailPricedCount = rows.filter((r) => r.hasExplicitRetailPrice).length;
+  const notes = collectTransferableNotes(options.notes, options.customFooterNote);
 
   const title =
     options.mode === 'special'
       ? `Special Contract Price List — ${recipientName}`
-      : 'Official Wholesale Price List';
+      : options.mode === 'retail'
+        ? 'Normal Retail Price List'
+        : 'Official Wholesale Price List';
 
   const subtitle =
     options.mode === 'special'
       ? specialSummary.discountPercent > 0
         ? `Negotiated commercial contract rates (${specialSummary.customRateCount} item overrides · ${specialSummary.discountPercent}% account discount).`
         : `Negotiated commercial contract rates (${specialItemCount} special-rate item${specialItemCount === 1 ? '' : 's'} active).`
-      : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
+      : options.mode === 'retail'
+        ? 'Official direct & normal retail pricing synced live from Savouré ERP Catalogue.'
+        : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
 
   return {
     mode: options.mode,
@@ -252,6 +307,8 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     groups,
     allRows: rows,
     specialItemCount,
+    retailPricedCount,
+    notes,
     supportWhatsApp,
     supportEmail,
   };
@@ -260,8 +317,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
 export function buildPriceListCsv(options: PriceListBuildOptions): string {
   const list = buildLivePriceList(options);
   const isSpecial = list.mode === 'special';
+  const isRetail = list.mode === 'retail';
   const showStd = Boolean(options.showStandardPriceColumn ?? true);
-  const showMoq = Boolean(options.showMoqColumn ?? true);
+  const showMoq = Boolean(options.showMoqColumn ?? !isRetail);
   const showVat = Boolean(options.showVatColumn ?? true);
 
   const csvCell = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
@@ -277,6 +335,8 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
   } else if (isSpecial) {
     headers.push(`Contract Price (${list.currencySymbol})`);
     headers.push('Rate Type');
+  } else if (isRetail) {
+    headers.push(`Normal Retail Price (${list.currencySymbol})`);
   } else {
     headers.push(`Wholesale Price (${list.currencySymbol})`);
   }
@@ -305,11 +365,21 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
     } else if (isSpecial) {
       cols.push(row.effectivePrice.toFixed(2));
       cols.push(row.isSpecialRate ? 'Special Contract Rate' : 'Standard Wholesale');
+    } else if (isRetail) {
+      cols.push(row.effectivePrice.toFixed(2));
     } else {
       cols.push(row.standardPrice.toFixed(2));
     }
     lines.push(cols.map(csvCell).join(','));
   });
+
+  if (list.notes.length > 0) {
+    lines.push('');
+    lines.push([csvCell('NOTES & IMPORTANT INFORMATION')].join(','));
+    list.notes.forEach((note, idx) => {
+      lines.push([csvCell(`Note ${idx + 1}`), csvCell(note)].join(','));
+    });
+  }
 
   return lines.join('\r\n');
 }
@@ -342,12 +412,19 @@ export function buildPriceListWhatsAppText(options: PriceListBuildOptions): stri
     lines.push('');
   });
 
-  if (options.customFooterNote?.trim()) {
-    lines.push(`_${options.customFooterNote.trim()}_`);
+  if (list.notes.length > 0) {
+    lines.push('*NOTES & TERMS*');
+    list.notes.forEach((note) => {
+      lines.push(`• ${note}`);
+    });
     lines.push('');
   }
   lines.push(`Orders & Dispatch: WhatsApp ${list.supportWhatsApp} · ${list.supportEmail}`);
   return lines.join('\n');
+}
+
+function formatNoteHtml(note: string): string {
+  return escapeHtml(note).replace(/\r?\n/g, '<br />');
 }
 
 export function buildPriceListHtml(
@@ -358,9 +435,19 @@ export function buildPriceListHtml(
   const isWord = mode === 'word';
   const isStandalone = mode === 'standalone';
   const isSpecial = list.mode === 'special';
+  const isRetail = list.mode === 'retail';
   const showStd = Boolean(options.showStandardPriceColumn ?? true);
-  const showMoq = Boolean(options.showMoqColumn ?? true);
+  const showMoq = Boolean(options.showMoqColumn ?? !isRetail);
   const showVat = Boolean(options.showVatColumn ?? true);
+
+  const priceColumnLabel = isSpecial
+    ? 'Contract Price'
+    : isRetail
+      ? 'Retail Price'
+      : 'Wholesale Price';
+
+  const divisionLabel = isRetail ? 'RETAIL DIVISION' : 'COMMERCIAL WHOLESALE DIVISION';
+  const footerDivisionLabel = isRetail ? 'Normal Retail Price List' : 'Commercial Wholesale Price List';
 
   const tablesHtml = list.groups
     .map((group) => {
@@ -403,7 +490,7 @@ export function buildPriceListHtml(
                   ? `<th class="num" style="width: 10%;">Standard</th>
                      <th class="num" style="width: 11%;">Contract Rate</th>
                      <th class="num" style="width: 9%;">Saving</th>`
-                  : `<th class="num" style="width: 15%;">${isSpecial ? 'Contract Price' : 'Wholesale Price'}</th>`
+                  : `<th class="num" style="width: 15%;">${escapeHtml(priceColumnLabel)}</th>`
               }
             </tr>
           </thead>
@@ -412,6 +499,31 @@ export function buildPriceListHtml(
       </section>`;
     })
     .join('');
+
+  const notesBlockHtml =
+    list.notes.length > 0
+      ? `
+    <div class="footer-note">
+      <div class="footer-note-title">${isRetail ? 'Retail Price List Notes &amp; Terms' : 'Notes &amp; Important Terms'}</div>
+      ${
+        list.notes.length === 1
+          ? `<div class="footer-note-body">${formatNoteHtml(list.notes[0])}</div>`
+          : `<ul class="footer-note-list">${list.notes
+              .map((note) => `<li>${formatNoteHtml(note)}</li>`)
+              .join('')}</ul>`
+      }
+    </div>`
+      : `
+    <div class="footer-note">
+      <div class="footer-note-title">${isRetail ? 'Retail Pricing Information' : 'Wholesale Terms &amp; Live Pricing Note'}</div>
+      <div class="footer-note-body">
+        ${
+          isRetail
+            ? 'All prices are quoted in South African Rand (ZAR) for normal retail purchases and synced live with Savouré ERP.'
+            : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
+        }
+      </div>
+    </div>`;
 
   const htmlOpenTag = isWord
     ? `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">`
@@ -576,12 +688,35 @@ ${htmlOpenTag}
     }
     .footer-note {
       margin-top: 22px;
-      padding: 12px 16px;
+      padding: 14px 18px;
       border-radius: 10px;
       background: #FBF7F1;
       border: 1px solid #E4D7CB;
       font-size: 11px;
       color: #472D20;
+      break-inside: avoid;
+    }
+    .footer-note-title {
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-size: 10px;
+      color: #8D5037;
+      margin-bottom: 6px;
+    }
+    .footer-note-body {
+      line-height: 1.55;
+    }
+    .footer-note-list {
+      margin: 0;
+      padding-left: 18px;
+      line-height: 1.55;
+    }
+    .footer-note-list li {
+      margin-bottom: 4px;
+    }
+    .footer-note-list li:last-child {
+      margin-bottom: 0;
     }
     .doc-footer {
       margin-top: 20px;
@@ -609,7 +744,7 @@ ${htmlOpenTag}
   ${standaloneBar}
   <div class="sheet">
     <header class="hero">
-      <div class="eyebrow">${escapeHtml(list.companyName)} · COMMERCIAL WHOLESALE DIVISION</div>
+      <div class="eyebrow">${escapeHtml(list.companyName)} · ${escapeHtml(divisionLabel)}</div>
       <h1>${escapeHtml(list.title)}</h1>
       <p>${escapeHtml(list.subtitle)}</p>
       <div class="hero-meta">
@@ -632,17 +767,10 @@ ${htmlOpenTag}
 
     ${tablesHtml}
 
-    <div class="footer-note">
-      <strong>Wholesale Terms &amp; Live Pricing Note:</strong>
-      ${
-        options.customFooterNote?.trim()
-          ? escapeHtml(options.customFooterNote.trim())
-          : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
-      }
-    </div>
+    ${notesBlockHtml}
 
     <footer class="doc-footer">
-      <div><strong>${escapeHtml(list.companyName)}</strong> · Commercial Wholesale Price List</div>
+      <div><strong>${escapeHtml(list.companyName)}</strong> · ${escapeHtml(footerDivisionLabel)}</div>
       <div>WhatsApp Dispatch: ${escapeHtml(list.supportWhatsApp)} · ${escapeHtml(list.supportEmail)}</div>
     </footer>
   </div>
