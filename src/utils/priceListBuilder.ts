@@ -59,6 +59,20 @@ export interface PriceListBuildOptions {
   effectiveDateLabel?: string;
   customFooterNote?: string;
   notes?: string[];
+  viewerRole?: User['role'];
+}
+
+/**
+ * Merchant accounts are strictly restricted to either their Special Contract
+ * Price List (when custom rates or an account discount exist) or the Standard
+ * Wholesale Price List. Normal Retail pricing is never exposed to merchants.
+ */
+export function resolveMerchantAllowedPriceListMode(
+  user?: User | null,
+  customer?: Customer | null
+): 'standard' | 'special' {
+  const stats = countActiveSpecialRates(user, customer);
+  return stats.hasAnySpecialPricing ? 'special' : 'standard';
 }
 
 export interface BuiltPriceList {
@@ -143,24 +157,32 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     options.selectedCustomer ||
     findLinkedCustomerForMerchant(options.selectedMerchantUser, options.allCustomers || []);
 
+  // Hard security/business guard: merchant accounts can NEVER receive Retail pricing
+  const isMerchantAudience =
+    options.viewerRole === 'merchant' || Boolean(options.selectedMerchantUser);
+  const resolvedMode: PriceListMode =
+    isMerchantAudience && options.mode === 'retail'
+      ? resolveMerchantAllowedPriceListMode(options.selectedMerchantUser, linkedCustomer)
+      : options.mode;
+
   const specialSummary =
-    options.mode === 'special'
+    resolvedMode === 'special'
       ? countActiveSpecialRates(options.selectedMerchantUser, linkedCustomer)
       : { customRateCount: 0, discountPercent: 0, hasAnySpecialPricing: false };
 
   const recipientName =
-    options.mode === 'special'
+    resolvedMode === 'special'
       ? options.selectedMerchantUser?.merchantStoreName ||
         linkedCustomer?.tradingName ||
         linkedCustomer?.registeredName ||
         options.selectedMerchantUser?.name ||
         'Selected Commercial Partner'
-      : options.mode === 'retail'
+      : resolvedMode === 'retail'
         ? 'Direct & Normal Retail Customers'
         : 'All Commercial Wholesale Partners';
 
   const recipientBranch =
-    options.mode === 'special'
+    resolvedMode === 'special'
       ? options.selectedMerchantUser?.branch || linkedCustomer?.branches?.[0]?.branchName || ''
       : '';
 
@@ -183,28 +205,30 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
       const hasRealSize = Boolean(sz.id);
       const wholesalePrice = Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100;
 
-      const rawRetail = hasRealSize
-        ? sz.retailPrice !== undefined && sz.retailPrice !== null && Number(sz.retailPrice) > 0
-          ? Number(sz.retailPrice)
+      const rawRetail = isMerchantAudience
+        ? undefined
+        : hasRealSize
+          ? sz.retailPrice !== undefined && sz.retailPrice !== null && Number(sz.retailPrice) > 0
+            ? Number(sz.retailPrice)
+            : prod.retailPrice !== undefined && prod.retailPrice !== null && Number(prod.retailPrice) > 0
+              ? Number(prod.retailPrice)
+              : undefined
           : prod.retailPrice !== undefined && prod.retailPrice !== null && Number(prod.retailPrice) > 0
             ? Number(prod.retailPrice)
-            : undefined
-        : prod.retailPrice !== undefined && prod.retailPrice !== null && Number(prod.retailPrice) > 0
-          ? Number(prod.retailPrice)
-          : undefined;
+            : undefined;
 
       const explicitRetailPrice = rawRetail !== undefined ? Math.round(rawRetail * 100) / 100 : undefined;
       const hasExplicitRetailPrice = explicitRetailPrice !== undefined;
 
       const resolved =
-        options.mode === 'special'
+        resolvedMode === 'special'
           ? resolveMerchantProductRate({
               product: prod,
               size: hasRealSize ? sz : null,
               user: options.selectedMerchantUser,
               customer: linkedCustomer,
             })
-          : options.mode === 'retail'
+          : resolvedMode === 'retail'
             ? {
                 standardPrice: wholesalePrice,
                 effectivePrice: explicitRetailPrice !== undefined ? explicitRetailPrice : wholesalePrice,
@@ -222,7 +246,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
                 discountPercentApplied: 0,
               };
 
-      if (options.mode === 'special' && options.onlySpecialItems && !resolved.isSpecialRate) {
+      if (resolvedMode === 'special' && options.onlySpecialItems && !resolved.isSpecialRate) {
         return;
       }
 
@@ -279,23 +303,23 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
   const notes = collectTransferableNotes(options.notes, options.customFooterNote);
 
   const title =
-    options.mode === 'special'
+    resolvedMode === 'special'
       ? `Special Contract Price List — ${recipientName}`
-      : options.mode === 'retail'
+      : resolvedMode === 'retail'
         ? 'Normal Retail Price List'
         : 'Official Wholesale Price List';
 
   const subtitle =
-    options.mode === 'special'
+    resolvedMode === 'special'
       ? specialSummary.discountPercent > 0
         ? `Negotiated commercial contract rates (${specialSummary.customRateCount} item overrides · ${specialSummary.discountPercent}% account discount).`
         : `Negotiated commercial contract rates (${specialItemCount} special-rate item${specialItemCount === 1 ? '' : 's'} active).`
-      : options.mode === 'retail'
+      : resolvedMode === 'retail'
         ? 'Official direct & normal retail pricing synced live from Savouré ERP Catalogue.'
         : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
 
   return {
-    mode: options.mode,
+    mode: resolvedMode,
     title,
     subtitle,
     companyName,

@@ -70,6 +70,10 @@ import {
   findLinkedCustomerForMerchant,
   resolveMerchantProductRate,
 } from '../../utils/merchantPricing';
+import {
+  buildPriceListHtml,
+  resolveMerchantAllowedPriceListMode,
+} from '../../utils/priceListBuilder';
 import { PushNotificationModal } from '../PushNotificationPanel';
 import { MerchantPortalHome } from './MerchantPortalHome';
 import { MerchantPaymentsTab } from './MerchantPaymentsTab';
@@ -1122,6 +1126,61 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
     navigateToTab('payments');
   };
 
+  const handleDownloadMerchantPriceList = () => {
+    if (isStaffMerchant || !liveCurrentUser) return;
+    // Merchants strictly receive ONLY their Special Contract Price List or Standard Wholesale Price List — NEVER Retail
+    const allowedMode = resolveMerchantAllowedPriceListMode(liveCurrentUser, linkedCustomer);
+    const savedNotes = company?.priceListNotes?.[allowedMode];
+    const html = buildPriceListHtml(
+      {
+        mode: allowedMode,
+        products: products || [],
+        company,
+        merchantSettings,
+        selectedMerchantUser: allowedMode === 'special' ? liveCurrentUser : null,
+        selectedCustomer: allowedMode === 'special' ? linkedCustomer : null,
+        allCustomers: customers || [],
+        showStandardPriceColumn: allowedMode === 'special',
+        showMoqColumn: true,
+        showVatColumn: true,
+        notes: Array.isArray(savedNotes) ? savedNotes : [],
+        viewerRole: 'merchant',
+      },
+      'print'
+    );
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    const frameDoc = iframe.contentWindow?.document;
+    if (!frameDoc || !iframe.contentWindow) {
+      document.body.removeChild(iframe);
+      return;
+    }
+
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+
+    window.setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        window.setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 2500);
+      }
+    }, 260);
+  };
+
   const ALL_WORKSPACE_TABS: Array<{
     id: Exclude<MerchantPortalTab, 'home'>;
     label: string;
@@ -1680,8 +1739,26 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
                     )}
                   </div>
 
-                  {/* View Mode Switcher: Cards vs Matrix */}
-                  <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
+                  {/* View Mode Switcher: Cards vs Matrix + Download Wholesale/Special Price List (Accounts Team Only) */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
+                    {!isStaffMerchant && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadMerchantPriceList}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#FBF7F1] border border-[#BD896E]/40 text-[#2B150A] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        title={
+                          specialRateSummary.hasAnySpecialPricing
+                            ? 'Download your live Special Contract Price List (PDF / Print)'
+                            : 'Download your live Wholesale Price List (PDF / Print)'
+                        }
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#B86643]" />
+                        <span>
+                          {specialRateSummary.hasAnySpecialPricing ? 'My Special Price List' : 'Wholesale Price List'}
+                        </span>
+                      </button>
+                    )}
+
                     <div className="flex items-center bg-[#FBF7F1] p-1 rounded-2xl border border-[#BD896E]/30">
                       <button
                         type="button"

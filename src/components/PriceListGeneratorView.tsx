@@ -57,6 +57,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
   initialTab = 'standard',
 }) => {
   const {
+    currentUser,
     products,
     categories,
     users,
@@ -69,7 +70,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     updateCompany,
   } = useERP();
 
-  const [activeTab, setActiveTab] = useState<PriceListTab>(initialTab);
+  const isMerchantViewer = currentUser?.role === 'merchant';
+  const safeInitialTab: PriceListTab =
+    isMerchantViewer && (initialTab === 'retail' || initialTab === 'quick-edit')
+      ? 'standard'
+      : initialTab;
+
+  const [activeTab, setActiveTab] = useState<PriceListTab>(safeInitialTab);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -211,7 +218,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
   }, [categories, products]);
 
   const effectiveMode: PriceListMode =
-    activeTab === 'special' ? 'special' : activeTab === 'retail' ? 'retail' : 'standard';
+    activeTab === 'special'
+      ? 'special'
+      : activeTab === 'retail' && !isMerchantViewer
+        ? 'retail'
+        : 'standard';
 
   const savedNotesForMode = useMemo<string[]>(() => {
     const raw = company?.priceListNotes?.[effectiveMode];
@@ -245,6 +256,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       showVatColumn,
       effectiveDateLabel,
       notes: activeNotesForExport,
+      viewerRole: currentUser?.role,
     }),
     [
       effectiveMode,
@@ -261,6 +273,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       showVatColumn,
       effectiveDateLabel,
       activeNotesForExport,
+      currentUser?.role,
     ]
   );
 
@@ -730,9 +743,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             {(
               [
                 { id: 'standard', label: 'Standard Wholesale Price List', icon: Tag },
-                { id: 'retail', label: 'Normal Retail Price List', icon: ShoppingBag },
+                ...(!isMerchantViewer
+                  ? [{ id: 'retail' as const, label: 'Normal Retail Price List', icon: ShoppingBag }]
+                  : []),
                 { id: 'special', label: 'Special Rates Price List', icon: Sparkles },
-                { id: 'quick-edit', label: 'Live Quick Price Updater', icon: Edit3 },
+                ...(!isMerchantViewer
+                  ? [{ id: 'quick-edit' as const, label: 'Live Quick Price Updater', icon: Edit3 }]
+                  : []),
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -814,21 +831,29 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           </div>
         )}
 
-        {/* Retail Price Info Banner when in Retail Mode and some items don't yet have a separate retail price */}
-        {activeTab === 'retail' && livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
+        {/* Retail Price Info Banner (Admin Only — Hidden from Merchants) */}
+        {activeTab === 'retail' && !isMerchantViewer && (
           <div className="mt-4 px-4 py-3 rounded-xl bg-[#FBF7F1] border border-[#E5D3C2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A2E20]">
             <div>
-              <strong className="text-[#1E0F07]">
-                {livePriceList.retailPricedCount} of {livePriceList.allRows.length} items
-              </strong>{' '}
-              currently have a separate Normal Retail Price set (items without one temporarily display their standard price so no line downloads as {currency} 0.00). Your Wholesale Price List stays untouched.
+              <strong className="text-[#1E0F07]">Admin Only — Hidden from Merchant Accounts:</strong>{' '}
+              Merchant logins can never view or download Normal Retail prices (they only ever receive Wholesale or their Special Contract rates).
+              {livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
+                <span>
+                  {' '}
+                  Currently{' '}
+                  <strong className="text-[#1E0F07]">
+                    {livePriceList.retailPricedCount} of {livePriceList.allRows.length} items
+                  </strong>{' '}
+                  have a separate retail price set.
+                </span>
+              )}
             </div>
             <button
               type="button"
               onClick={() => handleSelectTab('quick-edit')}
               className="px-3 py-1.5 rounded-lg bg-[#1E0F07] hover:bg-[#331B0E] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Set Retail Prices Now →
+              Edit Retail Prices →
             </button>
           </div>
         )}
