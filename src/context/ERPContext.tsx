@@ -74,6 +74,36 @@ import {
   threeWayMergeCollection,
   enforceCloudPayloadBudget,
 } from '../utils/cloudMergeHelper';
+import { verifyTotpToken, verifyBackupRecoveryCode } from '../utils/totpClient';
+
+export class TwoFactorRequiredError extends Error {
+  public readonly code = 'TOTP_REQUIRED';
+  public readonly userPreview: {
+    id: string;
+    name: string;
+    email: string;
+    role: User['role'];
+  };
+
+  constructor(user: User, message?: string) {
+    super(message || 'Enter the 6-digit code from Google Authenticator to continue.');
+    this.name = 'TwoFactorRequiredError';
+    this.userPreview = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    };
+  }
+}
+
+function stripSensitiveAuthSecrets(user: User): User {
+  const { totpSecret: _secret, totpBackupCodeHashes: _hashes, ...safe } = user;
+  return {
+    ...safe,
+    totpEnabled: Boolean(user.totpEnabled && user.totpSecret),
+  };
+}
 
 // Safe API caller for local / server endpoints
 async function safeFetchJson<T = any>(
@@ -328,8 +358,14 @@ function stripLegacyDemoData(raw: Partial<ERPDatabase>): { cleaned: Partial<ERPD
 interface ERPContextType {
   currentUser: User | null;
   setCurrentUser: (u: User | null) => void;
-  login: (email: string, password: string, options?: { portal?: 'admin' | 'merchant' }) => Promise<User>;
+  login: (
+    email: string,
+    password: string,
+    options?: { portal?: 'admin' | 'merchant'; totpCode?: string; backupCode?: string }
+  ) => Promise<User>;
   logout: () => void;
+  enableUserTotp: (userId: string, secret: string, backupCodeHashes: string[]) => Promise<void>;
+  disableUserTotp: (userId: string) => Promise<void>;
   users: User[];
   company: CompanySettings;
   merchantSettings: MerchantPortalSettings;
@@ -1130,7 +1166,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!prev) return prev;
         const fresh = activeUsers.find((u) => u.id === prev.id);
         if (!fresh) return prev;
-        const nextMerged = { ...prev, ...fresh };
+        const nextMerged = stripSensitiveAuthSecrets({ ...prev, ...fresh });
         return JSON.stringify(prev) === JSON.stringify(nextMerged) ? prev : nextMerged;
       });
     }
@@ -1517,28 +1553,143 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [currentUser, persistToLocal, syncToCloud]);
 
-  // Authentication: Login & Logout (supports username or email)
+  // Authentication: Login & Logout (supports username or email + Google Authenticator 2FA)
   const login = async (
     identifier: string,
     password: string,
-    options?: { portal?: 'admin' | 'merchant' }
+    options?: { portal?: 'admin' | 'merchant'; totpCode?: string; backupCode?: string }
   ): Promise<User> => {
     const cleanId = identifier.trim().toLowerCase();
     const cleanPassword = password.trim();
     const portal = options?.portal;
+    const totpCode = (options?.totpCode || '').trim();
+    const backupCode = (options?.backupCode || '').trim();
+
+    // Helper: enforce Google Authenticator 2FA for any internal admin/staff user that has it enabled
+    const verifyAndConsumeTwoFactor = async (
+      candidate: User,
+      currentUsersSnapshot: User[]
+    ): Promise<User> => {
+      if (candidate.role === 'merchant' || !candidate.totpEnabled || !candidate.totpSecret) {
+        return candidate;
+      }
+
+      if (!totpCode && !backupCode) {
+        throw new TwoFactorRequiredError(
+          candidate,
+          'Enter the 6-digit verification code from your Google Authenticator app.'
+        );
+      }
+
+      let verified = false;
+      let consumedBackupIndex = -1;
+
+      if (totpCode) {
+        verified = await verifyTotpToken(candidate.totpSecret, totpCode);
+      } else if (backupCode) {
+        const storedHashes = Array.isArray(candidate.totpBackupCodeHashes)
+          ? candidate.totpBackupCodeHashes
+          : [];
+        const backupRes = await verifyBackupRecoveryCode(backupCode, storedHashes);
+        verified = backupRes.valid;
+        consumedBackupIndex = backupRes.matchedIndex;
+      }
+
+      if (!verified) {
+        await recordLoginLog({
+          userId: candidate.id,
+          userName: candidate.name,
+          userEmail: candidate.email,
+          action: 'TOTP_FAILED',
+          status: 'FAILED',
+          details: backupCode
+            ? 'Failed 2-step verification: Invalid recovery code'
+            : 'Failed 2-step verification: Invalid or expired Google Authenticator code',
+        });
+        throw new TwoFactorRequiredError(
+          candidate,
+          backupCode
+            ? 'That recovery code is invalid or was already used.'
+            : 'Invalid or expired 6-digit code. Check Google Authenticator and try again.'
+        );
+      }
+
+      if (consumedBackupIndex >= 0 && Array.isArray(candidate.totpBackupCodeHashes)) {
+        const remainingHashes = candidate.totpBackupCodeHashes.filter(
+          (_, idx) => idx !== consumedBackupIndex
+        );
+        const updatedCandidate: User = {
+          ...candidate,
+          totpBackupCodeHashes: remainingHashes,
+        };
+        const updatedList = currentUsersSnapshot.map((u) =>
+          u.id === candidate.id ? updatedCandidate : u
+        );
+        usersRef.current = updatedList;
+        setUsers(updatedList);
+        persistToLocal({ users: updatedList });
+        await syncToCloud({ users: updatedList });
+        return updatedCandidate;
+      }
+
+      return candidate;
+    };
 
     // Check Master Admin credentials (tolerant to username 'admin' or email, and password casing)
     if (cleanId === 'admin@savoure.co.za' || cleanId === 'admin') {
       if (cleanPassword === 'Shazia' || cleanPassword.toLowerCase() === 'shazia') {
-        const master = { ...MASTER_ADMIN_USER, lastLogin: new Date().toISOString() };
-        setCurrentUser(master);
+        let baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
+        let persistedMaster = baseUsers.find(
+          (u) => u.id === MASTER_ADMIN_USER.id || u.email.toLowerCase() === 'admin@savoure.co.za'
+        );
+
+        // Ensure we read live Firestore TOTP settings if state hasn't hydrated yet
+        if (!hasFirestoreSnapshotRef.current || !persistedMaster?.totpEnabled) {
+          try {
+            const snap = await getDoc(doc(db, 'erp', 'main'));
+            if (snap.exists()) {
+              const cloud = snap.data() as Partial<ERPDatabase>;
+              if (Array.isArray(cloud.users) && cloud.users.length > 0) {
+                baseUsers = cloud.users;
+                const cloudMaster = cloud.users.find(
+                  (u) =>
+                    u.id === MASTER_ADMIN_USER.id ||
+                    u.email.toLowerCase() === 'admin@savoure.co.za'
+                );
+                if (cloudMaster) persistedMaster = cloudMaster;
+              }
+            }
+          } catch (e) {
+            console.warn('Firestore Master Admin 2FA lookup error:', e);
+          }
+        }
+
+        const effectiveMaster: User = {
+          ...MASTER_ADMIN_USER,
+          ...(persistedMaster || {}),
+          role: 'super_admin',
+          status: 'active',
+          permissions: {
+            ...MASTER_ADMIN_USER.permissions,
+            ...(persistedMaster?.permissions || {}),
+          },
+          lastLogin: new Date().toISOString(),
+        };
+
+        const verifiedMaster = await verifyAndConsumeTwoFactor(effectiveMaster, baseUsers);
+        const safeMaster = stripSensitiveAuthSecrets(verifiedMaster);
+
+        setCurrentUser(safeMaster);
         try {
-          localStorage.setItem(USER_KEY, JSON.stringify(master));
-          sessionStorage.setItem(USER_KEY, JSON.stringify(master));
+          localStorage.setItem(USER_KEY, JSON.stringify(safeMaster));
+          sessionStorage.setItem(USER_KEY, JSON.stringify(safeMaster));
         } catch (e) {}
         setUsers((prev) => {
-          const filtered = prev.filter((u) => u.email.toLowerCase() !== 'admin@savoure.co.za');
-          const updated = [master, ...filtered];
+          const filtered = prev.filter(
+            (u) => u.id !== MASTER_ADMIN_USER.id && u.email.toLowerCase() !== 'admin@savoure.co.za'
+          );
+          const updated = [verifiedMaster, ...filtered];
+          usersRef.current = updated;
           // Only sync users list to cloud once Firestore has hydrated, so a fast login never wipes other accounts
           if (hasFirestoreSnapshotRef.current) {
             syncToCloud({ users: updated });
@@ -1546,14 +1697,16 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return updated;
         });
         await recordLoginLog({
-          userId: master.id,
-          userName: master.name,
-          userEmail: master.email,
+          userId: verifiedMaster.id,
+          userName: verifiedMaster.name,
+          userEmail: verifiedMaster.email,
           action: 'LOGIN',
           status: 'SUCCESS',
-          details: 'Master Admin authenticated successfully',
+          details: verifiedMaster.totpEnabled
+            ? 'Master Admin authenticated with Google Authenticator 2FA'
+            : 'Master Admin authenticated successfully',
         });
-        return master;
+        return safeMaster;
       } else {
         await recordLoginLog({
           userId: 'usr_master_savoure',
@@ -1569,7 +1722,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Check users in state / cloud by email, username, phone, or name
     let effectiveMerchantSettings = merchantSettings;
-    let matchedUser = users.find(
+    let sourceUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    let matchedUser = sourceUsers.find(
       (u) =>
         !isLegacyDemoUser(u) &&
         (u.email.toLowerCase() === cleanId ||
@@ -1588,6 +1742,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             effectiveMerchantSettings = normalizeMerchantSettings(cloud.merchantSettings);
           }
           if (Array.isArray(cloud.users)) {
+            sourceUsers = cloud.users;
             matchedUser = cloud.users.find(
               (u) =>
                 !isLegacyDemoUser(u) &&
@@ -1606,17 +1761,44 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fallback 2: check server endpoint if reachable
     if (!matchedUser) {
       try {
-        const res = await safeFetchJson<{ success: boolean; user: User }>('/api/auth/login', {
+        const res = await safeFetchJson<{
+          success: boolean;
+          requiresTwoFactor?: boolean;
+          user: User;
+        }>('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: identifier.trim(), password: password.trim(), portal }),
+          body: JSON.stringify({
+            email: identifier.trim(),
+            password: password.trim(),
+            portal,
+            totpCode: totpCode || undefined,
+            backupCode: backupCode || undefined,
+          }),
         });
         if (res.ok && res.data?.user && !isLegacyDemoUser(res.data.user)) {
           matchedUser = res.data.user;
+        } else if (res.data?.requiresTwoFactor) {
+          throw new TwoFactorRequiredError(
+            {
+              id: 'pending',
+              name: identifier.trim(),
+              email: identifier.trim(),
+              role: 'sales',
+              permissions: {} as any,
+              status: 'active',
+              createdAt: '',
+              totpEnabled: true,
+            },
+            res.error || 'Enter the 6-digit code from Google Authenticator.'
+          );
         } else if (res.status === 403 && res.error) {
           throw new Error(res.error);
         }
       } catch (err: any) {
+        if (err instanceof TwoFactorRequiredError || err?.code === 'TOTP_REQUIRED') {
+          throw err;
+        }
         if (
           err?.message &&
           (err.message.includes('closed') ||
@@ -1675,22 +1857,27 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // Portal access is always open 24/7 for merchants; ordering window & cutoff apply when placing orders
+      // Verify Google Authenticator 2FA for internal Admin / Staff accounts when enabled
+      const verifiedUser = await verifyAndConsumeTwoFactor(matchedUser, sourceUsers);
+      const safeUser = stripSensitiveAuthSecrets(verifiedUser);
 
-      setCurrentUser(matchedUser);
+      // Portal access is always open 24/7 for merchants; ordering window & cutoff apply when placing orders
+      setCurrentUser(safeUser);
       try {
-        localStorage.setItem(USER_KEY, JSON.stringify(matchedUser));
-        sessionStorage.setItem(USER_KEY, JSON.stringify(matchedUser));
+        localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+        sessionStorage.setItem(USER_KEY, JSON.stringify(safeUser));
       } catch (e) {}
       await recordLoginLog({
-        userId: matchedUser.id,
-        userName: matchedUser.name,
-        userEmail: matchedUser.email,
+        userId: verifiedUser.id,
+        userName: verifiedUser.name,
+        userEmail: verifiedUser.email,
         action: 'LOGIN',
         status: 'SUCCESS',
-        details: 'User authenticated successfully',
+        details: verifiedUser.totpEnabled
+          ? 'User authenticated with Google Authenticator 2FA'
+          : 'User authenticated successfully',
       });
-      return matchedUser;
+      return safeUser;
     }
 
     await recordLoginLog({
@@ -1702,6 +1889,120 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       details: 'Failed login: Account not found',
     });
     throw new Error('Invalid username or password. Please verify your login credentials.');
+  };
+
+  const enableUserTotp = async (
+    userId: string,
+    secret: string,
+    backupCodeHashes: string[]
+  ): Promise<void> => {
+    const cleanSecret = secret.toUpperCase().replace(/[^A-Z2-7]/g, '');
+    if (!cleanSecret || cleanSecret.length < 16) {
+      throw new Error('Invalid authenticator setup key.');
+    }
+    const enrolledAt = new Date().toISOString();
+    const baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    const target = baseUsers.find((u) => u.id === userId);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    if (target.role === 'merchant') {
+      throw new Error('Admin Google Authenticator is reserved for internal ERP accounts.');
+    }
+
+    const updatedUsers = baseUsers.map((u) =>
+      u.id === userId
+        ? {
+            ...u,
+            totpEnabled: true,
+            totpSecret: cleanSecret,
+            totpEnrolledAt: enrolledAt,
+            totpBackupCodeHashes: Array.isArray(backupCodeHashes) ? backupCodeHashes : [],
+          }
+        : u
+    );
+
+    usersRef.current = updatedUsers;
+    setUsers(updatedUsers);
+    persistToLocal({ users: updatedUsers });
+    await syncToCloud({ users: updatedUsers });
+
+    if (currentUser && currentUser.id === userId) {
+      const nextCurrent: User = stripSensitiveAuthSecrets({
+        ...currentUser,
+        totpEnabled: true,
+        totpSecret: cleanSecret,
+        totpEnrolledAt: enrolledAt,
+      });
+      setCurrentUser(nextCurrent);
+      try {
+        localStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
+        sessionStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
+      } catch {}
+    }
+
+    await recordLoginLog({
+      userId: target.id,
+      userName: target.name,
+      userEmail: target.email,
+      action: 'TOTP_ENABLED',
+      status: 'SUCCESS',
+      details: `Google Authenticator 2FA enabled for ${target.name} (${target.email})`,
+    });
+  };
+
+  const disableUserTotp = async (userId: string): Promise<void> => {
+    const baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    const target = baseUsers.find((u) => u.id === userId);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+
+    const isSelf = currentUser?.id === userId;
+    const isAdmin =
+      currentUser?.role === 'super_admin' || Boolean(currentUser?.permissions?.manageUsers);
+    if (!isSelf && !isAdmin) {
+      throw new Error('Only administrators can reset 2-step verification for another account.');
+    }
+
+    const updatedUsers = baseUsers.map((u) => {
+      if (u.id !== userId) return u;
+      const copy = { ...u };
+      copy.totpEnabled = false;
+      delete copy.totpSecret;
+      delete copy.totpEnrolledAt;
+      delete copy.totpBackupCodeHashes;
+      return copy;
+    });
+
+    usersRef.current = updatedUsers;
+    setUsers(updatedUsers);
+    persistToLocal({ users: updatedUsers });
+    await syncToCloud({ users: updatedUsers });
+
+    if (isSelf && currentUser) {
+      const nextCurrent: User = stripSensitiveAuthSecrets({
+        ...currentUser,
+        totpEnabled: false,
+      });
+      delete nextCurrent.totpEnrolledAt;
+      setCurrentUser(nextCurrent);
+      try {
+        localStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
+        sessionStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
+      } catch {}
+    }
+
+    await recordLoginLog({
+      userId: target.id,
+      userName: target.name,
+      userEmail: target.email,
+      action: 'TOTP_DISABLED',
+      status: 'SUCCESS',
+      details: isSelf
+        ? `Google Authenticator 2FA turned off by ${target.name}`
+        : `Google Authenticator 2FA reset by ${currentUser?.name || 'Admin'} for ${target.name}`,
+    });
   };
 
   const logout = () => {
@@ -5911,6 +6212,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createUser,
         updateUser,
         deleteUser,
+        enableUserTotp,
+        disableUserTotp,
         updateCompany,
         createCustomer,
         updateCustomer,

@@ -398,6 +398,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({
             key={currentSubcategoryId || 'users'}
             initialRoleFilter={targetConfig.initialRoleFilter || 'ALL'}
             initialOpenCreate={Boolean(targetConfig.initialOpenCreate)}
+            initialTab={targetConfig.initialTab || 'users'}
           />
         );
 

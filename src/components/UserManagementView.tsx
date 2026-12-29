@@ -37,15 +37,18 @@ import {
   Factory,
 } from 'lucide-react';
 import { MerchantsManagementView } from './MerchantsManagementView';
+import { AdminTotpSetupPanel } from './AdminTotpSetupPanel';
 
 interface UserManagementViewProps {
   initialRoleFilter?: string;
   initialOpenCreate?: boolean;
+  initialTab?: 'users' | 'logs' | 'merchants' | 'totp';
 }
 
 export const UserManagementView: React.FC<UserManagementViewProps> = ({
   initialRoleFilter = 'ALL',
   initialOpenCreate = false,
+  initialTab = 'users',
 }) => {
   const {
     users,
@@ -57,7 +60,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     resetUserPassword
   } = useERP();
 
-  const [activeMainTab, setActiveMainTab] = useState<'users' | 'logs' | 'merchants'>('users');
+  const [activeMainTab, setActiveMainTab] = useState<'users' | 'logs' | 'merchants' | 'totp'>(initialTab);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState(initialRoleFilter);
   const [logFilter, setLogFilter] = useState('ALL');
@@ -507,11 +510,11 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           </div>
         )}
 
-        {/* Tab Switcher: Users vs Login Logs */}
-        <div className="flex items-center gap-2 mt-6 pt-6 border-t border-[#2C211B]">
+        {/* Tab Switcher: Users vs 2FA vs Login Logs vs Merchants */}
+        <div className="flex flex-wrap items-center gap-2 mt-6 pt-6 border-t border-[#2C211B]">
           <button
             onClick={() => setActiveMainTab('users')}
-            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer ${
               activeMainTab === 'users'
                 ? 'bg-[#C98A5B] text-[#120F0D] font-bold shadow-sm'
                 : 'text-[#A69385] hover:text-white hover:bg-[#221B17]'
@@ -522,8 +525,20 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           </button>
 
           <button
+            onClick={() => setActiveMainTab('totp')}
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer ${
+              activeMainTab === 'totp'
+                ? 'bg-[#C98A5B] text-[#120F0D] font-bold shadow-sm'
+                : 'text-[#A69385] hover:text-white hover:bg-[#221B17]'
+            }`}
+          >
+            <Smartphone className="w-4 h-4" />
+            <span>Google Authenticator (2FA)</span>
+          </button>
+
+          <button
             onClick={() => setActiveMainTab('logs')}
-            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer ${
               activeMainTab === 'logs'
                 ? 'bg-[#C98A5B] text-[#120F0D] font-bold shadow-sm'
                 : 'text-[#A69385] hover:text-white hover:bg-[#221B17]'
@@ -535,7 +550,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
 
           <button
             onClick={() => setActiveMainTab('merchants')}
-            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer ${
               activeMainTab === 'merchants'
                 ? 'bg-[#C98A5B] text-[#120F0D] font-bold shadow-sm'
                 : 'text-[#A69385] hover:text-white hover:bg-[#221B17]'
@@ -845,6 +860,13 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       {/* ---------------------------------------------------- */}
       {activeMainTab === 'merchants' && (
         <MerchantsManagementView />
+      )}
+
+      {/* ---------------------------------------------------- */}
+      {/* SECTION 4: GOOGLE AUTHENTICATOR (2FA) SETUP          */}
+      {/* ---------------------------------------------------- */}
+      {activeMainTab === 'totp' && (
+        <AdminTotpSetupPanel />
       )}
 
       {/* ---------------------------------------------------- */}

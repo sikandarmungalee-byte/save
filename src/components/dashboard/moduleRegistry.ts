@@ -1173,6 +1173,18 @@ export const ERP_MODULES: ERPModule[] = [
         targetConfig: { initialRoleFilter: 'super_admin' }
       },
       {
+        id: 'admin-google-authenticator',
+        title: 'Google Authenticator (2FA)',
+        subtitle: 'Set up 6-digit phone app verification for Admin ERP login',
+        icon: ShieldCheck,
+        actionType: 'tab',
+        badge: (erp) => {
+          const enabledCount = erp.users.filter((u) => u.role !== 'merchant' && u.totpEnabled).length;
+          return enabledCount > 0 ? `${enabledCount} Active` : 'Setup';
+        },
+        targetConfig: { initialTab: 'totp' }
+      },
+      {
         id: 'financial-controllers',
         title: 'Financial Controllers',
         subtitle: 'Invoicing and accounting permissions',

@@ -37,8 +37,25 @@ import {
   type PushAudience,
   type PushEventType,
 } from './pushService.js';
+import {
+  generateTotpSecret,
+  formatManualSecretKey,
+  buildOtpAuthUri,
+  verifyTotpCode,
+  generateBackupCodes,
+  verifyBackupCode,
+} from './totp.js';
 
 const app = express();
+
+function sanitizeUserForApi(user: User) {
+  const { password: _pw, totpSecret: _secret, totpBackupCodeHashes: _hashes, ...safe } = user;
+  return {
+    ...safe,
+    totpEnabled: Boolean(user.totpEnabled && user.totpSecret),
+    totpEnrolledAt: user.totpEnrolledAt,
+  };
+}
 
 // Enable CORS for custom domains like rotibros.co.za and external clients
 app.use((req: Request, res: Response, next) => {
@@ -118,8 +135,48 @@ app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
   return res.status(201).json({ success: true, user: safeUser, token: 'token_' + superAdmin.id });
 });
 
+app.post('/api/auth/totp/setup', (req: Request, res: Response) => {
+  const accountName = String(req.body?.accountName || 'admin@savoure.co.za').trim().slice(0, 120);
+  const issuer = String(req.body?.issuer || 'Savoure Admin ERP').trim().slice(0, 80);
+
+  const secret = generateTotpSecret(20);
+  const formattedSecret = formatManualSecretKey(secret);
+  const otpauthUri = buildOtpAuthUri({ secret, accountName, issuer });
+  const { plainCodes, hashes } = generateBackupCodes(8);
+
+  return res.json({
+    secret,
+    formattedSecret,
+    otpauthUri,
+    backupCodes: plainCodes,
+    backupCodeHashes: hashes,
+  });
+});
+
+app.post('/api/auth/totp/verify', (req: Request, res: Response) => {
+  const secret = String(req.body?.secret || '').trim();
+  const code = String(req.body?.code || '').trim();
+  if (!secret || !code) {
+    return res.status(400).json({ valid: false, error: 'Secret and 6-digit code are required.' });
+  }
+  const valid = verifyTotpCode(secret, code, 1);
+  return res.json({ valid });
+});
+
+app.post('/api/auth/totp/verify-backup', (req: Request, res: Response) => {
+  const code = String(req.body?.code || '').trim();
+  const hashes = Array.isArray(req.body?.hashes)
+    ? req.body.hashes.filter((h: unknown): h is string => typeof h === 'string')
+    : [];
+  if (!code || hashes.length === 0) {
+    return res.json({ valid: false, matchedIndex: -1 });
+  }
+  const matchedIndex = verifyBackupCode(code, hashes);
+  return res.json({ valid: matchedIndex >= 0, matchedIndex });
+});
+
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password, portal } = req.body;
+  const { email, password, portal, totpCode, backupCode } = req.body;
   const db = getDatabase();
   const cleanEmail = (email || '').toLowerCase().trim();
   const cleanPassword = (password || '').trim();
@@ -241,6 +298,51 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   // Portal access is always open 24/7 for merchants (ordering window only governs order submissions)
 
+  // Enforce Google Authenticator (2FA) on Admin/internal staff accounts when enabled
+  if (user.role !== 'merchant' && user.totpEnabled && user.totpSecret) {
+    const cleanTotp = String(totpCode || '').trim();
+    const cleanBackup = String(backupCode || '').trim();
+
+    if (!cleanTotp && !cleanBackup) {
+      return res.status(401).json({
+        success: false,
+        requiresTwoFactor: true,
+        error: 'Enter the 6-digit code from Google Authenticator to finish signing in.',
+      });
+    }
+
+    let verified = false;
+    if (cleanTotp) {
+      verified = verifyTotpCode(user.totpSecret, cleanTotp, 1);
+    } else if (cleanBackup && Array.isArray(user.totpBackupCodeHashes)) {
+      const idx = verifyBackupCode(cleanBackup, user.totpBackupCodeHashes);
+      if (idx >= 0) {
+        verified = true;
+        user.totpBackupCodeHashes = user.totpBackupCodeHashes.filter((_, i) => i !== idx);
+      }
+    }
+
+    if (!verified) {
+      db.loginLogs.unshift({
+        id: 'log_' + Date.now(),
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        action: 'TOTP_FAILED',
+        status: 'FAILED',
+        timestamp: new Date().toISOString(),
+        device: req.headers['user-agent'] || 'Web Browser',
+        details: 'Failed 2-step verification: Invalid authenticator or recovery code',
+      });
+      saveDatabase(db);
+      return res.status(401).json({
+        success: false,
+        requiresTwoFactor: true,
+        error: 'Invalid or expired 6-digit authenticator code. Please try again.',
+      });
+    }
+  }
+
   // Update last login
   user.lastLogin = new Date().toISOString();
   db.loginLogs.unshift({
@@ -256,7 +358,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
   saveDatabase(db);
 
-  const { password: _, ...safeUser } = user;
+  const safeUser = sanitizeUserForApi(user);
   const normalizedSafeUser =
     safeUser.role === 'merchant'
       ? {
@@ -269,7 +371,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
 app.get('/api/users', (_req: Request, res: Response) => {
   const db = getDatabase();
-  const safeUsers = db.users.map(({ password: _, ...rest }) => rest);
+  const safeUsers = db.users.map((u) => sanitizeUserForApi(u));
   res.json(safeUsers);
 });
 
@@ -389,7 +491,7 @@ app.post('/api/users', (req: Request, res: Response) => {
   db.users.push(newUser);
   saveDatabase(db);
 
-  const { password: _, ...safeUser } = newUser;
+  const safeUser = sanitizeUserForApi(newUser);
   res.status(201).json(safeUser);
 });
 
@@ -464,7 +566,7 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
   };
 
   saveDatabase(db);
-  const { password: _, ...safeUser } = db.users[index];
+  const safeUser = sanitizeUserForApi(db.users[index]);
   res.json(safeUser);
 });
 

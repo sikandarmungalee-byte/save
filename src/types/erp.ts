@@ -36,7 +36,16 @@ export interface UserLoginLog {
   userId: string;
   userName: string;
   userEmail: string;
-  action: 'LOGIN' | 'LOGOUT' | 'PASSWORD_RESET' | 'USER_CREATED' | 'USER_UPDATED' | 'PERMISSION_CHANGE';
+  action:
+    | 'LOGIN'
+    | 'LOGOUT'
+    | 'PASSWORD_RESET'
+    | 'USER_CREATED'
+    | 'USER_UPDATED'
+    | 'PERMISSION_CHANGE'
+    | 'TOTP_ENABLED'
+    | 'TOTP_DISABLED'
+    | 'TOTP_FAILED';
   status: 'SUCCESS' | 'FAILED';
   timestamp: string;
   ipAddress?: string;
@@ -71,6 +80,10 @@ export interface User {
   outstandingOrderBlockLimit?: number; // Optional per-merchant unpaid invoice limit (R); ordering is blocked when outstanding >= this amount until settled
   specialRates?: Record<string, number>; // Custom per-product (or productId___sizeId) unit prices for this merchant
   specialDiscountPercent?: number; // Optional blanket % discount when no per-product override is set
+  totpEnabled?: boolean; // Google Authenticator 2-Step Verification active
+  totpSecret?: string; // Base32 TOTP shared secret (admin/internal staff accounts only)
+  totpEnrolledAt?: string; // ISO timestamp when Google Authenticator was activated
+  totpBackupCodeHashes?: string[]; // SHA-256 hex hashes of single-use recovery codes
   avatar?: string;
   createdAt: string;
   lastLogin?: string;
