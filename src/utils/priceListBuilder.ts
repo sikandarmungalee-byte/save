@@ -21,6 +21,7 @@ export interface PriceListLineRow {
   productId: string;
   sizeId?: string;
   sku: string;
+  originalSku?: string;
   category: string;
   productName: string;
   packSpec: string;
@@ -356,6 +357,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         productId: prod.id,
         sizeId: hasRealSize ? sz.id : undefined,
         sku: sz.badge || prod.sku || 'SKU',
+        originalSku: sz.badge || prod.sku || 'SKU',
         category,
         productName: prod.name,
         packSpec,
@@ -374,7 +376,25 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     });
   });
 
-  // Group by category alphabetically while keeping product order intact
+  // Sort rows within each category from lowest price to highest price (never mutates stored product data)
+  const compareRowsByPriceAsc = (a: PriceListLineRow, b: PriceListLineRow): number => {
+    const primaryDiff = a.effectivePrice - b.effectivePrice;
+    if (Math.abs(primaryDiff) > 0.0001) return primaryDiff;
+
+    const stdDiff = a.standardPrice - b.standardPrice;
+    if (Math.abs(stdDiff) > 0.0001) return stdDiff;
+
+    const aRetail = a.hasExplicitRetailPrice && a.retailPrice !== undefined ? a.retailPrice : Number.POSITIVE_INFINITY;
+    const bRetail = b.hasExplicitRetailPrice && b.retailPrice !== undefined ? b.retailPrice : Number.POSITIVE_INFINITY;
+    if (aRetail !== bRetail) return aRetail - bRetail;
+
+    const nameDiff = a.productName.localeCompare(b.productName);
+    if (nameDiff !== 0) return nameDiff;
+
+    return a.packSpec.localeCompare(b.packSpec);
+  };
+
+  // Group by category alphabetically, ordering items lowest-to-highest price within each category
   const groupMap = new Map<string, PriceListLineRow[]>();
   rows.forEach((r) => {
     const arr = groupMap.get(r.category) || [];
@@ -382,13 +402,28 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     groupMap.set(r.category, arr);
   });
 
+  // Group by category alphabetically, sort items lowest-to-highest price within each category,
+  // and assign sequential display SKUs (SKU 01, SKU 02, ...) without modifying any stored product data.
+  let skuCounter = 1;
   const groups: PriceListCategoryGroup[] = Array.from(groupMap.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([category, catRows]) => ({ category, rows: catRows }));
+    .map(([category, catRows]) => ({
+      category,
+      rows: [...catRows].sort(compareRowsByPriceAsc).map((row) => {
+        const displaySku = `SKU ${String(skuCounter).padStart(2, '0')}`;
+        skuCounter += 1;
+        return {
+          ...row,
+          sku: displaySku,
+        };
+      }),
+    }));
+
+  const sortedAllRows = groups.flatMap((g) => g.rows);
 
   const effectiveDateLabel = options.effectiveDateLabel?.trim() || formatSouthAfricanToday();
-  const specialItemCount = rows.filter((r) => r.isSpecialRate).length;
-  const retailPricedCount = rows.filter((r) => r.hasExplicitRetailPrice).length;
+  const specialItemCount = sortedAllRows.filter((r) => r.isSpecialRate).length;
+  const retailPricedCount = sortedAllRows.filter((r) => r.hasExplicitRetailPrice).length;
   const notes = collectTransferableNotes(options.notes, options.customFooterNote);
 
   const title =
@@ -423,7 +458,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     recipientDetails,
     specialSummary,
     groups,
-    allRows: rows,
+    allRows: sortedAllRows,
     specialItemCount,
     retailPricedCount,
     notes,
