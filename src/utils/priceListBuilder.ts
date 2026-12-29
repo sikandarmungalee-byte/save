@@ -60,6 +60,7 @@ export interface PriceListBuildOptions {
   customFooterNote?: string;
   notes?: string[];
   viewerRole?: User['role'];
+  includeRetailForAdmin?: boolean;
 }
 
 /**
@@ -172,8 +173,12 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     findLinkedCustomerForMerchant(options.selectedMerchantUser, options.allCustomers || []);
 
   // Hard security/business guard: merchant accounts can NEVER receive Retail pricing
+  const isMerchantViewer = options.viewerRole === 'merchant';
   const isMerchantAudience =
-    options.viewerRole === 'merchant' || Boolean(options.selectedMerchantUser);
+    isMerchantViewer || Boolean(options.selectedMerchantUser);
+  const hideRetailPrices =
+    isMerchantViewer ||
+    (Boolean(options.selectedMerchantUser) && !options.includeRetailForAdmin);
   const resolvedMode: PriceListMode =
     isMerchantAudience && (options.mode === 'retail' || options.mode === 'combined')
       ? resolveMerchantAllowedPriceListMode(options.selectedMerchantUser, linkedCustomer)
@@ -205,9 +210,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         options.selectedMerchantUser?.name ||
         'Selected Commercial Partner'
       : resolvedMode === 'retail'
-        ? 'Direct & Normal Retail Customers'
+        ? 'Sub MOQ Customers'
         : resolvedMode === 'combined'
-          ? 'Wholesale & Retail Price Schedule'
+          ? 'Wholesale & Sub MOQ Price Schedule'
           : 'All Commercial Wholesale Partners';
 
   const recipientBranch =
@@ -289,7 +294,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
       const hasRealSize = Boolean(sz.id);
       const wholesalePrice = Math.round((Number(hasRealSize ? sz.price : prod.unitPrice) || 0) * 100) / 100;
 
-      const rawRetail = isMerchantAudience
+      const rawRetail = hideRetailPrices
         ? undefined
         : hasRealSize
           ? sz.retailPrice !== undefined && sz.retailPrice !== null && Number(sz.retailPrice) > 0
@@ -390,9 +395,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     resolvedMode === 'special'
       ? `Special Contract Price List — ${recipientName}`
       : resolvedMode === 'retail'
-        ? 'Normal Retail Price List'
+        ? 'Sub MOQ Price List'
         : resolvedMode === 'combined'
-          ? 'Official Wholesale & Retail Price List'
+          ? 'Official Wholesale & Sub MOQ Price List'
           : 'Official Wholesale Price List';
 
   const subtitle =
@@ -401,9 +406,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         ? `Negotiated commercial contract rates (${specialSummary.customRateCount} item overrides · ${specialSummary.discountPercent}% account discount).`
         : `Negotiated commercial contract rates (${specialItemCount} special-rate item${specialItemCount === 1 ? '' : 's'} active).`
       : resolvedMode === 'retail'
-        ? 'Official direct & normal retail pricing synced live from Savouré ERP Catalogue.'
+        ? 'Official Sub MOQ pricing synced live from Savouré ERP Catalogue.'
         : resolvedMode === 'combined'
-          ? 'Side-by-side wholesale and normal retail pricing synced live from Savouré ERP Catalogue.'
+          ? 'Side-by-side wholesale and Sub MOQ pricing synced live from Savouré ERP Catalogue.'
           : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
 
   return {
@@ -451,9 +456,9 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
     headers.push('Rate Type');
   } else if (isCombined) {
     headers.push(`Wholesale Price (${list.currencySymbol})`);
-    headers.push(`Normal Retail Price (${list.currencySymbol})`);
+    headers.push(`Sub MOQ Price (${list.currencySymbol})`);
   } else if (isRetail) {
-    headers.push(`Normal Retail Price (${list.currencySymbol})`);
+    headers.push(`Sub MOQ Price (${list.currencySymbol})`);
   } else {
     headers.push(`Wholesale Price (${list.currencySymbol})`);
   }
@@ -569,7 +574,7 @@ export function buildPriceListWhatsAppText(options: PriceListBuildOptions): stri
           row.hasExplicitRetailPrice && row.retailPrice !== undefined
             ? `${list.currencySymbol} ${row.retailPrice.toFixed(2)}`
             : 'Not set';
-        lines.push(`• ${row.productName} (${row.packSpec}) — *Wholesale:* ${wholesaleStr} | *Retail:* ${retailStr}`);
+        lines.push(`• ${row.productName} (${row.packSpec}) — *Wholesale:* ${wholesaleStr} | *Sub MOQ:* ${retailStr}`);
       } else {
         const priceStr = `${list.currencySymbol} ${row.effectivePrice.toFixed(2)}`;
         const specialTag =
@@ -616,18 +621,18 @@ export function buildPriceListHtml(
   const priceColumnLabel = isSpecial
     ? 'Contract Price'
     : isRetail
-      ? 'Retail Price'
+      ? 'Sub MOQ Price'
       : 'Wholesale Price';
 
   const divisionLabel = isRetail
-    ? 'RETAIL DIVISION'
+    ? 'SUB MOQ DIVISION'
     : isCombined
-      ? 'WHOLESALE & RETAIL DIVISION'
+      ? 'WHOLESALE & SUB MOQ DIVISION'
       : 'COMMERCIAL WHOLESALE DIVISION';
   const footerDivisionLabel = isRetail
-    ? 'Normal Retail Price List'
+    ? 'Sub MOQ Price List'
     : isCombined
-      ? 'Wholesale & Retail Price List'
+      ? 'Wholesale & Sub MOQ Price List'
       : 'Commercial Wholesale Price List';
 
   const tablesHtml = list.groups
@@ -680,7 +685,7 @@ export function buildPriceListHtml(
                      <th class="num" style="width: 9%;">Saving</th>`
                   : isCombined
                     ? `<th class="num" style="width: 12%;">Wholesale</th>
-                       <th class="num" style="width: 12%;">Retail</th>`
+                       <th class="num" style="width: 12%;">Sub MOQ</th>`
                     : `<th class="num" style="width: 15%;">${escapeHtml(priceColumnLabel)}</th>`
               }
             </tr>
@@ -697,9 +702,9 @@ export function buildPriceListHtml(
     <div class="footer-note">
       <div class="footer-note-title">${
         isRetail
-          ? 'Retail Price List Notes &amp; Terms'
+          ? 'Sub MOQ Price List Notes &amp; Terms'
           : isCombined
-            ? 'Wholesale &amp; Retail Notes &amp; Terms'
+            ? 'Wholesale &amp; Sub MOQ Notes &amp; Terms'
             : 'Notes &amp; Important Terms'
       }</div>
       ${
@@ -714,17 +719,17 @@ export function buildPriceListHtml(
     <div class="footer-note">
       <div class="footer-note-title">${
         isRetail
-          ? 'Retail Pricing Information'
+          ? 'Sub MOQ Pricing Information'
           : isCombined
-            ? 'Wholesale &amp; Retail Pricing Information'
+            ? 'Wholesale &amp; Sub MOQ Pricing Information'
             : 'Wholesale Terms &amp; Live Pricing Note'
       }</div>
       <div class="footer-note-body">
         ${
           isRetail
-            ? 'All prices are quoted in South African Rand (ZAR) for normal retail purchases and synced live with Savouré ERP.'
+            ? 'All prices are quoted in South African Rand (ZAR) for Sub MOQ purchases and synced live with Savouré ERP.'
             : isCombined
-              ? 'All Wholesale and Retail prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Internal schedule showing both tiers side-by-side.'
+              ? 'All Wholesale and Sub MOQ prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Internal schedule showing both tiers side-by-side.'
               : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
         }
       </div>

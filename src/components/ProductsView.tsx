@@ -504,6 +504,21 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         : undefined;
 
     if (editingProduct) {
+      const syncedSizes =
+        Array.isArray(editingProduct.sizes) && editingProduct.sizes.length > 0
+          ? (() => {
+              const defaultIdx = editingProduct.sizes.findIndex((s) => s.isDefault);
+              const targetIdx = defaultIdx >= 0 ? defaultIdx : 0;
+              return editingProduct.sizes.map((s, idx) => {
+                if (idx !== targetIdx) return s;
+                const copy = { ...s };
+                if (parsedRetail !== undefined) copy.retailPrice = parsedRetail;
+                else delete copy.retailPrice;
+                return copy;
+              });
+            })()
+          : undefined;
+
       await updateProduct(editingProduct.id, {
         sku: form.sku,
         barcode: form.barcode.trim() || undefined,
@@ -513,6 +528,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         physicalSize: form.physicalSize,
         unitPrice: Number(form.unitPrice),
         retailPrice: parsedRetail,
+        ...(syncedSizes ? { sizes: syncedSizes } : {}),
         costPrice: Number(form.costPrice),
         vatApplicable: form.vatApplicable,
         stockOnHand: Number(form.stockOnHand),
@@ -934,7 +950,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#DE9E74] mb-1">Retail ({company.currency})</label>
+                <label className="block text-[11px] font-medium text-[#DE9E74] mb-1">Sub MOQ ({company.currency})</label>
                 <input
                   name="quick_retail_price"
                   type="number"
@@ -1060,7 +1076,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     <th className="py-3 px-4 font-semibold">Product Title & Category</th>
                     <th className="py-3 px-4 font-semibold">Pack & Sizing</th>
                     <th className="py-3 px-4 font-semibold text-right">Wholesale Price</th>
-                    <th className="py-3 px-4 font-semibold text-right text-[#DE9E74]">Retail Price</th>
+                    <th className="py-3 px-4 font-semibold text-right text-[#DE9E74]">Sub MOQ Price</th>
                     <th className="py-3 px-4 font-semibold text-right">Cost Price</th>
                     <th className="py-3 px-4 font-semibold text-right">Gross Margin</th>
                     <th className="py-3 px-4 font-semibold text-center">VAT</th>
@@ -1426,13 +1442,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-[#DE9E74] mb-1">
-                    Retail Price ({company.currency})
+                    Sub MOQ Price ({company.currency})
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
-                    placeholder="Normal retail"
+                    placeholder="Sub MOQ price"
                     value={form.retailPrice}
                     onChange={(e) => setForm({ ...form, retailPrice: e.target.value })}
                     className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#C98A5B]/40 rounded-lg text-white font-mono placeholder-[#6E5B4F] focus:outline-hidden focus:border-[#C98A5B]"
@@ -1682,7 +1698,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                         <th className="py-2 px-2.5 min-w-[130px]">Category</th>
                         <th className="py-2 px-2.5 min-w-[130px]">Pack Size</th>
                         <th className="py-2 px-2.5 w-24">Wholesale ({company.currency})</th>
-                        <th className="py-2 px-2.5 w-24 text-[#DE9E74]">Retail ({company.currency})</th>
+                        <th className="py-2 px-2.5 w-24 text-[#DE9E74]">Sub MOQ ({company.currency})</th>
                         <th className="py-2 px-2.5 w-24">Cost ({company.currency})</th>
                         <th className="py-2 px-2.5 w-20">MOQ</th>
                         <th className="py-2 px-2.5 text-center">Web</th>

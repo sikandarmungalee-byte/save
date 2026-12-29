@@ -639,25 +639,45 @@ function preserveCacheInRecoveryVaultIfRicher(candidateRaw: string | null) {
   } catch {}
 }
 
-export const normalizeProduct = (p: any, idx = 0): Product => ({
-  id: p?.id || `prod_${Date.now()}_${idx}`,
-  sku: p?.sku || `SKU-${String(idx + 1).padStart(3, '0')}`,
-  name: p?.name || 'Untitled Product',
-  category: (p?.category || '').trim(),
-  packSize: p?.packSize || 'Single / Each',
-  physicalSize: p?.physicalSize || 'Standard',
-  unitPrice: Number(p?.unitPrice) || 0,
-  costPrice: Number(p?.costPrice) || 0,
-  vatApplicable: p?.vatApplicable !== undefined ? Boolean(p?.vatApplicable) : true,
-  stockOnHand: Number(p?.stockOnHand) || 0,
-  barcode: p?.barcode || undefined,
-  showcase: p?.showcase !== undefined ? Boolean(p?.showcase) : true,
-  description: p?.description || '',
-  badge: p?.badge || '',
-  packagingType: p?.packagingType || 'dozen',
-  moq: p?.moq !== undefined && p?.moq !== null ? Math.max(0, Number(p.moq) || 0) : undefined,
-  ...(Array.isArray(p?.sizes) ? { sizes: p.sizes } : {}),
-});
+export const normalizeProduct = (p: any, idx = 0): Product => {
+  const parsePositivePrice = (val: any): number | undefined => {
+    if (val === undefined || val === null || val === '') return undefined;
+    const num = Number(val);
+    return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : undefined;
+  };
+  const retailPrice = parsePositivePrice(p?.retailPrice);
+  const normalizedSizes = Array.isArray(p?.sizes)
+    ? p.sizes.map((s: any) => {
+        const szRetail = parsePositivePrice(s?.retailPrice);
+        return {
+          ...s,
+          price: Number(s?.price) || 0,
+          ...(szRetail !== undefined ? { retailPrice: szRetail } : {}),
+        };
+      })
+    : undefined;
+
+  return {
+    id: p?.id || `prod_${Date.now()}_${idx}`,
+    sku: p?.sku || `SKU-${String(idx + 1).padStart(3, '0')}`,
+    name: p?.name || 'Untitled Product',
+    category: (p?.category || '').trim(),
+    packSize: p?.packSize || 'Single / Each',
+    physicalSize: p?.physicalSize || 'Standard',
+    unitPrice: Number(p?.unitPrice) || 0,
+    ...(retailPrice !== undefined ? { retailPrice } : {}),
+    costPrice: Number(p?.costPrice) || 0,
+    vatApplicable: p?.vatApplicable !== undefined ? Boolean(p?.vatApplicable) : true,
+    stockOnHand: Number(p?.stockOnHand) || 0,
+    barcode: p?.barcode || undefined,
+    showcase: p?.showcase !== undefined ? Boolean(p?.showcase) : true,
+    description: p?.description || '',
+    badge: p?.badge || '',
+    packagingType: p?.packagingType || 'dozen',
+    moq: p?.moq !== undefined && p?.moq !== null ? Math.max(0, Number(p.moq) || 0) : undefined,
+    ...(normalizedSizes ? { sizes: normalizedSizes } : {}),
+  };
+};
 
 function healInvoicesList(rawInvoices: Invoice[], customerList: Customer[], userList: User[]): { invoices: Invoice[]; changed: boolean } {
   let changed = false;

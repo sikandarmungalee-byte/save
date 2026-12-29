@@ -296,8 +296,20 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         allCustomers: customers || [],
         selectedCategories,
         searchQuery,
+        viewerRole: currentUser?.role,
+        includeRetailForAdmin: !isMerchantViewer,
       }),
-    [products, company, merchantSettings, selectedAccount, customers, selectedCategories, searchQuery]
+    [
+      products,
+      company,
+      merchantSettings,
+      selectedAccount,
+      customers,
+      selectedCategories,
+      searchQuery,
+      currentUser?.role,
+      isMerchantViewer,
+    ]
   );
 
   const notify = (text: string) => {
@@ -379,7 +391,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           special: [...allCurrent],
         },
       });
-      notify('Applied these notes to Wholesale, Normal Retail, Combined, and Special Rates price lists.');
+      notify('Applied these notes to Wholesale, Sub MOQ, Combined, and Special Rates price lists.');
     } finally {
       setSavingNotes(false);
     }
@@ -390,9 +402,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       effectiveMode === 'special' && selectedAccount
         ? `Special-Rates-${selectedAccount.label.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '')}`
         : effectiveMode === 'combined'
-          ? 'Wholesale-and-Retail-Price-List'
+          ? 'Wholesale-and-Sub-MOQ-Price-List'
           : effectiveMode === 'retail'
-            ? 'Normal-Retail-Price-List'
+            ? 'Sub-MOQ-Price-List'
             : 'Wholesale-Price-List';
     const dateSlug = new Date().toISOString().split('T')[0];
     return `Savoure-${slug}-${dateSlug}.${ext}`;
@@ -579,8 +591,8 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
       });
       notify(
         clearRetail
-          ? `Cleared separate retail price for ${prod.name} — wholesale price unchanged.`
-          : `Updated ${prod.name} normal retail price to ${livePriceList.currencySymbol} ${nextRetail!.toFixed(2)} — Normal Retail Price List updated (wholesale price unchanged).`
+          ? `Cleared separate Sub MOQ price for ${prod.name} — wholesale price unchanged.`
+          : `Updated ${prod.name} Sub MOQ price to ${livePriceList.currencySymbol} ${nextRetail!.toFixed(2)} — Sub MOQ Price List updated (wholesale price unchanged).`
       );
     } finally {
       setSavingRowKey(null);
@@ -644,9 +656,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
 
   const modeDisplayName =
     effectiveMode === 'combined'
-      ? 'Wholesale & Retail Price List'
+      ? 'Wholesale & Sub MOQ Price List'
       : effectiveMode === 'retail'
-        ? 'Normal Retail Price List'
+        ? 'Sub MOQ Price List'
         : effectiveMode === 'special'
           ? 'Special Rates Price List'
           : 'Standard Wholesale Price List';
@@ -659,13 +671,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
               <Tag className="w-3.5 h-3.5 shrink-0" />
-              <span>Auto-Synced Live Pricing · Wholesale, Normal Retail &amp; Special Rates</span>
+              <span>Auto-Synced Live Pricing · Wholesale, Sub MOQ &amp; Special Rates</span>
             </div>
             <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1E0F07] tracking-tight">
               Downloadable Price Lists &amp; Special Rates
             </h1>
             <p className="text-xs sm:text-sm text-stone-600 max-w-2xl leading-relaxed">
-              Generate live Wholesale, Normal Retail, and Merchant Special Contract price lists synced directly with your ERP catalogue. Add custom notes below and they transfer automatically into every downloadable file.
+              Generate live Wholesale, Sub MOQ, and Merchant Special Contract price lists synced directly with your ERP catalogue. Add custom notes below and they transfer automatically into every downloadable file.
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-stone-500 font-medium tabular-nums">
               <span>{livePriceList.allRows.length} Priced Lines</span>
@@ -754,8 +766,8 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                 { id: 'standard', label: 'Standard Wholesale', icon: Tag },
                 ...(!isMerchantViewer
                   ? [
-                      { id: 'retail' as const, label: 'Normal Retail', icon: ShoppingBag },
-                      { id: 'combined' as const, label: 'Wholesale & Retail', icon: Layers },
+                      { id: 'retail' as const, label: 'Sub MOQ', icon: ShoppingBag },
+                      { id: 'combined' as const, label: 'Wholesale & Sub MOQ', icon: Layers },
                     ]
                   : []),
                 { id: 'special', label: 'Special Rates', icon: Sparkles },
@@ -843,12 +855,12 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           </div>
         )}
 
-        {/* Retail / Combined Price Info Banner (Admin Only — Hidden from Merchants) */}
+        {/* Sub MOQ / Combined Price Info Banner (Admin Only — Hidden from Merchants) */}
         {(activeTab === 'retail' || activeTab === 'combined') && !isMerchantViewer && (
           <div className="mt-4 px-4 py-3 rounded-xl bg-[#FBF7F1] border border-[#E5D3C2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A2E20]">
             <div>
               <strong className="text-[#1E0F07]">Admin Only — Hidden from Merchant Accounts:</strong>{' '}
-              Merchant logins can never view or download Retail prices or the combined Wholesale &amp; Retail sheet (they only ever receive Wholesale or their Special Contract rates).
+              Merchant logins can never view or download Sub MOQ prices or the combined Wholesale &amp; Sub MOQ sheet (they only ever receive Wholesale or their Special Contract rates).
               {livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
                 <span>
                   {' '}
@@ -856,7 +868,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   <strong className="text-[#1E0F07]">
                     {livePriceList.retailPricedCount} of {livePriceList.allRows.length} items
                   </strong>{' '}
-                  have a separate retail price set.
+                  have a separate Sub MOQ price set.
                 </span>
               )}
             </div>
@@ -865,7 +877,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               onClick={() => handleSelectTab('quick-edit')}
               className="px-3 py-1.5 rounded-lg bg-[#1E0F07] hover:bg-[#331B0E] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Edit Retail Prices →
+              Edit Sub MOQ Prices →
             </button>
           </div>
         )}
@@ -1019,7 +1031,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                 onChange={(e) => setNoteDraft(e.target.value)}
                 placeholder={
                   effectiveMode === 'retail'
-                    ? 'e.g. Walk-in & retail orders available Mon–Sat 08:00–17:00 · Cash, Card & Instant EFT accepted · Pre-order 24 hours ahead for fresh trays.'
+                    ? 'e.g. Sub MOQ orders available Mon–Sat 08:00–17:00 · Cash, Card & Instant EFT accepted · Pre-order 24 hours ahead for fresh trays.'
                     : 'e.g. Free refrigerated delivery on orders over R2,500 · Cut-off time for next-day delivery is 14:00 · Strictly 30 days on approved accounts.'
                 }
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF7F1] border border-stone-300 text-xs text-[#1E0F07] placeholder:text-stone-400 focus:outline-hidden focus:border-[#CC8468] resize-y"
@@ -1160,19 +1172,19 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         </div>
       </section>
 
-      {/* TAB 4: LIVE QUICK PRICE UPDATER (Wholesale + Retail + Special Rates) */}
+      {/* TAB 4: LIVE QUICK PRICE UPDATER (Wholesale + Sub MOQ + Special Rates) */}
       {activeTab === 'quick-edit' ? (
         <section className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-stone-200 bg-[#FBF7F1]">
             <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
-              Live Catalogue, Retail &amp; Contract Rate Sync
+              Live Catalogue, Sub MOQ &amp; Contract Rate Sync
             </div>
             <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1E0F07] mt-0.5">
-              Quick-Edit Wholesale, Retail &amp; Special Prices
+              Quick-Edit Wholesale, Sub MOQ &amp; Special Prices
             </h2>
             <p className="text-xs text-stone-600 mt-1">
-              Set or update each product&apos;s <strong>Wholesale Price</strong>, <strong>Normal Retail Price</strong>, or <strong>Special Rate</strong> for{' '}
-              <strong>{selectedAccount?.label || 'a selected merchant'}</strong> below. Updating a Retail Price never changes your Wholesale Price List.
+              Set or update each product&apos;s <strong>Wholesale Price</strong>, <strong>Sub MOQ Price</strong>, or <strong>Special Rate</strong> for{' '}
+              <strong>{selectedAccount?.label || 'a selected merchant'}</strong> below. Updating a Sub MOQ Price never changes your Wholesale Price List.
             </p>
           </div>
 
@@ -1183,7 +1195,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   <th className="py-3 px-4 font-bold">Product &amp; Pack Spec</th>
                   <th className="py-3 px-4 font-bold">Category</th>
                   <th className="py-3 px-4 font-bold">Wholesale Price ({currency})</th>
-                  <th className="py-3 px-4 font-bold text-[#8D5037]">Normal Retail Price ({currency})</th>
+                  <th className="py-3 px-4 font-bold text-[#8D5037]">Sub MOQ Price ({currency})</th>
                   {selectedAccount && (
                     <th className="py-3 px-4 font-bold">
                       Special Rate — {selectedAccount.label} ({currency})
@@ -1240,7 +1252,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                             type="number"
                             step="0.01"
                             min="0"
-                            placeholder="Set retail..."
+                            placeholder="Set Sub MOQ..."
                             value={
                               retailDraft !== undefined
                                 ? retailDraft
@@ -1276,7 +1288,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                           {row.hasExplicitRetailPrice && (
                             <button
                               type="button"
-                              title="Clear separate retail price"
+                              title="Clear separate Sub MOQ price"
                               disabled={savingRowKey === `ret_${row.rowKey}`}
                               onClick={() =>
                                 handleSaveLiveRetailPrice(row.productId, row.sizeId, row.rowKey, true)
@@ -1361,9 +1373,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E0A282]">
               {livePriceList.companyName} ·{' '}
               {effectiveMode === 'retail'
-                ? 'Retail Price Sheet Preview'
+                ? 'Sub MOQ Price Sheet Preview'
                 : effectiveMode === 'combined'
-                  ? 'Wholesale & Retail Sheet Preview'
+                  ? 'Wholesale & Sub MOQ Sheet Preview'
                   : 'Live Price Sheet Preview'}
             </div>
             <h2 className="font-serif text-2xl sm:text-3xl font-bold mt-1.5">
@@ -1385,7 +1397,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               )}
               {(effectiveMode === 'retail' || effectiveMode === 'combined') && (
                 <span>
-                  <strong className="text-[#E0A282]">Retail Priced SKUs:</strong>{' '}
+                  <strong className="text-[#E0A282]">Sub MOQ Priced SKUs:</strong>{' '}
                   {livePriceList.retailPricedCount} / {livePriceList.allRows.length}
                 </span>
               )}
@@ -1520,14 +1532,14 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                         ) : effectiveMode === 'combined' ? (
                           <>
                             <th className="py-2.5 px-4 font-bold text-right">Wholesale</th>
-                            <th className="py-2.5 px-4 font-bold text-right text-[#8D5037]">Retail</th>
+                            <th className="py-2.5 px-4 font-bold text-right text-[#8D5037]">Sub MOQ</th>
                           </>
                         ) : (
                           <th className="py-2.5 px-4 font-bold text-right">
                             {effectiveMode === 'special'
                               ? 'Contract Price'
                               : effectiveMode === 'retail'
-                                ? 'Retail Price'
+                                ? 'Sub MOQ Price'
                                 : 'Wholesale Price'}
                           </th>
                         )}
@@ -1626,9 +1638,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           <div className="bg-[#FBF7F1] border border-[#E4D7CB] rounded-2xl p-5">
             <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8D5037] mb-2">
               {effectiveMode === 'retail'
-                ? 'Retail Price List Notes & Terms (Included in Downloads)'
+                ? 'Sub MOQ Price List Notes & Terms (Included in Downloads)'
                 : effectiveMode === 'combined'
-                  ? 'Wholesale & Retail Notes & Terms (Included in Downloads)'
+                  ? 'Wholesale & Sub MOQ Notes & Terms (Included in Downloads)'
                   : 'Notes & Important Terms (Included in Downloads)'}
             </div>
             {livePriceList.notes.length > 0 ? (

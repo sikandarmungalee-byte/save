@@ -746,7 +746,7 @@ export const ERP_MODULES: ERPModule[] = [
       },
       {
         id: 'retail-price-lists',
-        title: 'Retail Price Lists',
+        title: 'Sub MOQ Price Lists',
         subtitle: 'Direct consumer and merchant shelf pricing',
         icon: Store,
         actionType: 'view',
@@ -1824,8 +1824,8 @@ export const ERP_MODULES: ERPModule[] = [
       },
       {
         id: 'below-moq-retail-enquiries',
-        title: 'Below MOQ (Standard Retail Pricing)',
-        subtitle: 'Smaller-quantity enquiries applicable to standard retail pricing',
+        title: 'Below MOQ (Sub MOQ Pricing)',
+        subtitle: 'Smaller-quantity enquiries applicable to Sub MOQ pricing',
         icon: AlertTriangle,
         actionType: 'filter',
         badge: (ctx) => {
@@ -2028,8 +2028,8 @@ export const ERP_MODULES: ERPModule[] = [
     number: 29,
     title: 'Price Lists & Special Rates',
     shortTitle: 'Price Lists',
-    subtitle: 'Wholesale, Retail & Contract Sheets',
-    description: 'Auto-updating downloadable wholesale, normal retail, and merchant special-rate price sheets with custom transferable notes in PDF, Excel CSV, Word, HTML, and WhatsApp formats — always synced with live ERP prices.',
+    subtitle: 'Wholesale, Sub MOQ & Contract Sheets',
+    description: 'Auto-updating downloadable wholesale, Sub MOQ, and merchant special-rate price sheets with custom transferable notes in PDF, Excel CSV, Word, HTML, and WhatsApp formats — always synced with live ERP prices.',
     icon: Tag,
     badge: () => 'PDF · CSV · DOC',
     subcategories: [
@@ -2044,17 +2044,17 @@ export const ERP_MODULES: ERPModule[] = [
       },
       {
         id: 'retail-price-list',
-        title: 'Normal Retail Price List',
-        subtitle: 'Direct & normal retail price sheet synced live with product retail prices and transferable notes',
+        title: 'Sub MOQ Price List',
+        subtitle: 'Sub MOQ price sheet synced live with product Sub MOQ prices and transferable notes',
         icon: Store,
         actionType: 'tab',
-        badge: () => 'Retail',
+        badge: () => 'Sub MOQ',
         targetConfig: { initialTab: 'retail' }
       },
       {
         id: 'combined-price-list',
-        title: 'Wholesale & Retail (Combined)',
-        subtitle: 'One side-by-side Admin-only price sheet showing both wholesale and normal retail prices',
+        title: 'Wholesale & Sub MOQ (Combined)',
+        subtitle: 'One side-by-side Admin-only price sheet showing both wholesale and Sub MOQ prices',
         icon: Layers,
         actionType: 'tab',
         badge: () => 'Admin Only',
@@ -2072,7 +2072,7 @@ export const ERP_MODULES: ERPModule[] = [
       {
         id: 'quick-price-editor',
         title: 'Live Quick Price Updater',
-        subtitle: 'Update wholesale, retail, or merchant special prices and refresh all downloadable lists immediately',
+        subtitle: 'Update wholesale, Sub MOQ, or merchant special prices and refresh all downloadable lists immediately',
         icon: SlidersHorizontal,
         actionType: 'tab',
         badge: () => 'Live Sync',
