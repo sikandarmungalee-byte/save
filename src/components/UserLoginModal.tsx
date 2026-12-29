@@ -20,14 +20,12 @@ interface UserLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
   onGoToWebsite?: () => void;
-  onSetupBiometricsAfterLogin?: () => void;
 }
 
 export const UserLoginModal: React.FC<UserLoginModalProps> = ({
   isOpen,
   onClose,
   onGoToWebsite,
-  onSetupBiometricsAfterLogin,
 }) => {
   const { currentUser, login, loginWithBiometric, logout } = useERP();
   const [email, setEmail] = useState('');
@@ -37,7 +35,6 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
   const [biometricHint, setBiometricHint] = useState<BiometricDeviceHint | null>(null);
   const [biometricCredentialId, setBiometricCredentialId] = useState<string | null>(null);
   const [biometricLoading, setBiometricLoading] = useState(false);
-  const [setupBiometricsAfterLogin, setSetupBiometricsAfterLogin] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [pendingAccountName, setPendingAccountName] = useState('');
@@ -62,7 +59,6 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     setStep('credentials');
     setAuthMethod('password');
     setBiometricCredentialId(null);
-    setSetupBiometricsAfterLogin(false);
     setTotpCode('');
     setUseBackupCode(false);
     setPendingAccountName('');
@@ -125,18 +121,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
               portal: 'admin',
               ...verificationPayload,
             });
-      const shouldOpenBiometricSetup = setupBiometricsAfterLogin;
-      setSuccessMsg(
-        shouldOpenBiometricSetup
-          ? `Welcome, ${user.name}! Opening Face ID / Fingerprint setup...`
-          : `Welcome, ${user.name}!`
-      );
+      setSuccessMsg(`Welcome, ${user.name}!`);
       setTimeout(() => {
         resetFormState();
         onClose();
-        if (shouldOpenBiometricSetup && onSetupBiometricsAfterLogin) {
-          onSetupBiometricsAfterLogin();
-        }
       }, 450);
     } catch (err: any) {
       if (err instanceof TwoFactorRequiredError || err?.code === 'TOTP_REQUIRED') {
@@ -227,8 +215,8 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
           </div>
         )}
 
-        {/* Saved Device Biometrics Quick Sign-In OR One-Click Setup Prompt */}
-        {step === 'credentials' && biometricHint ? (
+        {/* Saved Device Biometrics Quick Sign-In (only when already registered in Admin Settings) */}
+        {step === 'credentials' && biometricHint && (
           <div className="mb-4 space-y-3">
             <button
               type="button"
@@ -253,36 +241,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
               <div className="flex-1 h-px bg-[#E8DDD5]" />
             </div>
           </div>
-        ) : step === 'credentials' && onSetupBiometricsAfterLogin && !isMerchantSession ? (
-          <div className="mb-4">
-            <button
-              type="button"
-              onClick={() => setSetupBiometricsAfterLogin((prev) => !prev)}
-              className={`w-full py-2.5 px-3.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
-                setupBiometricsAfterLogin
-                  ? 'bg-[#FAF5F0] border-[#9D4D32] text-[#2B150A] ring-1 ring-[#9D4D32]/25'
-                  : 'bg-stone-50 hover:bg-[#FAF5F0] border-[#E8DDD5] text-[#4A2E20]'
-              }`}
-            >
-              <Fingerprint className="w-5 h-5 text-[#9D4D32] shrink-0" />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-bold leading-tight">
-                  {setupBiometricsAfterLogin
-                    ? 'Ready — sign in below to register this device'
-                    : 'Set Up Face ID / Fingerprint / Windows Hello'}
-                </div>
-                <div className="text-[10px] text-[#7A685D] leading-tight mt-0.5">
-                  {setupBiometricsAfterLogin
-                    ? 'After login (and Google Auth), setup will open automatically'
-                    : 'Tap here, then sign in once to link biometrics on this device'}
-                </div>
-              </div>
-              {setupBiometricsAfterLogin && (
-                <CheckCircle2 className="w-4 h-4 text-[#9D4D32] shrink-0" />
-              )}
-            </button>
-          </div>
-        ) : null}
+        )}
 
         {/* Step 1: Username & Password | Step 2: Google Authenticator Code */}
         <form onSubmit={handleLogin} className="space-y-4">
@@ -427,21 +386,6 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
           <span>
             Admin sessions sign out on refresh, close, or inactivity. All business data stays safely saved in the cloud.
           </span>
-          {onSetupBiometricsAfterLogin && isAdminSession && step === 'credentials' && (
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSetupBiometricsAfterLogin();
-                }}
-                className="text-[11px] font-semibold text-[#9D4D32] hover:underline inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Fingerprint className="w-3.5 h-3.5" />
-                <span>Manage Face ID / Fingerprint &amp; Google Auth</span>
-              </button>
-            </div>
-          )}
           {onGoToWebsite && !isMerchantSession && (
             <div>
               <button

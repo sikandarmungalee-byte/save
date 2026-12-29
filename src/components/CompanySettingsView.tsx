@@ -12,9 +12,11 @@ import {
   Upload,
   Image as ImageIcon,
   Bell,
+  Fingerprint,
 } from 'lucide-react';
 
 import { PushNotificationPanel } from './PushNotificationPanel';
+import { AdminTotpSetupPanel } from './AdminTotpSetupPanel';
 
 export const CompanySettingsView: React.FC = () => {
   const { company, updateCompany, currentUser } = useERP();
@@ -129,7 +131,10 @@ export const CompanySettingsView: React.FC = () => {
             { id: 'settings-banking', label: 'Banking', icon: CreditCard },
             { id: 'settings-security', label: 'PIN Lock', icon: Lock },
             ...(currentUser && currentUser.role !== 'merchant'
-              ? [{ id: 'settings-push', label: 'Push Alerts', icon: Bell }]
+              ? [
+                  { id: 'settings-biometrics', label: '2FA & Biometrics', icon: Fingerprint },
+                  { id: 'settings-push', label: 'Push Alerts', icon: Bell },
+                ]
               : []),
           ].map((sec) => {
             const Icon = sec.icon;
@@ -471,6 +476,13 @@ export const CompanySettingsView: React.FC = () => {
           </button>
         </div>
       </form>
+
+      {/* Admin Login Security: Google Authenticator (2FA) & Face ID / Fingerprint */}
+      {currentUser && currentUser.role !== 'merchant' && (
+        <div id="settings-biometrics" className="scroll-mt-28 sm:scroll-mt-20">
+          <AdminTotpSetupPanel />
+        </div>
+      )}
 
       {/* Real Device Push Notifications (Admin Devices, Event Preferences & TEST PUSH NOTIFICATION) */}
       {currentUser && currentUser.role !== 'merchant' && (
