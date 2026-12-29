@@ -533,7 +533,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
             }`}
           >
             <Smartphone className="w-4 h-4" />
-            <span>Google Authenticator (2FA)</span>
+            <span>2FA &amp; Biometrics</span>
           </button>
 
           <button
@@ -863,7 +863,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       )}
 
       {/* ---------------------------------------------------- */}
-      {/* SECTION 4: GOOGLE AUTHENTICATOR (2FA) SETUP          */}
+      {/* SECTION 4: GOOGLE AUTHENTICATOR (2FA) & BIOMETRICS     */}
       {/* ---------------------------------------------------- */}
       {activeMainTab === 'totp' && (
         <AdminTotpSetupPanel />

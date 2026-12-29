@@ -13,8 +13,15 @@ import {
   CheckCircle2,
   AlertCircle,
   RotateCcw,
+  Fingerprint,
+  Trash2,
+  Laptop,
 } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
+import {
+  isPlatformBiometricAvailable,
+  registerDeviceBiometric,
+} from '../utils/biometricAuth';
 import {
   TotpSetupPayload,
   getSecondsRemainingInTotpWindow,
@@ -24,7 +31,15 @@ import {
 } from '../utils/totpClient';
 
 export const AdminTotpSetupPanel: React.FC = () => {
-  const { currentUser, users, company, enableUserTotp, disableUserTotp } = useERP();
+  const {
+    currentUser,
+    users,
+    company,
+    enableUserTotp,
+    disableUserTotp,
+    registerUserBiometric,
+    removeUserBiometric,
+  } = useERP();
 
   const [setupData, setSetupData] = useState<TotpSetupPayload | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
@@ -52,11 +67,31 @@ export const AdminTotpSetupPanel: React.FC = () => {
   const [resetTargetId, setResetTargetId] = useState<string | null>(null);
   const [resetBusyId, setResetBusyId] = useState<string | null>(null);
 
+  // Device Biometrics (Face ID / Touch ID / Fingerprint / Windows Hello)
+  const [bioSupport, setBioSupport] = useState<{ checked: boolean; supported: boolean; reason?: string }>({
+    checked: false,
+    supported: false,
+  });
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioRemovingId, setBioRemovingId] = useState<string | null>(null);
+  const [bioError, setBioError] = useState<string | null>(null);
+  const [bioSuccess, setBioSuccess] = useState<string | null>(null);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
       setSecondsLeft(getSecondsRemainingInTotpWindow());
     }, 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    isPlatformBiometricAvailable().then((res) => {
+      if (active) setBioSupport({ checked: true, supported: res.supported, reason: res.reason });
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const currentCloudUser = useMemo(() => {
@@ -259,7 +294,51 @@ export const AdminTotpSetupPanel: React.FC = () => {
     }
   };
 
+  const handleEnableBiometric = async () => {
+    if (!currentCloudUser) return;
+    setBioBusy(true);
+    setBioError(null);
+    setBioSuccess(null);
+
+    try {
+      const existingIds = (currentCloudUser.biometricCredentials || []).map((c) => c.id);
+      const record = await registerDeviceBiometric({
+        userId: currentCloudUser.id,
+        userName: currentCloudUser.name,
+        userEmail: currentCloudUser.email || currentCloudUser.username || currentCloudUser.name,
+        rpName: `${issuerLabel} Admin`,
+        existingCredentialIds: existingIds,
+      });
+      await registerUserBiometric(currentCloudUser.id, record);
+      setBioSuccess(
+        `${record.label} is now enabled for quick sign-in. Google Authenticator verification is still required whenever 2FA is active.`
+      );
+    } catch (err: any) {
+      setBioError(err?.message || 'Could not enable biometrics on this device.');
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleRemoveBiometric = async (credentialId: string, label: string) => {
+    if (!currentCloudUser) return;
+    setBioRemovingId(credentialId);
+    setBioError(null);
+    setBioSuccess(null);
+
+    try {
+      await removeUserBiometric(currentCloudUser.id, credentialId);
+      setBioSuccess(`Removed ${label} from biometric sign-in.`);
+    } catch (err: any) {
+      setBioError(err?.message || 'Could not remove this biometric device.');
+    } finally {
+      setBioRemovingId(null);
+    }
+  };
+
   if (!currentUser) return null;
+
+  const myBiometricDevices = currentCloudUser?.biometricCredentials || [];
 
   return (
     <div className="space-y-6">
@@ -580,6 +659,135 @@ export const AdminTotpSetupPanel: React.FC = () => {
                 </p>
               </div>
             </form>
+          </div>
+        )}
+      </div>
+
+      {/* Face ID / Fingerprint / Device Biometrics Card */}
+      <div
+        id="admin-biometrics-setup"
+        className="scroll-mt-24 bg-[#171311] border border-[#2C211B] rounded-2xl p-6 space-y-5"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border ${
+                myBiometricDevices.length > 0
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-400'
+                  : 'bg-[#221B17] border-[#C98A5B]/40 text-[#DE9E74]'
+              }`}
+            >
+              <Fingerprint className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-serif text-lg font-bold text-white">
+                  Face ID, Touch ID &amp; Device Biometrics
+                </h2>
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    myBiometricDevices.length > 0
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-[#221B17] text-[#C5B7AC] border-[#3A2D25]'
+                  }`}
+                >
+                  {myBiometricDevices.length > 0
+                    ? `${myBiometricDevices.length} Device${myBiometricDevices.length === 1 ? '' : 's'}`
+                    : 'Optional'}
+                </span>
+              </div>
+              <p className="text-xs text-[#A69385] mt-1 max-w-2xl leading-relaxed">
+                Replace typing your password on this phone or laptop with Face ID, Touch ID, Fingerprint, or Windows Hello. Admin sessions still sign out on refresh or inactivity, and signing in with biometrics <strong className="text-white">still requires your 6-digit Google Authenticator code</strong> whenever 2FA is active.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={bioBusy || (bioSupport.checked && !bioSupport.supported)}
+            onClick={handleEnableBiometric}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#C98A5B] hover:bg-[#DE9E74] text-[#120F0D] font-bold text-xs inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <Fingerprint className="w-4 h-4" />
+            <span>
+              {bioBusy ? 'Registering Device...' : 'Enable Face ID / Fingerprint on This Device'}
+            </span>
+          </button>
+        </div>
+
+        {bioSuccess && (
+          <div className="p-3.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-100 text-xs flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>{bioSuccess}</span>
+          </div>
+        )}
+
+        {bioError && (
+          <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-100 text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{bioError}</span>
+          </div>
+        )}
+
+        {bioSupport.checked && !bioSupport.supported && (
+          <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/35 text-amber-200 text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              {bioSupport.reason || 'Biometrics are unavailable in this browser frame.'}{' '}
+              Open this app directly in its own browser tab or installed phone app to register Face ID / Fingerprint.
+            </span>
+          </div>
+        )}
+
+        {myBiometricDevices.length > 0 && (
+          <div className="pt-4 border-t border-[#2C211B] space-y-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#8A776B]">
+              Registered Devices ({myBiometricDevices.length})
+            </div>
+            <div className="space-y-2">
+              {myBiometricDevices.map((dev) => (
+                <div
+                  key={dev.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#120F0D] border border-[#2C211B]"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-[#221B17] border border-[#3A2D25] flex items-center justify-center text-[#DE9E74] shrink-0">
+                      <Laptop className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-white">{dev.label}</div>
+                      <div className="text-[11px] text-[#8A776B] mt-0.5">
+                        Added{' '}
+                        {new Date(dev.createdAt).toLocaleDateString('en-ZA', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                        {dev.lastUsedAt && (
+                          <>
+                            {' · '}Last used{' '}
+                            {new Date(dev.lastUsedAt).toLocaleDateString('en-ZA', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bioRemovingId === dev.id}
+                    onClick={() => handleRemoveBiometric(dev.id, dev.label)}
+                    className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-[#221B17] hover:bg-rose-950/60 border border-[#3A2D25] hover:border-rose-500/40 text-[#C5B7AC] hover:text-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{bioRemovingId === dev.id ? 'Removing...' : 'Remove'}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

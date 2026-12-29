@@ -520,6 +520,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({
     }
   };
 
+  const handleSetupBiometricsAfterLogin = () => {
+    handleSelectSubcategory('users', 'admin-google-authenticator');
+    window.setTimeout(() => {
+      const el = document.getElementById('admin-biometrics-setup');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 250);
+  };
+
   // Never render Admin ERP workspace, tiles, KPIs, or live news until a valid non-merchant Admin user is signed in
   if (!isAuthorizedAdminUser) {
     return (
@@ -528,6 +536,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({
           isOpen={true}
           onClose={() => setIsLoginModalOpen(false)}
           onGoToWebsite={onGoToWebsite}
+          onSetupBiometricsAfterLogin={handleSetupBiometricsAfterLogin}
         />
       </div>
     );
@@ -546,6 +555,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({
         isOpen={shouldShowLogin}
         onClose={() => setIsLoginModalOpen(false)}
         onGoToWebsite={onGoToWebsite}
+        onSetupBiometricsAfterLogin={handleSetupBiometricsAfterLogin}
       />
 
       {/* SCREEN 1: MAIN SQUARE-TILE DASHBOARD HOMEPAGE */}

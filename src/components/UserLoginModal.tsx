@@ -1,24 +1,55 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { TwoFactorRequiredError, useERP } from '../context/ERPContext';
-import { LogIn, X, Smartphone, AlertCircle, CheckCircle2, ArrowLeft, ShieldCheck } from 'lucide-react';
+import {
+  BiometricDeviceHint,
+  getSavedBiometricHint,
+  verifyDeviceBiometric,
+} from '../utils/biometricAuth';
+import {
+  LogIn,
+  X,
+  Smartphone,
+  AlertCircle,
+  CheckCircle2,
+  ArrowLeft,
+  ShieldCheck,
+  Fingerprint,
+} from 'lucide-react';
 
 interface UserLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
   onGoToWebsite?: () => void;
+  onSetupBiometricsAfterLogin?: () => void;
 }
 
-export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose, onGoToWebsite }) => {
-  const { currentUser, login, logout } = useERP();
+export const UserLoginModal: React.FC<UserLoginModalProps> = ({
+  isOpen,
+  onClose,
+  onGoToWebsite,
+  onSetupBiometricsAfterLogin,
+}) => {
+  const { currentUser, login, loginWithBiometric, logout } = useERP();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [step, setStep] = useState<'credentials' | 'totp'>('credentials');
+  const [authMethod, setAuthMethod] = useState<'password' | 'biometric'>('password');
+  const [biometricHint, setBiometricHint] = useState<BiometricDeviceHint | null>(null);
+  const [biometricCredentialId, setBiometricCredentialId] = useState<string | null>(null);
+  const [biometricLoading, setBiometricLoading] = useState(false);
+  const [setupBiometricsAfterLogin, setSetupBiometricsAfterLogin] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [pendingAccountName, setPendingAccountName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setBiometricHint(getSavedBiometricHint());
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -29,11 +60,48 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
     setEmail('');
     setPassword('');
     setStep('credentials');
+    setAuthMethod('password');
+    setBiometricCredentialId(null);
+    setSetupBiometricsAfterLogin(false);
     setTotpCode('');
     setUseBackupCode(false);
     setPendingAccountName('');
     setError(null);
     setSuccessMsg(null);
+    setBiometricHint(getSavedBiometricHint());
+  };
+
+  const handleBiometricLogin = async () => {
+    if (!biometricHint) return;
+    setError(null);
+    setSuccessMsg(null);
+    setBiometricLoading(true);
+
+    let verifiedCredentialId: string | null = null;
+    try {
+      verifiedCredentialId = await verifyDeviceBiometric(biometricHint);
+      const user = await loginWithBiometric(biometricHint.userId, verifiedCredentialId);
+      setSuccessMsg(`Welcome, ${user.name}!`);
+      setTimeout(() => {
+        resetFormState();
+        onClose();
+      }, 450);
+    } catch (err: any) {
+      if (err instanceof TwoFactorRequiredError || err?.code === 'TOTP_REQUIRED') {
+        setAuthMethod('biometric');
+        setBiometricCredentialId(verifiedCredentialId);
+        setStep('totp');
+        setUseBackupCode(false);
+        setTotpCode('');
+        setPendingAccountName(err?.userPreview?.name || biometricHint.name);
+        setError(null);
+      } else {
+        setBiometricHint(getSavedBiometricHint());
+        setError(err?.message || 'Biometric sign-in failed. Please use your username and password.');
+      }
+    } finally {
+      setBiometricLoading(false);
+    }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -42,25 +110,39 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
     setSuccessMsg(null);
     setLoading(true);
 
+    const verificationPayload =
+      step === 'totp'
+        ? useBackupCode
+          ? { backupCode: totpCode }
+          : { totpCode: totpCode.replace(/\s+/g, '') }
+        : {};
+
     try {
-      const user = await login(email, password, {
-        portal: 'admin',
-        ...(step === 'totp'
-          ? useBackupCode
-            ? { backupCode: totpCode }
-            : { totpCode: totpCode.replace(/\s+/g, '') }
-          : {}),
-      });
-      setSuccessMsg(`Welcome, ${user.name}!`);
+      const user =
+        step === 'totp' && authMethod === 'biometric' && biometricHint && biometricCredentialId
+          ? await loginWithBiometric(biometricHint.userId, biometricCredentialId, verificationPayload)
+          : await login(email, password, {
+              portal: 'admin',
+              ...verificationPayload,
+            });
+      const shouldOpenBiometricSetup = setupBiometricsAfterLogin;
+      setSuccessMsg(
+        shouldOpenBiometricSetup
+          ? `Welcome, ${user.name}! Opening Face ID / Fingerprint setup...`
+          : `Welcome, ${user.name}!`
+      );
       setTimeout(() => {
         resetFormState();
         onClose();
+        if (shouldOpenBiometricSetup && onSetupBiometricsAfterLogin) {
+          onSetupBiometricsAfterLogin();
+        }
       }, 450);
     } catch (err: any) {
       if (err instanceof TwoFactorRequiredError || err?.code === 'TOTP_REQUIRED') {
         const wasAlreadyTotp = step === 'totp';
         setStep('totp');
-        setPendingAccountName(err?.userPreview?.name || email.trim());
+        setPendingAccountName(err?.userPreview?.name || biometricHint?.name || email.trim());
         if (wasAlreadyTotp) {
           setError(err?.message || 'Invalid or expired authenticator code. Please try again.');
         } else {
@@ -73,6 +155,8 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
       setLoading(false);
     }
   };
+
+  const isBusy = loading || biometricLoading;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
@@ -104,7 +188,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
                 ? `Verifying ${pendingAccountName || 'Admin account'}`
                 : isAdminSession && currentUser
                   ? `Currently signed in as ${currentUser.name}`
-                  : 'Sign in with your internal Admin ERP credentials'}
+                  : 'Sign in with biometrics or your Admin ERP credentials'}
             </p>
           </div>
         </div>
@@ -143,6 +227,63 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
           </div>
         )}
 
+        {/* Saved Device Biometrics Quick Sign-In OR One-Click Setup Prompt */}
+        {step === 'credentials' && biometricHint ? (
+          <div className="mb-4 space-y-3">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={handleBiometricLogin}
+              className="w-full py-3 px-4 rounded-xl bg-[#FAF5F0] hover:bg-[#F2E7DD] border border-[#CC8468]/60 text-[#2B150A] font-bold text-xs transition-colors flex items-center justify-center gap-2.5 shadow-2xs cursor-pointer disabled:opacity-60"
+            >
+              <Fingerprint className="w-5 h-5 text-[#9D4D32] shrink-0" />
+              <div className="text-left">
+                <div className="leading-tight">
+                  {biometricLoading ? 'Checking Face ID / Fingerprint...' : 'Sign In with Face ID / Fingerprint'}
+                </div>
+                <div className="text-[10px] font-medium text-[#7A685D] leading-tight">
+                  Continue as {biometricHint.name} · Google Auth still required if enabled
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-2.5 text-[10px] uppercase tracking-wider text-stone-400 font-semibold">
+              <div className="flex-1 h-px bg-[#E8DDD5]" />
+              <span>or use password</span>
+              <div className="flex-1 h-px bg-[#E8DDD5]" />
+            </div>
+          </div>
+        ) : step === 'credentials' && onSetupBiometricsAfterLogin && !isMerchantSession ? (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => setSetupBiometricsAfterLogin((prev) => !prev)}
+              className={`w-full py-2.5 px-3.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
+                setupBiometricsAfterLogin
+                  ? 'bg-[#FAF5F0] border-[#9D4D32] text-[#2B150A] ring-1 ring-[#9D4D32]/25'
+                  : 'bg-stone-50 hover:bg-[#FAF5F0] border-[#E8DDD5] text-[#4A2E20]'
+              }`}
+            >
+              <Fingerprint className="w-5 h-5 text-[#9D4D32] shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="text-xs font-bold leading-tight">
+                  {setupBiometricsAfterLogin
+                    ? 'Ready — sign in below to register this device'
+                    : 'Set Up Face ID / Fingerprint / Windows Hello'}
+                </div>
+                <div className="text-[10px] text-[#7A685D] leading-tight mt-0.5">
+                  {setupBiometricsAfterLogin
+                    ? 'After login (and Google Auth), setup will open automatically'
+                    : 'Tap here, then sign in once to link biometrics on this device'}
+                </div>
+              </div>
+              {setupBiometricsAfterLogin && (
+                <CheckCircle2 className="w-4 h-4 text-[#9D4D32] shrink-0" />
+              )}
+            </button>
+          </div>
+        ) : null}
+
         {/* Step 1: Username & Password | Step 2: Google Authenticator Code */}
         <form onSubmit={handleLogin} className="space-y-4">
           {step === 'credentials' ? (
@@ -155,7 +296,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
                   <input
                     type="text"
                     required
-                    autoFocus
+                    autoFocus={!biometricHint}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Enter admin username"
@@ -185,7 +326,9 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
               <div className="p-3 rounded-xl bg-[#FAF5F0] border border-[#E8DDD5] text-xs text-[#4A2E20] leading-relaxed">
                 {useBackupCode
                   ? 'Enter one of your unused 8-character recovery codes saved when you set up Google Authenticator.'
-                  : 'Open the Google Authenticator app on your phone and enter the current 6-digit verification code for your Admin ERP account.'}
+                  : authMethod === 'biometric'
+                    ? 'Biometrics verified — now enter your 6-digit Google Authenticator code to finish signing in.'
+                    : 'Open the Google Authenticator app on your phone and enter the current 6-digit verification code for your Admin ERP account.'}
               </div>
 
               <div>
@@ -215,6 +358,8 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
                   type="button"
                   onClick={() => {
                     setStep('credentials');
+                    setAuthMethod('password');
+                    setBiometricCredentialId(null);
                     setTotpCode('');
                     setUseBackupCode(false);
                     setError(null);
@@ -241,7 +386,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
 
           <button
             type="submit"
-            disabled={loading || (step === 'totp' && !useBackupCode && totpCode.replace(/\s+/g, '').length !== 6)}
+            disabled={isBusy || (step === 'totp' && !useBackupCode && totpCode.replace(/\s+/g, '').length !== 6)}
             className="w-full py-2.5 px-4 rounded-xl bg-[#391E0F] hover:bg-[#2B150A] disabled:opacity-50 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs cursor-pointer"
           >
             {step === 'totp' ? (
@@ -279,7 +424,24 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({ isOpen, onClose,
         )}
 
         <div className="mt-4 pt-3 border-t border-[#E8DDD5] text-[11px] text-[#7A685D] text-center leading-relaxed space-y-1">
-          <span>Admin &amp; internal staff access only. Merchant accounts must sign in via the Merchant Portal.</span>
+          <span>
+            Admin sessions sign out on refresh, close, or inactivity. All business data stays safely saved in the cloud.
+          </span>
+          {onSetupBiometricsAfterLogin && isAdminSession && step === 'credentials' && (
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSetupBiometricsAfterLogin();
+                }}
+                className="text-[11px] font-semibold text-[#9D4D32] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Fingerprint className="w-3.5 h-3.5" />
+                <span>Manage Face ID / Fingerprint &amp; Google Auth</span>
+              </button>
+            </div>
+          )}
           {onGoToWebsite && !isMerchantSession && (
             <div>
               <button

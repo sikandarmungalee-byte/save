@@ -18,7 +18,8 @@ import {
   Layers,
   ArrowRight,
   Cloud,
-  Download
+  Download,
+  Fingerprint
 } from 'lucide-react';
 import { openUniversalInstallModal } from '../UniversalInstallModal';
 import { PushNotificationModal } from '../PushNotificationPanel';
@@ -416,6 +417,17 @@ export const CompactTopNav: React.FC<CompactTopNavProps> = ({
                   >
                     <Lock className="w-3.5 h-3.5 text-[#CC8468]" />
                     <span>Lock Screen PIN</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onSelectSubcategory('users', 'admin-google-authenticator');
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs text-[#2B150A] hover:bg-stone-50 rounded-lg flex items-center gap-2 font-medium"
+                  >
+                    <Fingerprint className="w-3.5 h-3.5 text-[#CC8468]" />
+                    <span>Face ID / Fingerprint &amp; 2FA</span>
                   </button>
 
                   <button

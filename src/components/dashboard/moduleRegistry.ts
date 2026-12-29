@@ -1174,8 +1174,8 @@ export const ERP_MODULES: ERPModule[] = [
       },
       {
         id: 'admin-google-authenticator',
-        title: 'Google Authenticator (2FA)',
-        subtitle: 'Set up 6-digit phone app verification for Admin ERP login',
+        title: '2FA & Biometrics',
+        subtitle: 'Google Authenticator & Face ID / Fingerprint',
         icon: ShieldCheck,
         actionType: 'tab',
         badge: (erp) => {

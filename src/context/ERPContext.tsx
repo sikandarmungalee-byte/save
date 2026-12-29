@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   User,
+  AdminBiometricCredential,
   CompanySettings,
   BusinessSettings,
   Customer,
@@ -75,6 +76,7 @@ import {
   enforceCloudPayloadBudget,
 } from '../utils/cloudMergeHelper';
 import { verifyTotpToken, verifyBackupRecoveryCode } from '../utils/totpClient';
+import { clearBiometricHintForUser, saveBiometricHint } from '../utils/biometricAuth';
 
 export class TwoFactorRequiredError extends Error {
   public readonly code = 'TOTP_REQUIRED';
@@ -363,9 +365,16 @@ interface ERPContextType {
     password: string,
     options?: { portal?: 'admin' | 'merchant'; totpCode?: string; backupCode?: string }
   ) => Promise<User>;
+  loginWithBiometric: (
+    userId: string,
+    credentialId: string,
+    options?: { totpCode?: string; backupCode?: string }
+  ) => Promise<User>;
   logout: () => void;
   enableUserTotp: (userId: string, secret: string, backupCodeHashes: string[]) => Promise<void>;
   disableUserTotp: (userId: string) => Promise<void>;
+  registerUserBiometric: (userId: string, credential: AdminBiometricCredential) => Promise<void>;
+  removeUserBiometric: (userId: string, credentialId: string) => Promise<void>;
   users: User[];
   company: CompanySettings;
   merchantSettings: MerchantPortalSettings;
@@ -784,7 +793,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const saved = localStorage.getItem(USER_KEY) || sessionStorage.getItem(USER_KEY);
       if (!saved) return null;
       const parsed = JSON.parse(saved) as User;
-      if (isLegacyDemoUser(parsed)) {
+      // SECURITY: Admin ERP accounts must NEVER stay logged in across reloads or app reopens.
+      if (!parsed || isLegacyDemoUser(parsed) || parsed.role !== 'merchant') {
         localStorage.removeItem(USER_KEY);
         sessionStorage.removeItem(USER_KEY);
         return null;
@@ -1312,10 +1322,10 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { cleaned, stripped };
   }, [syncToCloud]);
 
-  // Synchronize current user in local and session storage
+  // Persist ONLY Merchant Portal sessions; Admin ERP sessions stay strictly in memory
   useEffect(() => {
     try {
-      if (currentUser && !isLegacyDemoUser(currentUser)) {
+      if (currentUser && !isLegacyDemoUser(currentUser) && currentUser.role === 'merchant') {
         localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
         sessionStorage.setItem(USER_KEY, JSON.stringify(currentUser));
       } else {
@@ -1324,6 +1334,75 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch {}
   }, [currentUser]);
+
+  // Auto-logout Admin ERP sessions after 5 minutes of inactivity or 2 minutes hidden in background
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'merchant') return;
+
+    const IDLE_LIMIT_MS = 5 * 60 * 1000;
+    const HIDDEN_LIMIT_MS = 2 * 60 * 1000;
+    let lastActivityAt = Date.now();
+    let hiddenSince: number | null = null;
+
+    const forceAdminReauth = (reason: string) => {
+      const active = currentUserRef.current;
+      if (!active || active.role === 'merchant') return;
+      setCurrentUser(null);
+      try {
+        localStorage.removeItem(USER_KEY);
+        sessionStorage.removeItem(USER_KEY);
+      } catch {}
+      // Keep audit trail without blocking UI
+      void recordLoginLog({
+        userId: active.id,
+        userName: active.name,
+        userEmail: active.email,
+        action: 'LOGOUT',
+        status: 'SUCCESS',
+        details: reason,
+      });
+    };
+
+    const bumpActivity = () => {
+      lastActivityAt = Date.now();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenSince = Date.now();
+      } else {
+        if (hiddenSince !== null && Date.now() - hiddenSince >= HIDDEN_LIMIT_MS) {
+          forceAdminReauth('Auto sign-out: Admin app was left in the background');
+          return;
+        }
+        hiddenSince = null;
+        if (Date.now() - lastActivityAt >= IDLE_LIMIT_MS) {
+          forceAdminReauth('Auto sign-out: Admin session expired due to inactivity');
+        }
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, bumpActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const idleInterval = window.setInterval(() => {
+      if (Date.now() - lastActivityAt >= IDLE_LIMIT_MS) {
+        forceAdminReauth('Auto sign-out: Admin session expired due to inactivity');
+      }
+    }, 15_000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, bumpActivity));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(idleInterval);
+    };
+  }, [currentUser?.id, currentUser?.role]);
 
   // Manual refresh trigger (Cloud Firestore authoritative, server /api/sync fallback)
   const refreshData = useCallback(async () => {
@@ -1679,10 +1758,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const verifiedMaster = await verifyAndConsumeTwoFactor(effectiveMaster, baseUsers);
         const safeMaster = stripSensitiveAuthSecrets(verifiedMaster);
 
+        // Admin sessions stay strictly in memory (never written to localStorage/sessionStorage)
         setCurrentUser(safeMaster);
         try {
-          localStorage.setItem(USER_KEY, JSON.stringify(safeMaster));
-          sessionStorage.setItem(USER_KEY, JSON.stringify(safeMaster));
+          localStorage.removeItem(USER_KEY);
+          sessionStorage.removeItem(USER_KEY);
         } catch (e) {}
         setUsers((prev) => {
           const filtered = prev.filter(
@@ -1864,8 +1944,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Portal access is always open 24/7 for merchants; ordering window & cutoff apply when placing orders
       setCurrentUser(safeUser);
       try {
-        localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
-        sessionStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+        if (safeUser.role === 'merchant') {
+          localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+          sessionStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+        } else {
+          localStorage.removeItem(USER_KEY);
+          sessionStorage.removeItem(USER_KEY);
+        }
       } catch (e) {}
       await recordLoginLog({
         userId: verifiedUser.id,
@@ -1935,10 +2020,6 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         totpEnrolledAt: enrolledAt,
       });
       setCurrentUser(nextCurrent);
-      try {
-        localStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
-        sessionStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
-      } catch {}
     }
 
     await recordLoginLog({
@@ -1987,10 +2068,6 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       delete nextCurrent.totpEnrolledAt;
       setCurrentUser(nextCurrent);
-      try {
-        localStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
-        sessionStorage.setItem(USER_KEY, JSON.stringify(nextCurrent));
-      } catch {}
     }
 
     await recordLoginLog({
@@ -2003,6 +2080,240 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? `Google Authenticator 2FA turned off by ${target.name}`
         : `Google Authenticator 2FA reset by ${currentUser?.name || 'Admin'} for ${target.name}`,
     });
+  };
+
+  const registerUserBiometric = async (
+    userId: string,
+    credential: AdminBiometricCredential
+  ): Promise<void> => {
+    const baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    const target = baseUsers.find((u) => u.id === userId);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    if (target.role === 'merchant') {
+      throw new Error('Biometric Admin ERP login is reserved for internal ERP accounts.');
+    }
+
+    const existing = Array.isArray(target.biometricCredentials) ? target.biometricCredentials : [];
+    const nextCreds = [
+      ...existing.filter((c) => c.id !== credential.id),
+      credential,
+    ];
+
+    const updatedUsers = baseUsers.map((u) =>
+      u.id === userId ? { ...u, biometricCredentials: nextCreds } : u
+    );
+    usersRef.current = updatedUsers;
+    setUsers(updatedUsers);
+    persistToLocal({ users: updatedUsers });
+    await syncToCloud({ users: updatedUsers });
+
+    if (currentUser && currentUser.id === userId) {
+      setCurrentUser(
+        stripSensitiveAuthSecrets({ ...currentUser, biometricCredentials: nextCreds })
+      );
+    }
+
+    await recordLoginLog({
+      userId: target.id,
+      userName: target.name,
+      userEmail: target.email,
+      action: 'BIOMETRIC_ENABLED',
+      status: 'SUCCESS',
+      details: `Device biometrics enabled (${credential.label}) for ${target.name}`,
+    });
+  };
+
+  const removeUserBiometric = async (userId: string, credentialId: string): Promise<void> => {
+    const baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    const target = baseUsers.find((u) => u.id === userId);
+    if (!target) {
+      throw new Error('Account not found.');
+    }
+    const isSelf = currentUser?.id === userId;
+    const isAdmin =
+      currentUser?.role === 'super_admin' || Boolean(currentUser?.permissions?.manageUsers);
+    if (!isSelf && !isAdmin) {
+      throw new Error('Only administrators can remove biometric devices for another account.');
+    }
+
+    const existing = Array.isArray(target.biometricCredentials) ? target.biometricCredentials : [];
+    const removed = existing.find((c) => c.id === credentialId);
+    const nextCreds = existing.filter((c) => c.id !== credentialId);
+
+    const updatedUsers = baseUsers.map((u) =>
+      u.id === userId ? { ...u, biometricCredentials: nextCreds } : u
+    );
+    usersRef.current = updatedUsers;
+    setUsers(updatedUsers);
+    persistToLocal({ users: updatedUsers });
+    await syncToCloud({ users: updatedUsers });
+
+    clearBiometricHintForUser(userId, credentialId);
+
+    if (isSelf && currentUser) {
+      setCurrentUser(
+        stripSensitiveAuthSecrets({ ...currentUser, biometricCredentials: nextCreds })
+      );
+    }
+
+    await recordLoginLog({
+      userId: target.id,
+      userName: target.name,
+      userEmail: target.email,
+      action: 'BIOMETRIC_REMOVED',
+      status: 'SUCCESS',
+      details: `Removed biometric device (${removed?.label || 'device'}) for ${target.name}`,
+    });
+  };
+
+  const loginWithBiometric = async (
+    userId: string,
+    credentialId: string,
+    options?: { totpCode?: string; backupCode?: string }
+  ): Promise<User> => {
+    const totpCode = (options?.totpCode || '').trim();
+    const backupCode = (options?.backupCode || '').trim();
+
+    let sourceUsers = usersRef.current.length > 0 ? usersRef.current : users;
+    let candidate = sourceUsers.find((u) => u.id === userId && !isLegacyDemoUser(u));
+
+    // Fetch live Firestore record so TOTP & biometric revocation are always honored immediately
+    try {
+      const snap = await getDoc(doc(db, 'erp', 'main'));
+      if (snap.exists()) {
+        const cloud = snap.data() as Partial<ERPDatabase>;
+        if (Array.isArray(cloud.users) && cloud.users.length > 0) {
+          sourceUsers = cloud.users;
+          const fresh = cloud.users.find((u) => u.id === userId && !isLegacyDemoUser(u));
+          if (fresh) candidate = fresh;
+        }
+      }
+    } catch (e) {
+      console.warn('Firestore biometric user lookup warning:', e);
+    }
+
+    if (!candidate) {
+      clearBiometricHintForUser(userId);
+      throw new Error('Admin account not found. Please sign in with your username and password.');
+    }
+    if (candidate.role === 'merchant') {
+      throw new Error('Merchant accounts must sign in through the Merchant Portal.');
+    }
+    if (candidate.status === 'inactive') {
+      throw new Error('This user account has been disabled by an administrator.');
+    }
+
+    const registeredCreds = Array.isArray(candidate.biometricCredentials)
+      ? candidate.biometricCredentials
+      : [];
+    const matchedCred = registeredCreds.find((c) => c.id === credentialId);
+    if (!matchedCred) {
+      clearBiometricHintForUser(userId, credentialId);
+      throw new Error(
+        'This biometric device is no longer authorized. Please sign in with your username and password.'
+      );
+    }
+
+    // ALWAYS still require Google Authenticator 2FA when enabled on this Admin account!
+    let verifiedCandidate = candidate;
+    if (candidate.totpEnabled && candidate.totpSecret) {
+      if (!totpCode && !backupCode) {
+        throw new TwoFactorRequiredError(
+          candidate,
+          'Biometrics verified — now enter your 6-digit Google Authenticator code.'
+        );
+      }
+
+      let verified = false;
+      let consumedBackupIndex = -1;
+      if (totpCode) {
+        verified = await verifyTotpToken(candidate.totpSecret, totpCode);
+      } else if (backupCode) {
+        const backupRes = await verifyBackupRecoveryCode(
+          backupCode,
+          Array.isArray(candidate.totpBackupCodeHashes) ? candidate.totpBackupCodeHashes : []
+        );
+        verified = backupRes.valid;
+        consumedBackupIndex = backupRes.matchedIndex;
+      }
+
+      if (!verified) {
+        await recordLoginLog({
+          userId: candidate.id,
+          userName: candidate.name,
+          userEmail: candidate.email,
+          action: 'TOTP_FAILED',
+          status: 'FAILED',
+          details: backupCode
+            ? 'Biometric + recovery code failed: Invalid recovery code'
+            : 'Biometric + Google Authenticator failed: Invalid or expired code',
+        });
+        throw new TwoFactorRequiredError(
+          candidate,
+          backupCode
+            ? 'That recovery code is invalid or was already used.'
+            : 'Invalid or expired 6-digit code. Check Google Authenticator and try again.'
+        );
+      }
+
+      if (consumedBackupIndex >= 0 && Array.isArray(candidate.totpBackupCodeHashes)) {
+        verifiedCandidate = {
+          ...candidate,
+          totpBackupCodeHashes: candidate.totpBackupCodeHashes.filter(
+            (_, idx) => idx !== consumedBackupIndex
+          ),
+        };
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedCreds = registeredCreds.map((c) =>
+      c.id === credentialId ? { ...c, lastUsedAt: nowIso } : c
+    );
+    const updatedUserRecord: User = {
+      ...verifiedCandidate,
+      biometricCredentials: updatedCreds,
+      lastLogin: nowIso,
+    };
+
+    const updatedUsers = sourceUsers.map((u) => (u.id === candidate!.id ? updatedUserRecord : u));
+    usersRef.current = updatedUsers;
+    setUsers(updatedUsers);
+    persistToLocal({ users: updatedUsers });
+    if (hasFirestoreSnapshotRef.current) {
+      await syncToCloud({ users: updatedUsers });
+    }
+
+    // Refresh non-secret device hint metadata
+    saveBiometricHint({
+      userId: updatedUserRecord.id,
+      name: updatedUserRecord.name,
+      email: updatedUserRecord.email,
+      rpId: matchedCred.rpId || window.location.hostname,
+      credentialIds: updatedCreds.map((c) => c.id),
+    });
+
+    const safeUser = stripSensitiveAuthSecrets(updatedUserRecord);
+    setCurrentUser(safeUser);
+    try {
+      localStorage.removeItem(USER_KEY);
+      sessionStorage.removeItem(USER_KEY);
+    } catch {}
+
+    await recordLoginLog({
+      userId: updatedUserRecord.id,
+      userName: updatedUserRecord.name,
+      userEmail: updatedUserRecord.email,
+      action: 'LOGIN',
+      status: 'SUCCESS',
+      details: updatedUserRecord.totpEnabled
+        ? `Authenticated via ${matchedCred.label} + Google Authenticator 2FA`
+        : `Authenticated via ${matchedCred.label}`,
+    });
+
+    return safeUser;
   };
 
   const logout = () => {
@@ -6212,8 +6523,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createUser,
         updateUser,
         deleteUser,
+        loginWithBiometric,
         enableUserTotp,
         disableUserTotp,
+        registerUserBiometric,
+        removeUserBiometric,
         updateCompany,
         createCustomer,
         updateCustomer,

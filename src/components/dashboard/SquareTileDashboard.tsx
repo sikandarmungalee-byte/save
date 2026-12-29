@@ -29,6 +29,7 @@ import {
   Landmark,
   LayoutGrid,
   ShieldCheck,
+  Fingerprint,
 } from 'lucide-react';
 import { InstallAppBanner } from '../InstallAppBanner';
 import { openUniversalInstallModal } from '../UniversalInstallModal';
@@ -1004,6 +1005,18 @@ export const SquareTileDashboard: React.FC<SquareTileDashboardProps> = ({
                     >
                       <Lock className="w-4 h-4 text-[#CC8468]" />
                       <span>Lock Screen (Security PIN)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        onSelectSubcategory('users', 'admin-google-authenticator');
+                      }}
+                      className="w-full text-left px-3 py-2.5 sm:py-2 text-xs text-[#2B150A] hover:bg-stone-50 rounded-xl flex items-center gap-2.5 font-medium cursor-pointer"
+                    >
+                      <Fingerprint className="w-4 h-4 text-[#CC8468]" />
+                      <span>Face ID / Fingerprint &amp; 2FA</span>
                     </button>
 
                     <button

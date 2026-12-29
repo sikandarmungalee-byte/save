@@ -31,6 +31,14 @@ export interface UserPermissions {
   companySettings: boolean;
 }
 
+export interface AdminBiometricCredential {
+  id: string; // Base64URL WebAuthn credential ID
+  label: string; // Friendly device label e.g. "iPhone / Face ID"
+  rpId: string; // Relying party hostname where it was registered
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
 export interface UserLoginLog {
   id: string;
   userId: string;
@@ -45,7 +53,9 @@ export interface UserLoginLog {
     | 'PERMISSION_CHANGE'
     | 'TOTP_ENABLED'
     | 'TOTP_DISABLED'
-    | 'TOTP_FAILED';
+    | 'TOTP_FAILED'
+    | 'BIOMETRIC_ENABLED'
+    | 'BIOMETRIC_REMOVED';
   status: 'SUCCESS' | 'FAILED';
   timestamp: string;
   ipAddress?: string;
@@ -84,6 +94,7 @@ export interface User {
   totpSecret?: string; // Base32 TOTP shared secret (admin/internal staff accounts only)
   totpEnrolledAt?: string; // ISO timestamp when Google Authenticator was activated
   totpBackupCodeHashes?: string[]; // SHA-256 hex hashes of single-use recovery codes
+  biometricCredentials?: AdminBiometricCredential[]; // Registered WebAuthn Face ID / Touch ID / Fingerprint credentials
   avatar?: string;
   createdAt: string;
   lastLogin?: string;
