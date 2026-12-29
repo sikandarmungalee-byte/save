@@ -376,25 +376,8 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     });
   });
 
-  // Sort rows within each category from lowest price to highest price (never mutates stored product data)
-  const compareRowsByPriceAsc = (a: PriceListLineRow, b: PriceListLineRow): number => {
-    const primaryDiff = a.effectivePrice - b.effectivePrice;
-    if (Math.abs(primaryDiff) > 0.0001) return primaryDiff;
-
-    const stdDiff = a.standardPrice - b.standardPrice;
-    if (Math.abs(stdDiff) > 0.0001) return stdDiff;
-
-    const aRetail = a.hasExplicitRetailPrice && a.retailPrice !== undefined ? a.retailPrice : Number.POSITIVE_INFINITY;
-    const bRetail = b.hasExplicitRetailPrice && b.retailPrice !== undefined ? b.retailPrice : Number.POSITIVE_INFINITY;
-    if (aRetail !== bRetail) return aRetail - bRetail;
-
-    const nameDiff = a.productName.localeCompare(b.productName);
-    if (nameDiff !== 0) return nameDiff;
-
-    return a.packSpec.localeCompare(b.packSpec);
-  };
-
-  // Group by category alphabetically, ordering items lowest-to-highest price within each category
+  // Group by category alphabetically, keeping original product/size order (do NOT sort by price),
+  // and assign sequential display SKUs (SKU 01, SKU 02, ...) without modifying any stored product data.
   const groupMap = new Map<string, PriceListLineRow[]>();
   rows.forEach((r) => {
     const arr = groupMap.get(r.category) || [];
@@ -402,14 +385,12 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     groupMap.set(r.category, arr);
   });
 
-  // Group by category alphabetically, sort items lowest-to-highest price within each category,
-  // and assign sequential display SKUs (SKU 01, SKU 02, ...) without modifying any stored product data.
   let skuCounter = 1;
   const groups: PriceListCategoryGroup[] = Array.from(groupMap.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([category, catRows]) => ({
       category,
-      rows: [...catRows].sort(compareRowsByPriceAsc).map((row) => {
+      rows: catRows.map((row) => {
         const displaySku = `SKU ${String(skuCounter).padStart(2, '0')}`;
         skuCounter += 1;
         return {
@@ -443,7 +424,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
       : resolvedMode === 'retail'
         ? 'Official Sub MOQ pricing synced live from Savouré ERP Catalogue.'
         : resolvedMode === 'combined'
-          ? 'Side-by-side wholesale and Sub MOQ pricing synced live from Savouré ERP Catalogue.'
+          ? ''
           : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
 
   return {
@@ -1032,7 +1013,7 @@ ${htmlOpenTag}
     <header class="hero">
       <div class="eyebrow">${escapeHtml(list.companyName)} · ${escapeHtml(divisionLabel)}</div>
       <h1>${escapeHtml(list.title)}</h1>
-      <p>${escapeHtml(list.subtitle)}</p>
+      ${list.subtitle ? `<p>${escapeHtml(list.subtitle)}</p>` : ''}
       <div class="hero-meta">
         <strong>Effective Date:</strong> ${escapeHtml(list.effectiveDateLabel)} &nbsp;·&nbsp;
         <strong>Total SKUs Listed:</strong> ${escapeHtml(list.allRows.length)} &nbsp;·&nbsp;

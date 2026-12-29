@@ -1381,7 +1381,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             <h2 className="font-serif text-2xl sm:text-3xl font-bold mt-1.5">
               {livePriceList.title}
             </h2>
-            <p className="text-xs sm:text-sm text-[#DFCFC3] mt-1">{livePriceList.subtitle}</p>
+            {livePriceList.subtitle && (
+              <p className="text-xs sm:text-sm text-[#DFCFC3] mt-1">{livePriceList.subtitle}</p>
+            )}
             <div className="mt-4 pt-3.5 border-t border-white/15 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#F2DCCD] tabular-nums">
               <span>
                 <strong className="text-[#E0A282]">Effective:</strong> {livePriceList.effectiveDateLabel}
