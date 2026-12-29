@@ -20,6 +20,7 @@ import {
   Plus,
   Trash2,
   Calendar,
+  Layers,
 } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
 import { Customer, User } from '../types/erp';
@@ -37,7 +38,7 @@ import {
   sanitizeSpecialRates,
 } from '../utils/merchantPricing';
 
-type PriceListTab = 'standard' | 'retail' | 'special' | 'quick-edit';
+type PriceListTab = 'standard' | 'retail' | 'combined' | 'special' | 'quick-edit';
 
 interface PriceListGeneratorViewProps {
   initialTab?: PriceListTab;
@@ -72,7 +73,8 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
 
   const isMerchantViewer = currentUser?.role === 'merchant';
   const safeInitialTab: PriceListTab =
-    isMerchantViewer && (initialTab === 'retail' || initialTab === 'quick-edit')
+    isMerchantViewer &&
+    (initialTab === 'retail' || initialTab === 'combined' || initialTab === 'quick-edit')
       ? 'standard'
       : initialTab;
 
@@ -220,9 +222,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
   const effectiveMode: PriceListMode =
     activeTab === 'special'
       ? 'special'
-      : activeTab === 'retail' && !isMerchantViewer
-        ? 'retail'
-        : 'standard';
+      : activeTab === 'combined' && !isMerchantViewer
+        ? 'combined'
+        : activeTab === 'retail' && !isMerchantViewer
+          ? 'retail'
+          : 'standard';
 
   const savedNotesForMode = useMemo<string[]>(() => {
     const raw = company?.priceListNotes?.[effectiveMode];
@@ -308,7 +312,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     setEditingNoteIdx(null);
     if (nextTab === 'retail') {
       setShowMoqColumn(false);
-    } else if (nextTab === 'standard' || nextTab === 'special') {
+    } else if (nextTab === 'standard' || nextTab === 'combined' || nextTab === 'special') {
       setShowMoqColumn(true);
     }
   };
@@ -371,10 +375,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
         priceListNotes: {
           standard: [...allCurrent],
           retail: [...allCurrent],
+          combined: [...allCurrent],
           special: [...allCurrent],
         },
       });
-      notify('Applied these notes to Wholesale, Normal Retail, and Special Rates price lists.');
+      notify('Applied these notes to Wholesale, Normal Retail, Combined, and Special Rates price lists.');
     } finally {
       setSavingNotes(false);
     }
@@ -384,9 +389,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
     const slug =
       effectiveMode === 'special' && selectedAccount
         ? `Special-Rates-${selectedAccount.label.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '')}`
-        : effectiveMode === 'retail'
-          ? 'Normal-Retail-Price-List'
-          : 'Wholesale-Price-List';
+        : effectiveMode === 'combined'
+          ? 'Wholesale-and-Retail-Price-List'
+          : effectiveMode === 'retail'
+            ? 'Normal-Retail-Price-List'
+            : 'Wholesale-Price-List';
     const dateSlug = new Date().toISOString().split('T')[0];
     return `Savoure-${slug}-${dateSlug}.${ext}`;
   };
@@ -636,11 +643,13 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
   ).length;
 
   const modeDisplayName =
-    effectiveMode === 'retail'
-      ? 'Normal Retail Price List'
-      : effectiveMode === 'special'
-        ? 'Special Rates Price List'
-        : 'Standard Wholesale Price List';
+    effectiveMode === 'combined'
+      ? 'Wholesale & Retail Price List'
+      : effectiveMode === 'retail'
+        ? 'Normal Retail Price List'
+        : effectiveMode === 'special'
+          ? 'Special Rates Price List'
+          : 'Standard Wholesale Price List';
 
   return (
     <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
@@ -742,11 +751,14 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'standard', label: 'Standard Wholesale Price List', icon: Tag },
+                { id: 'standard', label: 'Standard Wholesale', icon: Tag },
                 ...(!isMerchantViewer
-                  ? [{ id: 'retail' as const, label: 'Normal Retail Price List', icon: ShoppingBag }]
+                  ? [
+                      { id: 'retail' as const, label: 'Normal Retail', icon: ShoppingBag },
+                      { id: 'combined' as const, label: 'Wholesale & Retail', icon: Layers },
+                    ]
                   : []),
-                { id: 'special', label: 'Special Rates Price List', icon: Sparkles },
+                { id: 'special', label: 'Special Rates', icon: Sparkles },
                 ...(!isMerchantViewer
                   ? [{ id: 'quick-edit' as const, label: 'Live Quick Price Updater', icon: Edit3 }]
                   : []),
@@ -831,12 +843,12 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           </div>
         )}
 
-        {/* Retail Price Info Banner (Admin Only — Hidden from Merchants) */}
-        {activeTab === 'retail' && !isMerchantViewer && (
+        {/* Retail / Combined Price Info Banner (Admin Only — Hidden from Merchants) */}
+        {(activeTab === 'retail' || activeTab === 'combined') && !isMerchantViewer && (
           <div className="mt-4 px-4 py-3 rounded-xl bg-[#FBF7F1] border border-[#E5D3C2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A2E20]">
             <div>
               <strong className="text-[#1E0F07]">Admin Only — Hidden from Merchant Accounts:</strong>{' '}
-              Merchant logins can never view or download Normal Retail prices (they only ever receive Wholesale or their Special Contract rates).
+              Merchant logins can never view or download Retail prices or the combined Wholesale &amp; Retail sheet (they only ever receive Wholesale or their Special Contract rates).
               {livePriceList.allRows.length > 0 && livePriceList.retailPricedCount < livePriceList.allRows.length && (
                 <span>
                   {' '}
@@ -917,6 +929,28 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   </label>
                 </div>
               </>
+            )}
+
+            {activeTab === 'special' && livePriceList.recipientDetails && (
+              <div className="md:col-span-12 text-xs text-stone-600 flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                <span className="font-semibold text-[#8D5037]">Included on sheet:</span>
+                <span className="font-semibold text-[#1E0F07]">{livePriceList.recipientDetails.businessName}</span>
+                {livePriceList.recipientDetails.accountCode && (
+                  <span className="font-mono">#{livePriceList.recipientDetails.accountCode}</span>
+                )}
+                {livePriceList.recipientDetails.contactPerson && (
+                  <span>· {livePriceList.recipientDetails.contactPerson}</span>
+                )}
+                {livePriceList.recipientDetails.phone && (
+                  <span>· {livePriceList.recipientDetails.phone}</span>
+                )}
+                {livePriceList.recipientDetails.email && (
+                  <span>· {livePriceList.recipientDetails.email}</span>
+                )}
+                {livePriceList.recipientDetails.address && (
+                  <span>· {livePriceList.recipientDetails.address}</span>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -1326,7 +1360,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
           <div className="bg-[#1E0F07] text-white rounded-2xl p-6 sm:p-7 border border-[#3B2317]">
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E0A282]">
               {livePriceList.companyName} ·{' '}
-              {effectiveMode === 'retail' ? 'Retail Price Sheet Preview' : 'Live Price Sheet Preview'}
+              {effectiveMode === 'retail'
+                ? 'Retail Price Sheet Preview'
+                : effectiveMode === 'combined'
+                  ? 'Wholesale & Retail Sheet Preview'
+                  : 'Live Price Sheet Preview'}
             </div>
             <h2 className="font-serif text-2xl sm:text-3xl font-bold mt-1.5">
               {livePriceList.title}
@@ -1345,7 +1383,7 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                   {livePriceList.specialItemCount}
                 </span>
               )}
-              {effectiveMode === 'retail' && (
+              {(effectiveMode === 'retail' || effectiveMode === 'combined') && (
                 <span>
                   <strong className="text-[#E0A282]">Retail Priced SKUs:</strong>{' '}
                   {livePriceList.retailPricedCount} / {livePriceList.allRows.length}
@@ -1356,6 +1394,86 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Special Customer Details Card (Mirrors PDF / Word / HTML / CSV / WhatsApp Exports) */}
+          {effectiveMode === 'special' && livePriceList.recipientDetails && (
+            <div className="bg-[#FBF7F1] border border-[#E2D1C2] border-l-4 border-l-[#CC8468] rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8D5037]">
+                    Special Customer Details · Included in All Downloads
+                  </div>
+                  <h3 className="font-serif text-lg sm:text-xl font-bold text-[#1E0F07] mt-0.5">
+                    {livePriceList.recipientDetails.businessName}
+                    {livePriceList.recipientDetails.branch && (
+                      <span className="font-sans text-xs font-semibold text-[#8D5037] ml-2">
+                        · {livePriceList.recipientDetails.branch}
+                      </span>
+                    )}
+                  </h3>
+                </div>
+                <div className="text-xs font-semibold text-[#4A2E20] tabular-nums">
+                  <span>{livePriceList.specialItemCount} Special Rate Item{livePriceList.specialItemCount === 1 ? '' : 's'}</span>
+                  {livePriceList.specialSummary.discountPercent > 0 && (
+                    <span className="ml-2 text-[#8D5037]">
+                      · {livePriceList.specialSummary.discountPercent}% Account Discount
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 pt-2 border-t border-[#E6D6C6] text-xs">
+                {livePriceList.recipientDetails.registeredName && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Legal Name:</span>{' '}
+                    <span className="text-[#1E0F07]">{livePriceList.recipientDetails.registeredName}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.accountCode && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Account Code:</span>{' '}
+                    <span className="font-mono text-[#1E0F07]">{livePriceList.recipientDetails.accountCode}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.contactPerson && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Contact Person:</span>{' '}
+                    <span className="text-[#1E0F07]">{livePriceList.recipientDetails.contactPerson}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.phone && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Phone:</span>{' '}
+                    <span className="font-mono text-[#1E0F07]">{livePriceList.recipientDetails.phone}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.email && (
+                  <div className="break-all">
+                    <span className="font-bold text-[#7A5440]">Email:</span>{' '}
+                    <span className="text-[#1E0F07]">{livePriceList.recipientDetails.email}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.registrationNumber && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Reg No:</span>{' '}
+                    <span className="font-mono text-[#1E0F07]">{livePriceList.recipientDetails.registrationNumber}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.paymentTerms && (
+                  <div>
+                    <span className="font-bold text-[#7A5440]">Payment Terms:</span>{' '}
+                    <span className="text-[#1E0F07]">{livePriceList.recipientDetails.paymentTerms}</span>
+                  </div>
+                )}
+                {livePriceList.recipientDetails.address && (
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <span className="font-bold text-[#7A5440]">Delivery Address:</span>{' '}
+                    <span className="text-[#1E0F07]">{livePriceList.recipientDetails.address}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Grouped Category Price Tables */}
           {livePriceList.groups.length === 0 ? (
@@ -1398,6 +1516,11 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                             <th className="py-2.5 px-4 font-bold text-right">Standard</th>
                             <th className="py-2.5 px-4 font-bold text-right">Contract Rate</th>
                             <th className="py-2.5 px-4 font-bold text-right">Savings</th>
+                          </>
+                        ) : effectiveMode === 'combined' ? (
+                          <>
+                            <th className="py-2.5 px-4 font-bold text-right">Wholesale</th>
+                            <th className="py-2.5 px-4 font-bold text-right text-[#8D5037]">Retail</th>
                           </>
                         ) : (
                           <th className="py-2.5 px-4 font-bold text-right">
@@ -1470,6 +1593,21 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
                                 )}
                               </td>
                             </>
+                          ) : effectiveMode === 'combined' ? (
+                            <>
+                              <td className="py-3 px-4 text-right font-mono font-bold text-[#1E0F07] tabular-nums whitespace-nowrap">
+                                {currency} {row.standardPrice.toFixed(2)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                                {row.hasExplicitRetailPrice && row.retailPrice !== undefined ? (
+                                  <span className="text-[#8D5037]">
+                                    {currency} {row.retailPrice.toFixed(2)}
+                                  </span>
+                                ) : (
+                                  <span className="text-stone-400 font-normal">—</span>
+                                )}
+                              </td>
+                            </>
                           ) : (
                             <td className="py-3 px-4 text-right font-mono font-bold text-[#1E0F07] tabular-nums whitespace-nowrap">
                               {currency} {row.effectivePrice.toFixed(2)}
@@ -1489,7 +1627,9 @@ export const PriceListGeneratorView: React.FC<PriceListGeneratorViewProps> = ({
             <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8D5037] mb-2">
               {effectiveMode === 'retail'
                 ? 'Retail Price List Notes & Terms (Included in Downloads)'
-                : 'Notes & Important Terms (Included in Downloads)'}
+                : effectiveMode === 'combined'
+                  ? 'Wholesale & Retail Notes & Terms (Included in Downloads)'
+                  : 'Notes & Important Terms (Included in Downloads)'}
             </div>
             {livePriceList.notes.length > 0 ? (
               livePriceList.notes.length === 1 ? (

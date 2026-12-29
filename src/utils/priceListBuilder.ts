@@ -14,7 +14,7 @@ import {
   resolveMerchantProductRate,
 } from './merchantPricing';
 
-export type PriceListMode = 'standard' | 'retail' | 'special';
+export type PriceListMode = 'standard' | 'retail' | 'combined' | 'special';
 
 export interface PriceListLineRow {
   rowKey: string;
@@ -75,6 +75,19 @@ export function resolveMerchantAllowedPriceListMode(
   return stats.hasAnySpecialPricing ? 'special' : 'standard';
 }
 
+export interface PriceListRecipientDetails {
+  businessName: string;
+  registeredName?: string;
+  accountCode?: string;
+  branch?: string;
+  contactPerson?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  registrationNumber?: string;
+  paymentTerms?: string;
+}
+
 export interface BuiltPriceList {
   mode: PriceListMode;
   title: string;
@@ -84,6 +97,7 @@ export interface BuiltPriceList {
   effectiveDateLabel: string;
   recipientName: string;
   recipientBranch: string;
+  recipientDetails: PriceListRecipientDetails | null;
   specialSummary: {
     customRateCount: number;
     discountPercent: number;
@@ -161,7 +175,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
   const isMerchantAudience =
     options.viewerRole === 'merchant' || Boolean(options.selectedMerchantUser);
   const resolvedMode: PriceListMode =
-    isMerchantAudience && options.mode === 'retail'
+    isMerchantAudience && (options.mode === 'retail' || options.mode === 'combined')
       ? resolveMerchantAllowedPriceListMode(options.selectedMerchantUser, linkedCustomer)
       : options.mode;
 
@@ -169,6 +183,19 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     resolvedMode === 'special'
       ? countActiveSpecialRates(options.selectedMerchantUser, linkedCustomer)
       : { customRateCount: 0, discountPercent: 0, hasAnySpecialPricing: false };
+
+  const matchedBranch = (() => {
+    const branches = linkedCustomer?.branches || [];
+    if (branches.length === 0) return null;
+    const merchantBranchName = (options.selectedMerchantUser?.branch || '').trim().toLowerCase();
+    if (merchantBranchName) {
+      const exact = branches.find(
+        (b) => (b.branchName || '').trim().toLowerCase() === merchantBranchName
+      );
+      if (exact) return exact;
+    }
+    return branches[0];
+  })();
 
   const recipientName =
     resolvedMode === 'special'
@@ -179,12 +206,69 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         'Selected Commercial Partner'
       : resolvedMode === 'retail'
         ? 'Direct & Normal Retail Customers'
-        : 'All Commercial Wholesale Partners';
+        : resolvedMode === 'combined'
+          ? 'Wholesale & Retail Price Schedule'
+          : 'All Commercial Wholesale Partners';
 
   const recipientBranch =
     resolvedMode === 'special'
-      ? options.selectedMerchantUser?.branch || linkedCustomer?.branches?.[0]?.branchName || ''
+      ? options.selectedMerchantUser?.branch || matchedBranch?.branchName || ''
       : '';
+
+  const recipientDetails: PriceListRecipientDetails | null =
+    resolvedMode === 'special'
+      ? (() => {
+          const clean = (v?: string | null) => (v || '').trim();
+          const businessName = clean(recipientName);
+          const legalRaw = clean(matchedBranch?.companyName || linkedCustomer?.registeredName);
+          const registeredName =
+            legalRaw && legalRaw.toLowerCase() !== businessName.toLowerCase() ? legalRaw : '';
+          const accountCode = clean(linkedCustomer?.accountCode);
+          const branch = clean(recipientBranch);
+          const contactPerson = clean(
+            options.selectedMerchantUser?.name ||
+              matchedBranch?.contactPerson ||
+              linkedCustomer?.primaryContact
+          );
+          const phone = clean(
+            options.selectedMerchantUser?.merchantPhone ||
+              options.selectedMerchantUser?.phone ||
+              matchedBranch?.phone ||
+              linkedCustomer?.primaryPhone
+          );
+          const email = clean(
+            options.selectedMerchantUser?.email ||
+              matchedBranch?.email ||
+              linkedCustomer?.primaryEmail
+          );
+          const address = clean(
+            options.selectedMerchantUser?.deliveryAddress ||
+              options.selectedMerchantUser?.merchantAddress ||
+              matchedBranch?.deliveryAddress ||
+              matchedBranch?.billingAddress
+          );
+          const registrationNumber = clean(
+            matchedBranch?.registrationNumber || linkedCustomer?.registrationNumber
+          );
+          const paymentTerms =
+            linkedCustomer?.paymentTermsDays && linkedCustomer.paymentTermsDays > 0
+              ? `${linkedCustomer.paymentTermsDays} Days`
+              : '';
+
+          return {
+            businessName,
+            ...(registeredName ? { registeredName } : {}),
+            ...(accountCode ? { accountCode } : {}),
+            ...(branch ? { branch } : {}),
+            ...(contactPerson ? { contactPerson } : {}),
+            ...(phone ? { phone } : {}),
+            ...(email ? { email } : {}),
+            ...(address ? { address } : {}),
+            ...(registrationNumber ? { registrationNumber } : {}),
+            ...(paymentTerms ? { paymentTerms } : {}),
+          };
+        })()
+      : null;
 
   const categoryFilterSet =
     options.selectedCategories && options.selectedCategories.length > 0
@@ -307,7 +391,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
       ? `Special Contract Price List — ${recipientName}`
       : resolvedMode === 'retail'
         ? 'Normal Retail Price List'
-        : 'Official Wholesale Price List';
+        : resolvedMode === 'combined'
+          ? 'Official Wholesale & Retail Price List'
+          : 'Official Wholesale Price List';
 
   const subtitle =
     resolvedMode === 'special'
@@ -316,7 +402,9 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
         : `Negotiated commercial contract rates (${specialItemCount} special-rate item${specialItemCount === 1 ? '' : 's'} active).`
       : resolvedMode === 'retail'
         ? 'Official direct & normal retail pricing synced live from Savouré ERP Catalogue.'
-        : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
+        : resolvedMode === 'combined'
+          ? 'Side-by-side wholesale and normal retail pricing synced live from Savouré ERP Catalogue.'
+          : 'Live master commercial wholesale pricing synced directly from Savouré ERP Catalogue.';
 
   return {
     mode: resolvedMode,
@@ -327,6 +415,7 @@ export function buildLivePriceList(options: PriceListBuildOptions): BuiltPriceLi
     effectiveDateLabel,
     recipientName,
     recipientBranch,
+    recipientDetails,
     specialSummary,
     groups,
     allRows: rows,
@@ -342,6 +431,7 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
   const list = buildLivePriceList(options);
   const isSpecial = list.mode === 'special';
   const isRetail = list.mode === 'retail';
+  const isCombined = list.mode === 'combined';
   const showStd = Boolean(options.showStandardPriceColumn ?? true);
   const showMoq = Boolean(options.showMoqColumn ?? !isRetail);
   const showVat = Boolean(options.showVatColumn ?? true);
@@ -359,6 +449,9 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
   } else if (isSpecial) {
     headers.push(`Contract Price (${list.currencySymbol})`);
     headers.push('Rate Type');
+  } else if (isCombined) {
+    headers.push(`Wholesale Price (${list.currencySymbol})`);
+    headers.push(`Normal Retail Price (${list.currencySymbol})`);
   } else if (isRetail) {
     headers.push(`Normal Retail Price (${list.currencySymbol})`);
   } else {
@@ -367,9 +460,30 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
 
   const lines: string[] = [
     [csvCell(list.companyName), csvCell(list.title), csvCell(`Effective: ${list.effectiveDateLabel}`)].join(','),
-    '',
-    headers.map(csvCell).join(','),
   ];
+
+  if (isSpecial && list.recipientDetails) {
+    const d = list.recipientDetails;
+    lines.push('');
+    lines.push([csvCell('SPECIAL CUSTOMER DETAILS')].join(','));
+    lines.push([csvCell('Customer / Trading Name'), csvCell(d.businessName)].join(','));
+    if (d.registeredName) lines.push([csvCell('Registered / Legal Name'), csvCell(d.registeredName)].join(','));
+    if (d.accountCode) lines.push([csvCell('Account Code'), csvCell(d.accountCode)].join(','));
+    if (d.branch) lines.push([csvCell('Branch'), csvCell(d.branch)].join(','));
+    if (d.contactPerson) lines.push([csvCell('Contact Person'), csvCell(d.contactPerson)].join(','));
+    if (d.phone) lines.push([csvCell('Phone'), csvCell(d.phone)].join(','));
+    if (d.email) lines.push([csvCell('Email'), csvCell(d.email)].join(','));
+    if (d.address) lines.push([csvCell('Delivery Address'), csvCell(d.address)].join(','));
+    if (d.registrationNumber) lines.push([csvCell('Company Reg No'), csvCell(d.registrationNumber)].join(','));
+    if (d.paymentTerms) lines.push([csvCell('Payment Terms'), csvCell(d.paymentTerms)].join(','));
+    lines.push([csvCell('Special Contract Items'), csvCell(list.specialItemCount)].join(','));
+    if (list.specialSummary.discountPercent > 0) {
+      lines.push([csvCell('Account Discount'), csvCell(`${list.specialSummary.discountPercent}%`)].join(','));
+    }
+  }
+
+  lines.push('');
+  lines.push(headers.map(csvCell).join(','));
 
   list.allRows.forEach((row) => {
     const cols: (string | number)[] = [
@@ -389,6 +503,13 @@ export function buildPriceListCsv(options: PriceListBuildOptions): string {
     } else if (isSpecial) {
       cols.push(row.effectivePrice.toFixed(2));
       cols.push(row.isSpecialRate ? 'Special Contract Rate' : 'Standard Wholesale');
+    } else if (isCombined) {
+      cols.push(row.standardPrice.toFixed(2));
+      cols.push(
+        row.hasExplicitRetailPrice && row.retailPrice !== undefined
+          ? row.retailPrice.toFixed(2)
+          : 'Not set'
+      );
     } else if (isRetail) {
       cols.push(row.effectivePrice.toFixed(2));
     } else {
@@ -416,22 +537,49 @@ export function buildPriceListWhatsAppText(options: PriceListBuildOptions): stri
     `Effective: ${list.effectiveDateLabel}`,
   ];
 
-  if (list.mode === 'special') {
-    lines.push(`Prepared for: *${list.recipientName}*${list.recipientBranch ? ` (${list.recipientBranch})` : ''}`);
+  if (list.mode === 'special' && list.recipientDetails) {
+    const d = list.recipientDetails;
+    lines.push('');
+    lines.push('*SPECIAL CUSTOMER DETAILS*');
+    lines.push(`Account: *${d.businessName}*${d.branch ? ` (${d.branch})` : ''}`);
+    if (d.registeredName) lines.push(`Legal Name: ${d.registeredName}`);
+    if (d.accountCode) lines.push(`Account Code: ${d.accountCode}`);
+    if (d.contactPerson) lines.push(`Contact: ${d.contactPerson}`);
+    if (d.phone) lines.push(`Phone: ${d.phone}`);
+    if (d.email) lines.push(`Email: ${d.email}`);
+    if (d.address) lines.push(`Address: ${d.address}`);
+    if (d.registrationNumber) lines.push(`Reg No: ${d.registrationNumber}`);
+    if (d.paymentTerms) lines.push(`Payment Terms: ${d.paymentTerms}`);
+    lines.push(
+      `Special Contract Items: ${list.specialItemCount}${
+        list.specialSummary.discountPercent > 0
+          ? ` · Account Discount: ${list.specialSummary.discountPercent}%`
+          : ''
+      }`
+    );
   }
   lines.push('');
 
   list.groups.forEach((group) => {
     lines.push(`*${group.category.toUpperCase()}*`);
     group.rows.forEach((row) => {
-      const priceStr = `${list.currencySymbol} ${row.effectivePrice.toFixed(2)}`;
-      const specialTag =
-        list.mode === 'special' && row.isSpecialRate
-          ? options.showStandardPriceColumn && row.savingsPerUnit > 0
-            ? ` _(Special Rate · Std ${list.currencySymbol}${row.standardPrice.toFixed(2)})_`
-            : ' _(Special Rate)_'
-          : '';
-      lines.push(`• ${row.productName} (${row.packSpec}) — *${priceStr}*${specialTag}`);
+      if (list.mode === 'combined') {
+        const wholesaleStr = `${list.currencySymbol} ${row.standardPrice.toFixed(2)}`;
+        const retailStr =
+          row.hasExplicitRetailPrice && row.retailPrice !== undefined
+            ? `${list.currencySymbol} ${row.retailPrice.toFixed(2)}`
+            : 'Not set';
+        lines.push(`• ${row.productName} (${row.packSpec}) — *Wholesale:* ${wholesaleStr} | *Retail:* ${retailStr}`);
+      } else {
+        const priceStr = `${list.currencySymbol} ${row.effectivePrice.toFixed(2)}`;
+        const specialTag =
+          list.mode === 'special' && row.isSpecialRate
+            ? options.showStandardPriceColumn && row.savingsPerUnit > 0
+              ? ` _(Special Rate · Std ${list.currencySymbol}${row.standardPrice.toFixed(2)})_`
+              : ' _(Special Rate)_'
+            : '';
+        lines.push(`• ${row.productName} (${row.packSpec}) — *${priceStr}*${specialTag}`);
+      }
     });
     lines.push('');
   });
@@ -460,6 +608,7 @@ export function buildPriceListHtml(
   const isStandalone = mode === 'standalone';
   const isSpecial = list.mode === 'special';
   const isRetail = list.mode === 'retail';
+  const isCombined = list.mode === 'combined';
   const showStd = Boolean(options.showStandardPriceColumn ?? true);
   const showMoq = Boolean(options.showMoqColumn ?? !isRetail);
   const showVat = Boolean(options.showVatColumn ?? true);
@@ -470,8 +619,16 @@ export function buildPriceListHtml(
       ? 'Retail Price'
       : 'Wholesale Price';
 
-  const divisionLabel = isRetail ? 'RETAIL DIVISION' : 'COMMERCIAL WHOLESALE DIVISION';
-  const footerDivisionLabel = isRetail ? 'Normal Retail Price List' : 'Commercial Wholesale Price List';
+  const divisionLabel = isRetail
+    ? 'RETAIL DIVISION'
+    : isCombined
+      ? 'WHOLESALE & RETAIL DIVISION'
+      : 'COMMERCIAL WHOLESALE DIVISION';
+  const footerDivisionLabel = isRetail
+    ? 'Normal Retail Price List'
+    : isCombined
+      ? 'Wholesale & Retail Price List'
+      : 'Commercial Wholesale Price List';
 
   const tablesHtml = list.groups
     .map((group) => {
@@ -492,7 +649,14 @@ export function buildPriceListHtml(
                 ? `<td class="num muted">${escapeHtml(list.currencySymbol)} ${row.standardPrice.toFixed(2)}</td>
                    <td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.effectivePrice.toFixed(2)}</td>
                    <td class="num ${row.savingsPerUnit > 0 ? 'save-green' : 'muted'}">${row.savingsPerUnit > 0 ? `-${escapeHtml(list.currencySymbol)} ${row.savingsPerUnit.toFixed(2)}` : '—'}</td>`
-                : `<td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.effectivePrice.toFixed(2)}</td>`
+                : isCombined
+                  ? `<td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.standardPrice.toFixed(2)}</td>
+                     <td class="num ${row.hasExplicitRetailPrice && row.retailPrice !== undefined ? 'price-retail' : 'muted'}">${
+                       row.hasExplicitRetailPrice && row.retailPrice !== undefined
+                         ? `${escapeHtml(list.currencySymbol)} ${row.retailPrice.toFixed(2)}`
+                         : '—'
+                     }</td>`
+                  : `<td class="num price-strong">${escapeHtml(list.currencySymbol)} ${row.effectivePrice.toFixed(2)}</td>`
             }
           </tr>`
         )
@@ -514,7 +678,10 @@ export function buildPriceListHtml(
                   ? `<th class="num" style="width: 10%;">Standard</th>
                      <th class="num" style="width: 11%;">Contract Rate</th>
                      <th class="num" style="width: 9%;">Saving</th>`
-                  : `<th class="num" style="width: 15%;">${escapeHtml(priceColumnLabel)}</th>`
+                  : isCombined
+                    ? `<th class="num" style="width: 12%;">Wholesale</th>
+                       <th class="num" style="width: 12%;">Retail</th>`
+                    : `<th class="num" style="width: 15%;">${escapeHtml(priceColumnLabel)}</th>`
               }
             </tr>
           </thead>
@@ -528,7 +695,13 @@ export function buildPriceListHtml(
     list.notes.length > 0
       ? `
     <div class="footer-note">
-      <div class="footer-note-title">${isRetail ? 'Retail Price List Notes &amp; Terms' : 'Notes &amp; Important Terms'}</div>
+      <div class="footer-note-title">${
+        isRetail
+          ? 'Retail Price List Notes &amp; Terms'
+          : isCombined
+            ? 'Wholesale &amp; Retail Notes &amp; Terms'
+            : 'Notes &amp; Important Terms'
+      }</div>
       ${
         list.notes.length === 1
           ? `<div class="footer-note-body">${formatNoteHtml(list.notes[0])}</div>`
@@ -539,12 +712,20 @@ export function buildPriceListHtml(
     </div>`
       : `
     <div class="footer-note">
-      <div class="footer-note-title">${isRetail ? 'Retail Pricing Information' : 'Wholesale Terms &amp; Live Pricing Note'}</div>
+      <div class="footer-note-title">${
+        isRetail
+          ? 'Retail Pricing Information'
+          : isCombined
+            ? 'Wholesale &amp; Retail Pricing Information'
+            : 'Wholesale Terms &amp; Live Pricing Note'
+      }</div>
       <div class="footer-note-body">
         ${
           isRetail
             ? 'All prices are quoted in South African Rand (ZAR) for normal retail purchases and synced live with Savouré ERP.'
-            : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
+            : isCombined
+              ? 'All Wholesale and Retail prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Internal schedule showing both tiers side-by-side.'
+              : 'All prices are quoted in South African Rand (ZAR) and synced live with Savouré ERP. Orders can be placed 24/7 via your Savouré Merchant Portal with automatic contract pricing applied.'
         }
       </div>
     </div>`;
@@ -645,10 +826,50 @@ ${htmlOpenTag}
     .partner-box {
       background: #FBF7F1;
       border: 1px solid #E2D1C2;
+      border-left: 4px solid #CC8468;
       border-radius: 10px;
-      padding: 12px 16px;
+      padding: 14px 16px;
       margin-bottom: 18px;
-      font-size: 12px;
+      font-size: 11.5px;
+      break-inside: avoid;
+    }
+    .partner-title {
+      font-size: 9.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: #8D5037;
+      margin-bottom: 8px;
+    }
+    .partner-name {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: #1E0F07;
+      margin: 0 0 8px;
+    }
+    .partner-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    .partner-table td {
+      padding: 3px 10px 3px 0;
+      vertical-align: top;
+      color: #3D2418;
+    }
+    .partner-label {
+      font-weight: 700;
+      color: #7A5440;
+      width: 16%;
+      white-space: nowrap;
+    }
+    .partner-summary {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #E8D9CA;
+      font-size: 11px;
+      color: #4A2E20;
     }
     .cat-section {
       margin-top: 20px;
@@ -696,6 +917,7 @@ ${htmlOpenTag}
     .center { text-align: center; white-space: nowrap; }
     .muted { color: #7E665A; }
     .price-strong { font-weight: 800; color: #1E0F07; font-size: 11.5px; }
+    .price-retail { font-weight: 800; color: #8D5037; font-size: 11.5px; }
     .save-green { color: #166534; font-weight: 700; }
     .dim-sub { font-size: 9.5px; color: #7A6256; }
     .special-flag {
@@ -779,12 +1001,46 @@ ${htmlOpenTag}
     </header>
 
     ${
-      isSpecial
-        ? `<div class="partner-box">
-            <strong>Prepared Exclusively For:</strong> ${escapeHtml(list.recipientName)}${list.recipientBranch ? ` (${escapeHtml(list.recipientBranch)})` : ''}
-            &nbsp;·&nbsp; <strong>Special Contract Items:</strong> ${escapeHtml(list.specialItemCount)}
-            ${list.specialSummary.discountPercent > 0 ? `&nbsp;·&nbsp; <strong>Account Discount:</strong> ${escapeHtml(list.specialSummary.discountPercent)}%` : ''}
-          </div>`
+      isSpecial && list.recipientDetails
+        ? (() => {
+            const d = list.recipientDetails;
+            const pairs: Array<[string, string]> = [];
+            if (d.registeredName) pairs.push(['Legal Name', d.registeredName]);
+            if (d.accountCode) pairs.push(['Account Code', d.accountCode]);
+            if (d.branch) pairs.push(['Branch', d.branch]);
+            if (d.contactPerson) pairs.push(['Contact Person', d.contactPerson]);
+            if (d.phone) pairs.push(['Phone', d.phone]);
+            if (d.email) pairs.push(['Email', d.email]);
+            if (d.registrationNumber) pairs.push(['Reg No', d.registrationNumber]);
+            if (d.paymentTerms) pairs.push(['Payment Terms', d.paymentTerms]);
+            if (d.address) pairs.push(['Delivery Address', d.address]);
+
+            const rowsHtml: string[] = [];
+            for (let i = 0; i < pairs.length; i += 2) {
+              const left = pairs[i];
+              const right = pairs[i + 1];
+              rowsHtml.push(`
+                <tr>
+                  <td class="partner-label">${escapeHtml(left[0])}:</td>
+                  <td style="width: 34%;">${escapeHtml(left[1])}</td>
+                  ${
+                    right
+                      ? `<td class="partner-label">${escapeHtml(right[0])}:</td><td style="width: 34%;">${escapeHtml(right[1])}</td>`
+                      : '<td class="partner-label"></td><td style="width: 34%;"></td>'
+                  }
+                </tr>`);
+            }
+
+            return `<div class="partner-box">
+              <div class="partner-title">Special Customer Details</div>
+              <div class="partner-name">${escapeHtml(d.businessName)}${d.branch ? ` <span style="font-family: -apple-system, sans-serif; font-size: 11px; font-weight: 600; color: #8D5037;">· ${escapeHtml(d.branch)}</span>` : ''}</div>
+              ${rowsHtml.length > 0 ? `<table class="partner-table"><tbody>${rowsHtml.join('')}</tbody></table>` : ''}
+              <div class="partner-summary">
+                <strong>Special Contract Items:</strong> ${escapeHtml(list.specialItemCount)}
+                ${list.specialSummary.discountPercent > 0 ? `&nbsp;·&nbsp; <strong>Account Discount:</strong> ${escapeHtml(list.specialSummary.discountPercent)}%` : ''}
+              </div>
+            </div>`;
+          })()
         : ''
     }
 

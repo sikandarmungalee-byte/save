@@ -2052,6 +2052,15 @@ export const ERP_MODULES: ERPModule[] = [
         targetConfig: { initialTab: 'retail' }
       },
       {
+        id: 'combined-price-list',
+        title: 'Wholesale & Retail (Combined)',
+        subtitle: 'One side-by-side Admin-only price sheet showing both wholesale and normal retail prices',
+        icon: Layers,
+        actionType: 'tab',
+        badge: () => 'Admin Only',
+        targetConfig: { initialTab: 'combined' }
+      },
+      {
         id: 'special-rates-list',
         title: 'Special Rates Price List',
         subtitle: 'Generate a personalized contract price list showing custom merchant rates & savings',

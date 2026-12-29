@@ -123,6 +123,7 @@ export interface CompanySettings {
   priceListNotes?: {
     standard?: string[];
     retail?: string[];
+    combined?: string[];
     special?: string[];
   };
 }
