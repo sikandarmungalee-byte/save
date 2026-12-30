@@ -1,4 +1,5 @@
-import express, { type Request, type Response } from 'express';
+import crypto from 'crypto';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import { getDatabase, saveDatabase } from './db.js';
 import type {
   User,
@@ -45,8 +46,15 @@ import {
   generateBackupCodes,
   verifyBackupCode,
 } from './totp.js';
+import {
+  hashPassword,
+  verifyPassword,
+  generateTempPassword,
+  timingSafeEqualString,
+} from './password.js';
 
 const app = express();
+app.disable('x-powered-by');
 
 function sanitizeUserForApi(user: User) {
   const { password: _pw, totpSecret: _secret, totpBackupCodeHashes: _hashes, ...safe } = user;
@@ -57,13 +65,239 @@ function sanitizeUserForApi(user: User) {
   };
 }
 
-// Enable CORS for custom domains like rotibros.co.za and external clients
-app.use((req: Request, res: Response, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+// Strip prototype-pollution keys before merging untrusted JSON payloads into records
+function stripDangerousKeys<T>(input: T): T {
+  if (!input || typeof input !== 'object') return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => stripDangerousKeys(item)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    clean[key] = stripDangerousKeys(value);
+  }
+  return clean as T;
+}
+
+// Signed HMAC-SHA256 session tokens (secret from env or ephemeral CSPRNG fallback)
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+const TOKEN_PREFIX = 'sav_tok';
+
+interface SessionPayload {
+  uid: string;
+  role: User['role'];
+  email: string;
+  customerId?: string;
+  iat: number;
+  exp: number;
+}
+
+interface AuthenticatedRequest extends Request {
+  session?: SessionPayload;
+}
+
+function issueSessionToken(user: User): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Shorter lifetime for admins (2 hours) vs merchants (7 days)
+  const ttlSec = user.role === 'merchant' ? 7 * 24 * 60 * 60 : 2 * 60 * 60;
+  const payload: SessionPayload = {
+    uid: user.id,
+    role: user.role,
+    email: user.email,
+    customerId: user.customerId || undefined,
+    iat: nowSec,
+    exp: nowSec + ttlSec,
+  };
+  const bodyB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(bodyB64)
+    .digest('base64url');
+  return `${TOKEN_PREFIX}.${bodyB64}.${sigB64}`;
+}
+
+function verifySessionToken(token: string | undefined | null): SessionPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== TOKEN_PREFIX) return null;
+  const [, bodyB64, sigB64] = parts;
+  if (!bodyB64 || !sigB64) return null;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(bodyB64)
+      .digest('base64url');
+    if (!timingSafeEqualString(sigB64, expectedSig)) return null;
+    const payload = JSON.parse(Buffer.from(bodyB64, 'base64url').toString('utf8')) as SessionPayload;
+    if (!payload?.uid || !payload?.role || !payload?.exp) return null;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+function getOptionalSession(req: Request): SessionPayload | null {
+  return verifySessionToken(extractBearerToken(req));
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const session = getOptionalSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in again.' });
+  }
+  req.session = session;
+  next();
+}
+
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const session = getOptionalSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in again.' });
+  }
+  if (session.role === 'merchant') {
+    return res.status(403).json({ error: 'Administrator access required.' });
+  }
+  req.session = session;
+  next();
+}
+
+// Lightweight in-memory sliding-window rate limiter (zero extra dependencies)
+const rateLimitBuckets = new Map<string, number[]>();
+const MAX_RATE_BUCKETS = 5000;
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim().slice(0, 64);
+  }
+  return (req.socket?.remoteAddress || req.ip || 'unknown').slice(0, 64);
+}
+
+function createRateLimiter(bucketName: string, maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const key = `${bucketName}:${getClientIp(req)}`;
+    if (rateLimitBuckets.size > MAX_RATE_BUCKETS) {
+      for (const [k, timestamps] of rateLimitBuckets.entries()) {
+        const alive = timestamps.filter((t) => now - t < windowMs);
+        if (alive.length === 0) rateLimitBuckets.delete(k);
+        else rateLimitBuckets.set(k, alive);
+      }
+      if (rateLimitBuckets.size > MAX_RATE_BUCKETS) {
+        const oldestKey = rateLimitBuckets.keys().next().value;
+        if (oldestKey) rateLimitBuckets.delete(oldestKey);
+      }
+    }
+    const recent = (rateLimitBuckets.get(key) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({ error: 'Too many requests. Please try again shortly.' });
+    }
+    recent.push(now);
+    rateLimitBuckets.set(key, recent);
+    next();
+  };
+}
+
+const loginRateLimit = createRateLimiter('auth_login', 15, 15 * 60 * 1000);
+const initAdminRateLimit = createRateLimiter('auth_init_admin', 5, 60 * 60 * 1000);
+const totpSetupRateLimit = createRateLimiter('auth_totp_setup', 15, 15 * 60 * 1000);
+const totpVerifyRateLimit = createRateLimiter('auth_totp_verify', 20, 15 * 60 * 1000);
+const totpBackupRateLimit = createRateLimiter('auth_totp_backup', 10, 15 * 60 * 1000);
+const pinVerifyRateLimit = createRateLimiter('company_verify_pin', 10, 15 * 60 * 1000);
+const dbRestoreRateLimit = createRateLimiter('db_restore', 5, 15 * 60 * 1000);
+const dbPurgeRateLimit = createRateLimiter('db_purge', 3, 60 * 60 * 1000);
+const pushDispatchRateLimit = createRateLimiter('push_dispatch', 60, 5 * 60 * 1000);
+const pushTestRateLimit = createRateLimiter('push_test', 10, 5 * 60 * 1000);
+
+const isProductionRuntime = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+
+// Security headers (Report-Only CSP first so legitimate resources are never blocked)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(self), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)'
+  );
+  if (isProductionRuntime) {
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  const frameAncestors = isProductionRuntime ? "; frame-ancestors 'self'" : '';
+  res.setHeader(
+    'Content-Security-Policy-Report-Only',
+    "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'" +
+      frameAncestors +
+      "; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.tailwindcss.com" +
+      "; script-src-attr 'unsafe-inline'" +
+      "; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" +
+      "; font-src 'self' data: https://fonts.gstatic.com" +
+      "; img-src 'self' data: blob: https:" +
+      "; connect-src 'self' https://*.googleapis.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcm.googleapis.com https://fcmregistrations.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://www.gstatic.com https://savoure.co.za https://*.savoure.co.za https://rotibros.co.za https://*.rotibros.co.za" +
+      "; worker-src 'self' blob:; manifest-src 'self'"
+  );
+  next();
+});
+
+// Explicit CORS allowlist for Savouré, Roti Bros, Vercel, and preview domains (no wildcard *)
+function isAllowedCorsOrigin(origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.toLowerCase();
+    const protocol = parsed.protocol.toLowerCase();
+    if (process.env.APP_URL) {
+      try {
+        if (new URL(process.env.APP_URL).origin === parsed.origin) return true;
+      } catch {}
+    }
+    if (protocol === 'https:') {
+      if (
+        hostname === 'savoure.co.za' ||
+        hostname.endsWith('.savoure.co.za') ||
+        hostname === 'rotibros.co.za' ||
+        hostname.endsWith('.rotibros.co.za') ||
+        hostname.endsWith('.vercel.app') ||
+        hostname.endsWith('.run.app')
+      ) {
+        return true;
+      }
+    }
+    if (
+      !isProductionRuntime &&
+      (protocol === 'http:' || protocol === 'https:') &&
+      (hostname === 'localhost' || hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && isAllowedCorsOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
@@ -78,8 +312,20 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+// Route-aware body limits: 64kb for auth/PIN, 50mb strictly for backup restore/sync, 2mb default
+const authJsonParser = express.json({ limit: '64kb' });
+const standardJsonParser = express.json({ limit: '2mb' });
+const largeJsonParser = express.json({ limit: '50mb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/api/sync' || req.path === '/api/database/restore') {
+    return largeJsonParser(req, res, next);
+  }
+  if (req.path.startsWith('/api/auth/') || req.path === '/api/company/verify-pin') {
+    return authJsonParser(req, res, next);
+  }
+  return standardJsonParser(req, res, next);
+});
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Helper to generate sequential IDs e.g. INV-2026-0004
 function generateSequentialCode(prefix: string, count: number): string {
@@ -91,24 +337,27 @@ function generateSequentialCode(prefix: string, count: number): string {
 // ----------------------------------------------------
 // Authentication & User Management Routes
 // ----------------------------------------------------
-app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
+app.post('/api/auth/register-initial-admin', initAdminRateLimit, (req: Request, res: Response) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Name, email, and password are required.' });
   }
 
   const db = getDatabase();
-  // Check if a super admin already exists with this email
-  const existing = db.users.find((u) => u.email.toLowerCase() === email.toLowerCase().trim());
+  // Lock initial-admin bootstrap once any super_admin exists
+  if (db.users.some((u) => u.role === 'super_admin')) {
+    return res.status(403).json({ error: 'Initial administrator has already been configured.' });
+  }
+  const existing = db.users.find((u) => u.email.toLowerCase() === String(email).toLowerCase().trim());
   if (existing) {
     return res.status(400).json({ error: 'An account with this email already exists.' });
   }
 
   const superAdmin: User = {
     id: 'usr_' + Date.now(),
-    name: name.trim(),
-    email: email.trim().toLowerCase(),
-    password: password,
+    name: String(name).trim(),
+    email: String(email).trim().toLowerCase(),
+    password: hashPassword(String(password)),
     role: 'super_admin',
     permissions: {
       manageUsers: true,
@@ -131,11 +380,14 @@ app.post('/api/auth/register-initial-admin', (req: Request, res: Response) => {
   db.users.push(superAdmin);
   saveDatabase(db);
 
-  const { password: _, ...safeUser } = superAdmin;
-  return res.status(201).json({ success: true, user: safeUser, token: 'token_' + superAdmin.id });
+  return res.status(201).json({
+    success: true,
+    user: sanitizeUserForApi(superAdmin),
+    token: issueSessionToken(superAdmin),
+  });
 });
 
-app.post('/api/auth/totp/setup', (req: Request, res: Response) => {
+app.post('/api/auth/totp/setup', totpSetupRateLimit, (req: Request, res: Response) => {
   const accountName = String(req.body?.accountName || 'admin@savoure.co.za').trim().slice(0, 120);
   const issuer = String(req.body?.issuer || 'Savoure Admin ERP').trim().slice(0, 80);
 
@@ -153,7 +405,7 @@ app.post('/api/auth/totp/setup', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/totp/verify', (req: Request, res: Response) => {
+app.post('/api/auth/totp/verify', totpVerifyRateLimit, (req: Request, res: Response) => {
   const secret = String(req.body?.secret || '').trim();
   const code = String(req.body?.code || '').trim();
   if (!secret || !code) {
@@ -163,7 +415,7 @@ app.post('/api/auth/totp/verify', (req: Request, res: Response) => {
   return res.json({ valid });
 });
 
-app.post('/api/auth/totp/verify-backup', (req: Request, res: Response) => {
+app.post('/api/auth/totp/verify-backup', totpBackupRateLimit, (req: Request, res: Response) => {
   const code = String(req.body?.code || '').trim();
   const hashes = Array.isArray(req.body?.hashes)
     ? req.body.hashes.filter((h: unknown): h is string => typeof h === 'string')
@@ -175,53 +427,19 @@ app.post('/api/auth/totp/verify-backup', (req: Request, res: Response) => {
   return res.json({ valid: matchedIndex >= 0, matchedIndex });
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', loginRateLimit, (req: Request, res: Response) => {
   const { email, password, portal, totpCode, backupCode } = req.body;
   const db = getDatabase();
   const cleanEmail = (email || '').toLowerCase().trim();
   const cleanPassword = (password || '').trim();
   const requestedPortal = portal === 'admin' || portal === 'merchant' ? portal : undefined;
 
-  let user = db.users.find(
+  const user = db.users.find(
     (u) =>
       u.email.toLowerCase() === cleanEmail ||
       (u.username && u.username.toLowerCase() === cleanEmail) ||
       (cleanEmail === 'admin' && u.email.toLowerCase() === 'admin@savoure.co.za')
   );
-
-  // If user is admin@savoure.co.za or admin, ensure the master super admin account is present
-  if (!user && (cleanEmail === 'admin@savoure.co.za' || cleanEmail === 'admin')) {
-    const masterAdmin: User = {
-      id: 'usr_master_savoure',
-      name: 'Master Admin',
-      email: 'admin@savoure.co.za',
-      username: 'admin',
-      password: 'Shazia',
-      role: 'super_admin',
-      permissions: {
-        manageUsers: true,
-        invoices: true,
-        deliveryNotes: true,
-        quotations: true,
-        payments: true,
-        customers: true,
-        catalog: true,
-        stock: true,
-        payroll: true,
-        accounting: true,
-        reports: true,
-        crmLeads: true,
-        databaseExplorer: true,
-        companySettings: true,
-      },
-      status: 'active',
-      createdAt: new Date().toISOString(),
-      lastLogin: new Date().toISOString(),
-    };
-    db.users.unshift(masterAdmin);
-    saveDatabase(db);
-    user = masterAdmin;
-  }
 
   if (!db.loginLogs) {
     db.loginLogs = [];
@@ -260,21 +478,26 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     return res.status(403).json({ error: 'This user account has been disabled by an administrator.' });
   }
 
-  // Validate password
-  if (user.password && cleanPassword !== user.password) {
-    db.loginLogs.unshift({
-      id: 'log_' + Date.now(),
-      userId: user.id,
-      userName: user.name,
-      userEmail: user.email,
-      action: 'LOGIN',
-      status: 'FAILED',
-      timestamp: new Date().toISOString(),
-      device: req.headers['user-agent'] || 'Web Browser',
-      details: 'Failed login: Incorrect password provided',
-    });
-    saveDatabase(db);
-    return res.status(401).json({ error: 'Incorrect password. Please verify your password and try again.' });
+  // Validate password (supports scrypt$, pbkdf2$, and seamless upgrade of legacy plaintext)
+  let needsPasswordUpgrade = false;
+  if (user.password) {
+    const check = verifyPassword(user.password, cleanPassword);
+    if (!check.valid) {
+      db.loginLogs.unshift({
+        id: 'log_' + Date.now(),
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        action: 'LOGIN',
+        status: 'FAILED',
+        timestamp: new Date().toISOString(),
+        device: req.headers['user-agent'] || 'Web Browser',
+        details: 'Failed login: Incorrect password provided',
+      });
+      saveDatabase(db);
+      return res.status(401).json({ error: 'Incorrect password. Please verify your password and try again.' });
+    }
+    needsPasswordUpgrade = check.needsUpgrade;
   }
 
   // Strictly prevent Merchant accounts from signing into the Admin ERP
@@ -343,6 +566,11 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     }
   }
 
+  // Automatically upgrade legacy plaintext/client-hashed passwords to salted scrypt$ on successful login
+  if (needsPasswordUpgrade && cleanPassword) {
+    user.password = hashPassword(cleanPassword);
+  }
+
   // Update last login
   user.lastLogin = new Date().toISOString();
   db.loginLogs.unshift({
@@ -366,16 +594,16 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
           merchantAccessLevel: safeUser.merchantAccessLevel === 'staff' ? 'staff' : 'ceo',
         }
       : safeUser;
-  return res.json({ success: true, user: normalizedSafeUser, token: 'token_' + user.id });
+  return res.json({ success: true, user: normalizedSafeUser, token: issueSessionToken(user) });
 });
 
-app.get('/api/users', (_req: Request, res: Response) => {
+app.get('/api/users', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   const safeUsers = db.users.map((u) => sanitizeUserForApi(u));
   res.json(safeUsers);
 });
 
-app.post('/api/users', (req: Request, res: Response) => {
+app.post('/api/users', requireAdmin, (req: Request, res: Response) => {
   const {
     name,
     email,
@@ -462,12 +690,14 @@ app.post('/api/users', (req: Request, res: Response) => {
     companySettings: false,
   };
 
+  const providedPassword = typeof password === 'string' ? password.trim() : '';
+  const generatedTempPassword = providedPassword ? undefined : generateTempPassword();
   const newUser: User = {
     id: 'usr_' + Date.now(),
     name,
     email: email.trim().toLowerCase(),
     username: username ? username.trim().toLowerCase() : undefined,
-    password: password || 'password123',
+    password: hashPassword(providedPassword || generatedTempPassword!),
     role: role || 'sales',
     merchantAccessLevel: validatedMerchantLevel,
     linkedCeoUserId: role === 'merchant' && validatedMerchantLevel === 'staff' && typeof linkedCeoUserId === 'string' && linkedCeoUserId.trim()
@@ -492,10 +722,12 @@ app.post('/api/users', (req: Request, res: Response) => {
   saveDatabase(db);
 
   const safeUser = sanitizeUserForApi(newUser);
-  res.status(201).json(safeUser);
+  res.status(201).json(
+    generatedTempPassword ? { ...safeUser, temporaryPassword: generatedTempPassword } : safeUser
+  );
 });
 
-app.put('/api/users/:id', (req: Request, res: Response) => {
+app.put('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.users.findIndex((u) => u.id === id);
@@ -542,7 +774,7 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
     name: name !== undefined ? name : current.name,
     email: email !== undefined ? email.trim().toLowerCase() : current.email,
     username: username !== undefined ? (username ? username.trim().toLowerCase() : undefined) : current.username,
-    password: password ? password : current.password,
+    password: password ? hashPassword(String(password)) : current.password,
     role: effectiveRole,
     merchantAccessLevel: effectiveMerchantAccessLevel,
     linkedCeoUserId:
@@ -570,7 +802,7 @@ app.put('/api/users/:id', (req: Request, res: Response) => {
   res.json(safeUser);
 });
 
-app.delete('/api/users/:id', (req: Request, res: Response) => {
+app.delete('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const user = db.users.find((u) => u.id === id);
@@ -590,22 +822,34 @@ app.delete('/api/users/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Company Settings & Banking Routes
 // ----------------------------------------------------
-app.get('/api/company', (_req: Request, res: Response) => {
+app.get('/api/company', (req: Request, res: Response) => {
   const db = getDatabase();
-  res.json(db.company);
+  const session = getOptionalSession(req);
+  if (session && session.role !== 'merchant') {
+    return res.json(db.company);
+  }
+  const { pinCode: _pin, ...publicCompany } = db.company;
+  return res.json(publicCompany);
 });
 
-app.put('/api/company', (req: Request, res: Response) => {
+app.put('/api/company', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
-  db.company = { ...db.company, ...req.body };
+  db.company = { ...db.company, ...stripDangerousKeys(req.body) };
   saveDatabase(db);
   res.json(db.company);
 });
 
-app.post('/api/company/verify-pin', (req: Request, res: Response) => {
-  const { pin } = req.body;
+app.post('/api/company/verify-pin', requireAdmin, pinVerifyRateLimit, (req: Request, res: Response) => {
+  const rawPin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : String(req.body?.pin ?? '').trim();
   const db = getDatabase();
-  if (db.company.pinCode === pin || pin === '1234') {
+  const configuredPin = typeof db.company.pinCode === 'string' ? db.company.pinCode.trim() : '';
+  if (!configuredPin) {
+    return res.status(400).json({
+      verified: false,
+      error: 'No security PIN is configured yet. Please set one in Company Settings.',
+    });
+  }
+  if (timingSafeEqualString(configuredPin, rawPin)) {
     return res.json({ verified: true });
   }
   return res.status(401).json({ verified: false, error: 'Incorrect security PIN.' });
@@ -619,11 +863,12 @@ app.get('/api/merchant-settings', (_req: Request, res: Response) => {
   res.json(normalizeMerchantSettings(db.merchantSettings));
 });
 
-app.put('/api/merchant-settings', (req: Request, res: Response) => {
+app.put('/api/merchant-settings', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
+  const safeBody = stripDangerousKeys(req.body);
   db.merchantSettings = {
     ...normalizeMerchantSettings(db.merchantSettings),
-    ...normalizeMerchantSettings({ ...db.merchantSettings, ...req.body }),
+    ...normalizeMerchantSettings({ ...db.merchantSettings, ...safeBody }),
     updatedAt: new Date().toISOString(),
   };
   saveDatabase(db);
@@ -633,12 +878,16 @@ app.put('/api/merchant-settings', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Customer & Multi-Branch Directory
 // ----------------------------------------------------
-app.get('/api/customers', (_req: Request, res: Response) => {
+app.get('/api/customers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    return res.json(cid ? db.customers.filter((c) => c.id === cid) : []);
+  }
   res.json(db.customers);
 });
 
-app.post('/api/customers', (req: Request, res: Response) => {
+app.post('/api/customers', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const newCust: Customer = {
     id: 'cust_' + Date.now(),
@@ -663,18 +912,18 @@ app.post('/api/customers', (req: Request, res: Response) => {
   res.status(201).json(newCust);
 });
 
-app.put('/api/customers/:id', (req: Request, res: Response) => {
+app.put('/api/customers/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.customers.findIndex((c) => c.id === id);
   if (index === -1) return res.status(404).json({ error: 'Customer not found.' });
 
-  db.customers[index] = { ...db.customers[index], ...req.body };
+  db.customers[index] = { ...db.customers[index], ...stripDangerousKeys(req.body) };
   saveDatabase(db);
   res.json(db.customers[index]);
 });
 
-app.delete('/api/customers/:id', (req: Request, res: Response) => {
+app.delete('/api/customers/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.customers = db.customers.filter((c) => c.id !== id);
@@ -695,7 +944,7 @@ app.get('/api/categories', (_req: Request, res: Response) => {
   res.json(db.categories || []);
 });
 
-app.post('/api/categories', (req: Request, res: Response) => {
+app.post('/api/categories', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -710,7 +959,7 @@ app.post('/api/categories', (req: Request, res: Response) => {
   res.status(201).json(db.categories);
 });
 
-app.delete('/api/categories', (req: Request, res: Response) => {
+app.delete('/api/categories', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -721,7 +970,7 @@ app.delete('/api/categories', (req: Request, res: Response) => {
   res.json(db.categories);
 });
 
-app.post('/api/products', (req: Request, res: Response) => {
+app.post('/api/products', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const category = (req.body.category || '').trim() || (db.categories && db.categories[0]) || 'General';
 
@@ -749,7 +998,7 @@ app.post('/api/products', (req: Request, res: Response) => {
   res.status(201).json(newProduct);
 });
 
-app.put('/api/products/:id', (req: Request, res: Response) => {
+app.put('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.products.findIndex((p) => p.id === id);
@@ -760,12 +1009,12 @@ app.put('/api/products/:id', (req: Request, res: Response) => {
     db.categories.push(category);
   }
 
-  db.products[index] = { ...db.products[index], ...req.body, category };
+  db.products[index] = { ...db.products[index], ...stripDangerousKeys(req.body), category };
   saveDatabase(db);
   res.json(db.products[index]);
 });
 
-app.delete('/api/products/:id', (req: Request, res: Response) => {
+app.delete('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.products = db.products.filter((p) => p.id !== id);
@@ -776,12 +1025,16 @@ app.delete('/api/products/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Tax Invoices & Credit Control Routes
 // ----------------------------------------------------
-app.get('/api/invoices', (_req: Request, res: Response) => {
+app.get('/api/invoices', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    return res.json(cid ? db.invoices.filter((inv) => inv.customerId === cid) : []);
+  }
   res.json(db.invoices);
 });
 
-app.post('/api/invoices', (req: Request, res: Response) => {
+app.post('/api/invoices', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const invoiceNumber = req.body.invoiceNumber || generateSequentialCode('INV', db.invoices.length);
 
@@ -871,7 +1124,7 @@ app.post('/api/invoices', (req: Request, res: Response) => {
   res.status(201).json(newInvoice);
 });
 
-app.put('/api/invoices/:id', (req: Request, res: Response) => {
+app.put('/api/invoices/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.invoices.findIndex((i) => i.id === id);
@@ -908,7 +1161,7 @@ app.put('/api/invoices/:id', (req: Request, res: Response) => {
 
   db.invoices[index] = {
     ...current,
-    ...req.body,
+    ...stripDangerousKeys(req.body),
     items,
     subtotal: Math.round(subtotal * 100) / 100,
     vatTotal: Math.round(vatTotal * 100) / 100,
@@ -923,7 +1176,7 @@ app.put('/api/invoices/:id', (req: Request, res: Response) => {
   res.json(db.invoices[index]);
 });
 
-app.post('/api/invoices/:id/clone', (req: Request, res: Response) => {
+app.post('/api/invoices/:id/clone', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const original = db.invoices.find((i) => i.id === id);
@@ -950,7 +1203,7 @@ app.post('/api/invoices/:id/clone', (req: Request, res: Response) => {
   res.status(201).json(cloned);
 });
 
-app.post('/api/invoices/:id/generate-delivery-note', (req: Request, res: Response) => {
+app.post('/api/invoices/:id/generate-delivery-note', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const invoice = db.invoices.find((i) => i.id === id);
@@ -992,7 +1245,7 @@ app.post('/api/invoices/:id/generate-delivery-note', (req: Request, res: Respons
   res.status(201).json({ deliveryNote: newDn, invoice });
 });
 
-app.delete('/api/invoices/:id', (req: Request, res: Response) => {
+app.delete('/api/invoices/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.invoices = db.invoices.filter((i) => i.id !== id);
@@ -1003,12 +1256,16 @@ app.delete('/api/invoices/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Delivery Notes & POD Routes
 // ----------------------------------------------------
-app.get('/api/delivery-notes', (_req: Request, res: Response) => {
+app.get('/api/delivery-notes', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    return res.json(cid ? db.deliveryNotes.filter((d) => d.customerId === cid) : []);
+  }
   res.json(db.deliveryNotes);
 });
 
-app.post('/api/delivery-notes', (req: Request, res: Response) => {
+app.post('/api/delivery-notes', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const dnNumber = req.body.deliveryNoteNumber || generateSequentialCode('DN', db.deliveryNotes.length);
 
@@ -1043,18 +1300,18 @@ app.post('/api/delivery-notes', (req: Request, res: Response) => {
   res.status(201).json(newDn);
 });
 
-app.put('/api/delivery-notes/:id', (req: Request, res: Response) => {
+app.put('/api/delivery-notes/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.deliveryNotes.findIndex((d) => d.id === id);
   if (index === -1) return res.status(404).json({ error: 'Delivery note not found.' });
 
-  db.deliveryNotes[index] = { ...db.deliveryNotes[index], ...req.body };
+  db.deliveryNotes[index] = { ...db.deliveryNotes[index], ...stripDangerousKeys(req.body) };
   saveDatabase(db);
   res.json(db.deliveryNotes[index]);
 });
 
-app.post('/api/delivery-notes/:id/pod', (req: Request, res: Response) => {
+app.post('/api/delivery-notes/:id/pod', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const { podSignature, podReceivedBy, podReceivedAt, notes } = req.body;
   const db = getDatabase();
@@ -1072,7 +1329,7 @@ app.post('/api/delivery-notes/:id/pod', (req: Request, res: Response) => {
   res.json(dn);
 });
 
-app.delete('/api/delivery-notes/:id', (req: Request, res: Response) => {
+app.delete('/api/delivery-notes/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.deliveryNotes = db.deliveryNotes.filter((d) => d.id !== id);
@@ -1083,12 +1340,16 @@ app.delete('/api/delivery-notes/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Quotations Routes & 1-Click Conversion
 // ----------------------------------------------------
-app.get('/api/quotations', (_req: Request, res: Response) => {
+app.get('/api/quotations', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    return res.json(cid ? db.quotations.filter((q) => q.customerId === cid) : []);
+  }
   res.json(db.quotations);
 });
 
-app.post('/api/quotations', (req: Request, res: Response) => {
+app.post('/api/quotations', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const quoteNumber = req.body.quoteNumber || generateSequentialCode('QTE', db.quotations.length);
 
@@ -1127,7 +1388,7 @@ app.post('/api/quotations', (req: Request, res: Response) => {
   res.status(201).json(newQuote);
 });
 
-app.put('/api/quotations/:id', (req: Request, res: Response) => {
+app.put('/api/quotations/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.quotations.findIndex((q) => q.id === id);
@@ -1154,7 +1415,7 @@ app.put('/api/quotations/:id', (req: Request, res: Response) => {
 
   db.quotations[index] = {
     ...current,
-    ...req.body,
+    ...stripDangerousKeys(req.body),
     items,
     subtotal: Math.round(subtotal * 100) / 100,
     vatTotal: Math.round(vatTotal * 100) / 100,
@@ -1167,7 +1428,7 @@ app.put('/api/quotations/:id', (req: Request, res: Response) => {
 });
 
 // 1-Click Conversion to Active Tax Invoice & Delivery Note
-app.post('/api/quotations/:id/convert', (req: Request, res: Response) => {
+app.post('/api/quotations/:id/convert', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const quote = db.quotations.find((q) => q.id === id);
@@ -1253,7 +1514,7 @@ app.post('/api/quotations/:id/convert', (req: Request, res: Response) => {
   });
 });
 
-app.delete('/api/quotations/:id', (req: Request, res: Response) => {
+app.delete('/api/quotations/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.quotations = db.quotations.filter((q) => q.id !== id);
@@ -1264,12 +1525,16 @@ app.delete('/api/quotations/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Payments & Accounts Receivable Ledger
 // ----------------------------------------------------
-app.get('/api/payments', (_req: Request, res: Response) => {
+app.get('/api/payments', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    return res.json(cid ? db.payments.filter((p) => p.customerId === cid) : []);
+  }
   res.json(db.payments);
 });
 
-app.post('/api/payments', (req: Request, res: Response) => {
+app.post('/api/payments', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const paymentNumber = req.body.paymentNumber || generateSequentialCode('PAY', db.payments.length);
 
@@ -1309,7 +1574,7 @@ app.post('/api/payments', (req: Request, res: Response) => {
   res.status(201).json({ payment: newPayment, updatedInvoice: invoice });
 });
 
-app.delete('/api/payments/:id', (req: Request, res: Response) => {
+app.delete('/api/payments/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const payment = db.payments.find((p) => p.id === id);
@@ -1339,12 +1604,12 @@ app.delete('/api/payments/:id', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // CRM Sales Leads & Communications Hub
 // ----------------------------------------------------
-app.get('/api/leads', (_req: Request, res: Response) => {
+app.get('/api/leads', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.leads);
 });
 
-app.post('/api/leads', (req: Request, res: Response) => {
+app.post('/api/leads', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const newLead: Lead = {
     id: 'lead_' + Date.now(),
@@ -1366,18 +1631,18 @@ app.post('/api/leads', (req: Request, res: Response) => {
   res.status(201).json(newLead);
 });
 
-app.put('/api/leads/:id', (req: Request, res: Response) => {
+app.put('/api/leads/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   const index = db.leads.findIndex((l) => l.id === id);
   if (index === -1) return res.status(404).json({ error: 'Lead not found.' });
 
-  db.leads[index] = { ...db.leads[index], ...req.body, updatedAt: new Date().toISOString() };
+  db.leads[index] = { ...db.leads[index], ...stripDangerousKeys(req.body), updatedAt: new Date().toISOString() };
   saveDatabase(db);
   res.json(db.leads[index]);
 });
 
-app.delete('/api/leads/:id', (req: Request, res: Response) => {
+app.delete('/api/leads/:id', requireAdmin, (req: Request, res: Response) => {
   const { id } = req.params;
   const db = getDatabase();
   db.leads = db.leads.filter((l) => l.id !== id);
@@ -1385,12 +1650,12 @@ app.delete('/api/leads/:id', (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-app.get('/api/communications', (_req: Request, res: Response) => {
+app.get('/api/communications', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json(db.communications);
 });
 
-app.post('/api/communications', (req: Request, res: Response) => {
+app.post('/api/communications', requireAdmin, (req: Request, res: Response) => {
   const db = getDatabase();
   const newComm: CommunicationLog = {
     id: 'comm_' + Date.now(),
@@ -1413,16 +1678,16 @@ app.post('/api/communications', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Database Explorer, Backup & Portability Routes
 // ----------------------------------------------------
-app.get('/api/database/backup', (_req: Request, res: Response) => {
+app.get('/api/database/backup', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', `attachment; filename=ApexERP_Backup_${new Date().toISOString().split('T')[0]}.json`);
   res.send(JSON.stringify(db, null, 2));
 });
 
-app.post('/api/database/restore', (req: Request, res: Response) => {
+app.post('/api/database/restore', requireAdmin, dbRestoreRateLimit, (req: Request, res: Response) => {
   try {
-    const importedDb = req.body as ERPDatabase;
+    const importedDb = stripDangerousKeys(req.body) as ERPDatabase;
     if (!importedDb || !importedDb.company || !Array.isArray(importedDb.users)) {
       return res.status(400).json({ error: 'Invalid ERP backup file structure.' });
     }
@@ -1433,7 +1698,7 @@ app.post('/api/database/restore', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/database/purge', (_req: Request, res: Response) => {
+app.post('/api/database/purge', requireAdmin, dbPurgeRateLimit, (_req: Request, res: Response) => {
   const db = getDatabase();
   // Clean wipe all fake and dummy data completely
   db.users = (db.users || []).filter((u) => u.role === 'super_admin' || u.email.toLowerCase() === 'admin@savoure.co.za');
@@ -1466,7 +1731,7 @@ app.post('/api/database/purge', (_req: Request, res: Response) => {
   res.json({ success: true, message: 'All fake and transactional records purged successfully.' });
 });
 
-app.get('/api/database/collections', (_req: Request, res: Response) => {
+app.get('/api/database/collections', requireAdmin, (_req: Request, res: Response) => {
   const db = getDatabase();
   res.json({
     counts: {
@@ -1483,7 +1748,7 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
       communications: db.communications.length,
     },
     raw: {
-      users: db.users.map(({ password: _, ...u }) => u),
+      users: db.users.map(sanitizeUserForApi),
       company: db.company,
       customers: db.customers,
       products: db.products,
@@ -1499,26 +1764,84 @@ app.get('/api/database/collections', (_req: Request, res: Response) => {
   });
 });
 
-// Full state sync for multi-device instant sync
-app.get('/api/sync', (_req: Request, res: Response) => {
+// Full state sync for multi-device instant sync (requires authenticated session; secrets always stripped)
+app.get('/api/sync', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = getDatabase();
-  res.json(db);
+  const safeUsers = (db.users || []).map(sanitizeUserForApi);
+  if (req.session?.role === 'merchant') {
+    const cid = req.session.customerId;
+    const { pinCode: _pin, ...publicCompany } = db.company;
+    return res.json({
+      company: publicCompany,
+      merchantSettings: db.merchantSettings,
+      products: db.products,
+      categories: db.categories,
+      customers: cid ? db.customers.filter((c) => c.id === cid) : [],
+      invoices: cid ? db.invoices.filter((i) => i.customerId === cid) : [],
+      deliveryNotes: cid ? db.deliveryNotes.filter((d) => d.customerId === cid) : [],
+      quotations: cid ? db.quotations.filter((q) => q.customerId === cid) : [],
+      payments: cid ? db.payments.filter((p) => p.customerId === cid) : [],
+      creditNotes: cid ? (db.creditNotes || []).filter((cn: any) => cn.customerId === cid) : [],
+      merchantOrders: cid ? (db.merchantOrders || []).filter((o: any) => o.customerId === cid) : [],
+      users: safeUsers.filter((u) => u.id === req.session?.uid),
+      lastUpdated: db.lastUpdated,
+    });
+  }
+  return res.json({ ...db, users: safeUsers });
 });
 
-app.post('/api/sync', (req: Request, res: Response) => {
+app.post('/api/sync', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
-    const payload = req.body;
+    const payload = stripDangerousKeys(req.body);
     if (payload && typeof payload === 'object') {
       const current = getDatabase() as any;
 
+      // Merchants may never overwrite users, company, settings, staff, payroll, journals, or login logs
+      const sanitizedPayload: Record<string, any> = { ...payload };
+      if (req.session?.role === 'merchant') {
+        delete sanitizedPayload.users;
+        delete sanitizedPayload.company;
+        delete sanitizedPayload.merchantSettings;
+        delete sanitizedPayload.loginLogs;
+        delete sanitizedPayload.staff;
+        delete sanitizedPayload.payrollPayouts;
+        delete sanitizedPayload.journalEntries;
+        delete sanitizedPayload.attendanceRecords;
+      }
+
+      // Preserve stored password hashes/secrets when clients sync sanitized user objects
+      if (Array.isArray(sanitizedPayload.users) && Array.isArray(current.users)) {
+        const existingById = new Map<string, User>(current.users.map((u: User) => [u.id, u]));
+        sanitizedPayload.users = sanitizedPayload.users.map((incoming: User) => {
+          const prev = existingById.get(incoming?.id);
+          if (!prev) {
+            return incoming?.password ? { ...incoming, password: hashPassword(incoming.password) } : incoming;
+          }
+          return {
+            ...prev,
+            ...incoming,
+            password: incoming.password
+              ? incoming.password.startsWith('scrypt$') || incoming.password.startsWith('pbkdf2$')
+                ? incoming.password
+                : hashPassword(incoming.password)
+              : prev.password,
+            totpSecret: incoming.totpSecret !== undefined ? incoming.totpSecret : prev.totpSecret,
+            totpBackupCodeHashes:
+              incoming.totpBackupCodeHashes !== undefined
+                ? incoming.totpBackupCodeHashes
+                : prev.totpBackupCodeHashes,
+          };
+        });
+      }
+
       // Merge attendanceRecords by ID (keeping latest updatedAt) so worker QR punches are never lost
       let mergedAttendance = current.attendanceRecords || [];
-      if (Array.isArray(payload.attendanceRecords)) {
+      if (Array.isArray(sanitizedPayload.attendanceRecords)) {
         const byId = new Map<string, AttendanceRecord>();
         for (const rec of current.attendanceRecords || []) {
           if (rec?.id) byId.set(rec.id, rec);
         }
-        for (const rec of payload.attendanceRecords as AttendanceRecord[]) {
+        for (const rec of sanitizedPayload.attendanceRecords as AttendanceRecord[]) {
           if (!rec?.id) continue;
           const existing = byId.get(rec.id);
           if (!existing || new Date(rec.updatedAt || rec.createdAt || 0).getTime() >= new Date(existing.updatedAt || existing.createdAt || 0).getTime()) {
@@ -1532,7 +1855,7 @@ app.post('/api/sync', (req: Request, res: Response) => {
 
       const updated: any = {
         ...current,
-        ...payload,
+        ...sanitizedPayload,
         attendanceRecords: mergedAttendance,
         lastUpdated: new Date().toISOString(),
       };
@@ -1558,7 +1881,7 @@ app.post('/api/sync', (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Worker QR Clock-In / Clock-Out & Monthly Attendance Reports (South African Time - SAST)
 // ----------------------------------------------------
-app.get('/api/attendance', (req: Request, res: Response) => {
+app.get('/api/attendance', requireAdmin, (req: Request, res: Response) => {
   try {
     const db = getDatabase();
     const saNow = getSouthAfricaTimestamp();
@@ -1823,7 +2146,7 @@ app.post('/api/attendance/clock', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/attendance/monthly-report', (req: Request, res: Response) => {
+app.get('/api/attendance/monthly-report', requireAdmin, (req: Request, res: Response) => {
   try {
     const db = getDatabase();
     const monthParam =
@@ -1847,7 +2170,7 @@ app.get('/api/attendance/monthly-report', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/attendance/send-monthly-report-push', async (req: Request, res: Response) => {
+app.post('/api/attendance/send-monthly-report-push', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { month, totalWorkers, totalShifts, totalHoursLabel, overtimeHoursLabel } = req.body || {};
     const db = getDatabase();
@@ -2074,7 +2397,7 @@ app.put('/api/push/preferences', async (req: Request, res: Response) => {
 });
 
 // Dispatch real OS push notifications for application events (Admin or specific Client)
-app.post('/api/push/dispatch', async (req: Request, res: Response) => {
+app.post('/api/push/dispatch', pushDispatchRateLimit, async (req: Request, res: Response) => {
   try {
     const {
       audience,
@@ -2120,7 +2443,7 @@ app.post('/api/push/dispatch', async (req: Request, res: Response) => {
 
 // REAL Admin Test Push Notification (no simulation — sends actual OS push via Web Push gateway)
 // Supports optional delaySeconds (0..30) so the owner can close/lock their phone and test background delivery
-app.post('/api/push/test-admin', async (req: Request, res: Response) => {
+app.post('/api/push/test-admin', requireAdmin, pushTestRateLimit, async (req: Request, res: Response) => {
   try {
     await ensurePushStoreSynced(true);
     const { userId, includeAllAdminDevices, delaySeconds } = req.body || {};
@@ -2182,7 +2505,7 @@ app.post('/api/push/test-admin', async (req: Request, res: Response) => {
 });
 
 // REAL Client Test Push Notification (strictly only to that client's registered devices)
-app.post('/api/push/test-client', async (req: Request, res: Response) => {
+app.post('/api/push/test-client', requireAuth, pushTestRateLimit, async (req: Request, res: Response) => {
   try {
     await ensurePushStoreSynced(true);
     const { userId, delaySeconds } = req.body || {};
@@ -2241,13 +2564,13 @@ app.post('/api/push/test-client', async (req: Request, res: Response) => {
 // Legacy /api/fcm/* compatibility layer (routes order alerts through real Web Push engine)
 const orderNotificationsHistory: Array<{ id: string; orderId: string; orderNumber: string; merchantName: string; total: number; title: string; body: string; timestamp: string }> = [];
 
-app.post('/api/fcm/register-token', (req: Request, res: Response) => {
+app.post('/api/fcm/register-token', requireAuth, (req: Request, res: Response) => {
   const { token } = req.body || {};
   if (!token) return res.status(400).json({ error: 'Token is required.' });
   return res.json({ success: true });
 });
 
-app.post('/api/fcm/send-order-notification', async (req: Request, res: Response) => {
+app.post('/api/fcm/send-order-notification', requireAuth, async (req: Request, res: Response) => {
   try {
     const { orderId, orderNumber, merchantName, total, title, body } = req.body || {};
     const notificationItem = {
@@ -2279,7 +2602,7 @@ app.post('/api/fcm/send-order-notification', async (req: Request, res: Response)
   }
 });
 
-app.get('/api/fcm/notifications', (_req: Request, res: Response) => {
+app.get('/api/fcm/notifications', requireAdmin, (_req: Request, res: Response) => {
   res.json({ notifications: orderNotificationsHistory });
 });
 
@@ -2335,6 +2658,9 @@ function resolveNews24UrlAndSection(rawUrl: string): { url: string; section: str
   let section = 'News24';
   try {
     const u = new URL(cleanUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return { url: 'https://www.news24.com/', section: 'News24' };
+    }
     if (u.hostname.includes('news24.com')) {
       const seg = u.pathname.split('/').filter(Boolean)[0]?.toLowerCase() || '';
       if (seg === 'fin24') section = 'Fin24';
@@ -2344,9 +2670,10 @@ function resolveNews24UrlAndSection(rawUrl: string): { url: string; section: str
       else if (seg === 'business') section = 'Business';
       else if (seg === 'life' || seg === 'citypress') section = 'Lifestyle';
     }
-  } catch {}
-
-  return { url: cleanUrl, section };
+    return { url: u.toString(), section };
+  } catch {
+    return { url: 'https://www.news24.com/', section: 'News24' };
+  }
 }
 
 function cleanNews24Summary(rawDesc: string, title: string): string {

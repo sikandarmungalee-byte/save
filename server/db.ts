@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { ERPDatabase, User, CompanySettings, Customer } from '../src/types/erp.js';
 import { DEFAULT_MERCHANT_PORTAL_SETTINGS } from '../src/utils/merchantRules.js';
+import { hashPassword } from './password.js';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const BUNDLED_DB_FILE = path.resolve(process.cwd(), 'data', 'erp-database.json');
@@ -25,15 +26,17 @@ export const CLEAN_COMPANY: CompanySettings = {
   branchCode: '250655',
   swiftCode: 'FIRNZAJJ',
   defaultPaymentTerms: 'Strictly 30 days from invoice date. Please use your invoice number as EFT payment reference.',
-  pinCode: '1234',
+  pinCode: '',
   logoUrl: '/images/savoure/savoure-logo.png',
 };
+
+const initialMasterPassword = (process.env.MASTER_ADMIN_INITIAL_PASSWORD || '').trim();
 
 export const MASTER_ADMIN_USER: User = {
   id: 'usr_master_savoure',
   name: 'Master Admin',
   email: 'admin@savoure.co.za',
-  password: 'Shazia',
+  password: initialMasterPassword ? hashPassword(initialMasterPassword) : '',
   role: 'super_admin',
   permissions: {
     manageUsers: true,
@@ -109,7 +112,7 @@ export function getDatabase(): ERPDatabase {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as ERPDatabase;
 
-    // Guarantee that Master Admin admin@savoure.co.za / Shazia always exists and is active
+    // Preserve all existing users and credentials; never overwrite stored passwords on read
     let modified = false;
     if (!Array.isArray(parsed.users)) {
       parsed.users = [];
@@ -128,20 +131,22 @@ export function getDatabase(): ERPDatabase {
       modified = true;
     }
 
+    // Ensure existing admin account remains active with super_admin role WITHOUT overwriting its stored password
     const masterIndex = parsed.users.findIndex(
       (u) => u.email.toLowerCase() === 'admin@savoure.co.za'
     );
 
-    if (masterIndex === -1) {
+    if (masterIndex === -1 && parsed.users.length === 0 && initialMasterPassword) {
       parsed.users.unshift({ ...MASTER_ADMIN_USER });
       modified = true;
-    } else {
-      // Ensure password is Shazia and permissions are super admin
-      if (parsed.users[masterIndex].password !== 'Shazia' || parsed.users[masterIndex].status !== 'active') {
-        parsed.users[masterIndex].password = 'Shazia';
+    } else if (masterIndex !== -1) {
+      if (parsed.users[masterIndex].status !== 'active' || parsed.users[masterIndex].role !== 'super_admin') {
         parsed.users[masterIndex].status = 'active';
         parsed.users[masterIndex].role = 'super_admin';
-        parsed.users[masterIndex].permissions = { ...MASTER_ADMIN_USER.permissions };
+        parsed.users[masterIndex].permissions = {
+          ...MASTER_ADMIN_USER.permissions,
+          ...(parsed.users[masterIndex].permissions || {}),
+        };
         modified = true;
       }
     }

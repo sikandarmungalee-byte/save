@@ -5,6 +5,8 @@
 // Never contains private keys — fetches only the public VAPID key from backend.
 // ============================================================================
 
+import { withApiAuthHeaders } from './apiAuth';
+
 export type PushAudience = 'admin' | 'client';
 
 export type AdminPushEventType =
@@ -587,7 +589,10 @@ export async function fetchPushStatus(params: {
     audience: params.audience,
     deviceId,
   });
-  const res = await fetch(`/api/push/status?${qs.toString()}`, { credentials: 'same-origin' });
+  const res = await fetch(`/api/push/status?${qs.toString()}`, {
+    credentials: 'same-origin',
+    headers: withApiAuthHeaders(),
+  });
   const parsed = await safeJsonResponse<PushStatusResponse & { error?: string }>(res);
   if (!parsed.ok || !parsed.data) {
     throw new Error(parsed.data?.error || `Failed to load push notification status (HTTP ${parsed.status}).`);
@@ -603,7 +608,7 @@ export async function savePushPreferences(params: {
   const res = await fetch('/api/push/preferences', {
     method: 'PUT',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: withApiAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
   const parsed = await safeJsonResponse<{ preferences?: AdminPushPreferences | ClientPushPreferences; error?: string }>(res);
@@ -633,7 +638,7 @@ export async function sendAdminTestPush(params: {
     method: 'POST',
     credentials: 'same-origin',
     keepalive: Boolean(params.delaySeconds && params.delaySeconds > 0),
-    headers: { 'Content-Type': 'application/json' },
+    headers: withApiAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
   const parsed = await safeJsonResponse<any>(res);
@@ -671,7 +676,7 @@ export async function sendClientTestPush(params: {
     method: 'POST',
     credentials: 'same-origin',
     keepalive: Boolean(params.delaySeconds && params.delaySeconds > 0),
-    headers: { 'Content-Type': 'application/json' },
+    headers: withApiAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
   const parsed = await safeJsonResponse<any>(res);
@@ -705,7 +710,7 @@ export async function dispatchAppPushEvent(params: {
     await fetch('/api/push/dispatch', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: withApiAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(params),
     });
   } catch (err) {

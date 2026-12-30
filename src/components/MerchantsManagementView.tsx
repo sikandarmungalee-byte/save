@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
 import { MerchantAccessLevel, User } from '../types/erp';
+import { generateRandomPassword } from '../utils/passwordHash';
 import {
   Store,
   Building2,
@@ -362,11 +363,13 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           text: `Updated ${name.trim()} (${merchantAccessLevel === 'staff' ? 'Staff · Ordering Only' : 'Accounts Team · Full Access'}).`,
         });
       } else {
+        const providedPrimaryPassword = password.trim();
+        const generatedPrimaryPassword = providedPrimaryPassword ? undefined : generateRandomPassword();
         const createdPrimary = await createUser({
           name: name.trim(),
           email: email.trim().toLowerCase(),
           username: username.trim().toLowerCase() || undefined,
-          password: password.trim() || 'password123',
+          password: providedPrimaryPassword || generatedPrimaryPassword!,
           role: 'merchant',
           merchantAccessLevel,
           linkedCeoUserId: merchantAccessLevel === 'staff' ? linkedCeoUserId || undefined : undefined,
@@ -438,12 +441,12 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           });
           setActionBanner({
             type: 'success',
-            text: `Created both Accounts Team (${email.trim().toLowerCase()}) and Staff Ordering (${staffEmail.trim().toLowerCase()}) logins for ${resolvedStoreName}.`,
+            text: `Created both Accounts Team (${email.trim().toLowerCase()}) and Staff Ordering (${staffEmail.trim().toLowerCase()}) logins for ${resolvedStoreName}.${generatedPrimaryPassword ? ` Temp password: ${generatedPrimaryPassword}` : ''}`,
           });
         } else {
           setActionBanner({
             type: 'success',
-            text: `Created ${merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'Accounts Team Full-Access'} login for ${resolvedStoreName}.`,
+            text: `Created ${merchantAccessLevel === 'staff' ? 'Staff Ordering' : 'Accounts Team Full-Access'} login for ${resolvedStoreName}.${generatedPrimaryPassword ? ` Temp password: ${generatedPrimaryPassword}` : ''}`,
           });
         }
       }

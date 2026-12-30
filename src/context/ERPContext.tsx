@@ -58,6 +58,12 @@ import { doc, getDoc, setDoc, onSnapshot, runTransaction } from 'firebase/firest
 import { LEGACY_SHOWCASE_IDS, SHOWCASE_COLLECTION, ShowcaseProductItem } from '../components/showcase/showcaseData';
 import { dispatchOrderPushNotification } from '../lib/fcmNotifications';
 import { dispatchAppPushEvent } from '../lib/pushClient';
+import { setApiAuthToken, clearApiAuthToken, withApiAuthHeaders } from '../lib/apiAuth';
+import {
+  hashPasswordClient,
+  verifyPasswordClient,
+  generateRandomPassword,
+} from '../utils/passwordHash';
 import {
   DEFAULT_MERCHANT_PORTAL_SETTINGS,
   normalizeMerchantSettings,
@@ -113,7 +119,10 @@ async function safeFetchJson<T = any>(
   options?: RequestInit
 ): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
   try {
-    const res = await fetch(url, options);
+    const res = await fetch(url, {
+      ...options,
+      headers: withApiAuthHeaders(options?.headers),
+    });
     const text = await res.text();
     let data: any = null;
     try {
@@ -151,7 +160,7 @@ export const MASTER_ADMIN_USER: User = {
   id: 'usr_master_savoure',
   name: 'Master Admin',
   email: 'admin@savoure.co.za',
-  password: 'Shazia',
+  password: '',
   role: 'super_admin',
   permissions: {
     manageUsers: true,
@@ -192,7 +201,7 @@ export const INITIAL_COMPANY: CompanySettings = {
   defaultPaymentTerms: 'Strictly 30 days from invoice date. Please use your invoice number as EFT payment reference.',
   invoicePrefix: 'INV-',
   footerText: 'Thank you for choosing Savouré. Premium flatbreads & artisanal pastries.',
-  pinCode: '1234',
+  pinCode: '',
   logoUrl: '/images/savoure/savoure-logo.png',
 };
 
@@ -1714,91 +1723,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return candidate;
     };
 
-    // Check Master Admin credentials (tolerant to username 'admin' or email, and password casing)
-    if (cleanId === 'admin@savoure.co.za' || cleanId === 'admin') {
-      if (cleanPassword === 'Shazia' || cleanPassword.toLowerCase() === 'shazia') {
-        let baseUsers = usersRef.current.length > 0 ? usersRef.current : users;
-        let persistedMaster = baseUsers.find(
-          (u) => u.id === MASTER_ADMIN_USER.id || u.email.toLowerCase() === 'admin@savoure.co.za'
-        );
-
-        // Ensure we read live Firestore TOTP settings if state hasn't hydrated yet
-        if (!hasFirestoreSnapshotRef.current || !persistedMaster?.totpEnabled) {
-          try {
-            const snap = await getDoc(doc(db, 'erp', 'main'));
-            if (snap.exists()) {
-              const cloud = snap.data() as Partial<ERPDatabase>;
-              if (Array.isArray(cloud.users) && cloud.users.length > 0) {
-                baseUsers = cloud.users;
-                const cloudMaster = cloud.users.find(
-                  (u) =>
-                    u.id === MASTER_ADMIN_USER.id ||
-                    u.email.toLowerCase() === 'admin@savoure.co.za'
-                );
-                if (cloudMaster) persistedMaster = cloudMaster;
-              }
-            }
-          } catch (e) {
-            console.warn('Firestore Master Admin 2FA lookup error:', e);
-          }
-        }
-
-        const effectiveMaster: User = {
-          ...MASTER_ADMIN_USER,
-          ...(persistedMaster || {}),
-          role: 'super_admin',
-          status: 'active',
-          permissions: {
-            ...MASTER_ADMIN_USER.permissions,
-            ...(persistedMaster?.permissions || {}),
-          },
-          lastLogin: new Date().toISOString(),
-        };
-
-        const verifiedMaster = await verifyAndConsumeTwoFactor(effectiveMaster, baseUsers);
-        const safeMaster = stripSensitiveAuthSecrets(verifiedMaster);
-
-        // Admin sessions stay strictly in memory (never written to localStorage/sessionStorage)
-        setCurrentUser(safeMaster);
-        try {
-          localStorage.removeItem(USER_KEY);
-          sessionStorage.removeItem(USER_KEY);
-        } catch (e) {}
-        setUsers((prev) => {
-          const filtered = prev.filter(
-            (u) => u.id !== MASTER_ADMIN_USER.id && u.email.toLowerCase() !== 'admin@savoure.co.za'
-          );
-          const updated = [verifiedMaster, ...filtered];
-          usersRef.current = updated;
-          // Only sync users list to cloud once Firestore has hydrated, so a fast login never wipes other accounts
-          if (hasFirestoreSnapshotRef.current) {
-            syncToCloud({ users: updated });
-          }
-          return updated;
-        });
-        await recordLoginLog({
-          userId: verifiedMaster.id,
-          userName: verifiedMaster.name,
-          userEmail: verifiedMaster.email,
-          action: 'LOGIN',
-          status: 'SUCCESS',
-          details: verifiedMaster.totpEnabled
-            ? 'Master Admin authenticated with Google Authenticator 2FA'
-            : 'Master Admin authenticated successfully',
-        });
-        return safeMaster;
-      } else {
-        await recordLoginLog({
-          userId: 'usr_master_savoure',
-          userName: 'Master Admin',
-          userEmail: 'admin@savoure.co.za',
-          action: 'LOGIN',
-          status: 'FAILED',
-          details: 'Failed login: Incorrect password for Master Admin',
-        });
-        throw new Error('Incorrect password. Please verify your password and try again.');
-      }
-    }
+    // Look up all accounts (including admin@savoure.co.za) directly from stored records — no hardcoded passwords!
 
     // Check users in state / cloud by email, username, phone, or name
     let effectiveMerchantSettings = merchantSettings;
@@ -1839,12 +1764,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Fallback 2: check server endpoint if reachable
+    let serverIssuedToken: string | null = null;
+    let verifiedViaServer = false;
     if (!matchedUser) {
       try {
         const res = await safeFetchJson<{
           success: boolean;
           requiresTwoFactor?: boolean;
           user: User;
+          token?: string;
         }>('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1858,6 +1786,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         if (res.ok && res.data?.user && !isLegacyDemoUser(res.data.user)) {
           matchedUser = res.data.user;
+          serverIssuedToken = res.data.token || null;
+          verifiedViaServer = true;
         } else if (res.data?.requiresTwoFactor) {
           throw new TwoFactorRequiredError(
             {
@@ -1894,21 +1824,58 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (matchedUser) {
-      const isPasswordMatch =
-        !matchedUser.password ||
-        matchedUser.password === cleanPassword ||
-        matchedUser.password.toLowerCase() === cleanPassword.toLowerCase();
-
-      if (!isPasswordMatch) {
-        await recordLoginLog({
-          userId: matchedUser.id,
-          userName: matchedUser.name,
-          userEmail: matchedUser.email,
-          action: 'LOGIN',
-          status: 'FAILED',
-          details: 'Failed login: Incorrect password provided',
-        });
-        throw new Error('Incorrect password. Please verify your password and try again.');
+      let needsPasswordUpgrade = false;
+      if (!verifiedViaServer && matchedUser.password) {
+        const pwCheck = await verifyPasswordClient(matchedUser.password, cleanPassword);
+        if (pwCheck.needsServerVerify) {
+          const srvRes = await safeFetchJson<{
+            success: boolean;
+            requiresTwoFactor?: boolean;
+            user: User;
+            token?: string;
+          }>('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: identifier.trim(),
+              password: password.trim(),
+              portal,
+              totpCode: totpCode || undefined,
+              backupCode: backupCode || undefined,
+            }),
+          });
+          if (srvRes.data?.requiresTwoFactor) {
+            throw new TwoFactorRequiredError(
+              matchedUser,
+              srvRes.error || 'Enter the 6-digit code from Google Authenticator.'
+            );
+          }
+          if (!srvRes.ok || !srvRes.data?.user) {
+            await recordLoginLog({
+              userId: matchedUser.id,
+              userName: matchedUser.name,
+              userEmail: matchedUser.email,
+              action: 'LOGIN',
+              status: 'FAILED',
+              details: 'Failed login: Incorrect password provided',
+            });
+            throw new Error(srvRes.error || 'Incorrect password. Please verify your password and try again.');
+          }
+          serverIssuedToken = srvRes.data.token || null;
+          verifiedViaServer = true;
+        } else if (!pwCheck.valid) {
+          await recordLoginLog({
+            userId: matchedUser.id,
+            userName: matchedUser.name,
+            userEmail: matchedUser.email,
+            action: 'LOGIN',
+            status: 'FAILED',
+            details: 'Failed login: Incorrect password provided',
+          });
+          throw new Error('Incorrect password. Please verify your password and try again.');
+        } else {
+          needsPasswordUpgrade = pwCheck.needsUpgrade;
+        }
       }
       if (matchedUser.status === 'inactive') {
         await recordLoginLog({
@@ -1938,7 +1905,47 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // Verify Google Authenticator 2FA for internal Admin / Staff accounts when enabled
-      const verifiedUser = await verifyAndConsumeTwoFactor(matchedUser, sourceUsers);
+      const verifiedUser = verifiedViaServer
+        ? matchedUser
+        : await verifyAndConsumeTwoFactor(matchedUser, sourceUsers);
+
+      // Seamlessly upgrade legacy plaintext passwords to salted PBKDF2-SHA256 hashes on successful login
+      if (needsPasswordUpgrade && cleanPassword) {
+        try {
+          const upgradedHash = await hashPasswordClient(cleanPassword);
+          const upgradedUsers = sourceUsers.map((u) =>
+            u.id === verifiedUser.id ? { ...u, password: upgradedHash } : u
+          );
+          usersRef.current = upgradedUsers;
+          setUsers(upgradedUsers);
+          persistToLocal({ users: upgradedUsers });
+          if (hasFirestoreSnapshotRef.current) {
+            await syncToCloud({ users: upgradedUsers });
+          }
+        } catch {}
+      }
+
+      // Exchange verified credentials for a short-lived signed server Bearer token (held strictly in memory)
+      if (!serverIssuedToken) {
+        try {
+          const tokenRes = await safeFetchJson<{ token?: string }>('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: identifier.trim(),
+              password: password.trim(),
+              portal,
+              totpCode: totpCode || undefined,
+              backupCode: backupCode || undefined,
+            }),
+          });
+          if (tokenRes.ok && tokenRes.data?.token) {
+            serverIssuedToken = tokenRes.data.token;
+          }
+        } catch {}
+      }
+      setApiAuthToken(serverIssuedToken);
+
       const safeUser = stripSensitiveAuthSecrets(verifiedUser);
 
       // Portal access is always open 24/7 for merchants; ordering window & cutoff apply when placing orders
@@ -2327,6 +2334,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         details: 'User logged out of session',
       });
     }
+    clearApiAuthToken();
     setCurrentUser(null);
     try {
       localStorage.removeItem(USER_KEY);
@@ -2351,10 +2359,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Lock & Unlock Screen
+  // Lock & Unlock Screen (no hardcoded fallback PIN)
   const lockApp = () => setIsLocked(true);
   const unlockApp = (pin: string) => {
-    if (pin === company.pinCode || pin === '1234') {
+    const configuredPin = (company.pinCode || '').trim();
+    if (configuredPin && pin.trim() === configuredPin) {
       setIsLocked(false);
       return true;
     }
@@ -2396,12 +2405,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : 'ceo'
         : undefined;
 
+    const rawPassword = data.password?.trim() || generateRandomPassword();
+    const hashedPassword = await hashPasswordClient(rawPassword);
+
     const newUser: User = {
       id: 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       name: data.name || 'Team Member',
       email: cleanEmail,
       username: cleanUsername,
-      password: data.password || 'password123',
+      password: hashedPassword,
       role: data.role || 'sales',
       merchantAccessLevel: resolvedMerchantAccessLevel,
       linkedCeoUserId:
@@ -2499,6 +2511,11 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     console.log('[UserManagement] Updating user account id:', id, data);
 
+    const hashedPasswordUpdate =
+      typeof data.password === 'string' && data.password.trim()
+        ? await hashPasswordClient(data.password.trim())
+        : undefined;
+
     let updatedResult: User | null = null;
     const nextUsers = usersRef.current.map((u) => {
       if (u.id === id) {
@@ -2514,6 +2531,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const mod: User = {
           ...u,
           ...data,
+          ...(hashedPasswordUpdate !== undefined ? { password: hashedPasswordUpdate } : {}),
           role: nextRole,
           merchantAccessLevel: nextAccessLevel,
           linkedCeoUserId:
@@ -2611,7 +2629,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     footerText: company.footerText || 'Thank you for choosing Savouré. Premium flatbreads & artisanal pastries.',
     swiftCode: company.swiftCode || 'FIRNZAJJ',
     vatRate: (company.vatNumber && company.vatNumber.trim() !== '') ? (company.vatRate ?? 15) : 0,
-    pinCode: company.pinCode || '1234',
+    pinCode: company.pinCode || '',
   };
 
   const updateBusinessSettings = async (data: Partial<BusinessSettings>) => {

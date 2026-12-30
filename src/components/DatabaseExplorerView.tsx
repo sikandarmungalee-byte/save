@@ -3,6 +3,7 @@ import { useERP } from '../context/ERPContext';
 import { ERPDatabase } from '../types/erp';
 import { db } from '../lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
+import { withApiAuthHeaders } from '../lib/apiAuth';
 import {
   Database,
   Download,
@@ -99,7 +100,7 @@ export const DatabaseExplorerView: React.FC<DatabaseExplorerViewProps> = ({ init
     }
 
     try {
-      const res = await fetch('/api/sync');
+      const res = await fetch('/api/sync', { headers: withApiAuthHeaders() });
       if (res.ok) {
         const srv = (await res.json()) as ERPDatabase;
         if (srv?.company && srv.company.accountNumber && srv.company.accountNumber !== '62983104821') {

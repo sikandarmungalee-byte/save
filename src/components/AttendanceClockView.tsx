@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import QRCode from 'qrcode';
+import { withApiAuthHeaders } from '../lib/apiAuth';
 import {
   Clock,
   QrCode,
@@ -435,7 +436,7 @@ export const AttendanceClockView: React.FC<AttendanceClockViewProps> = ({
     try {
       const res = await fetch('/api/attendance/send-monthly-report-push', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: withApiAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           month: selectedMonth,
           department: departmentFilter,

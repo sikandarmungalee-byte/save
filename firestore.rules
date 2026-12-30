@@ -1,8 +1,51 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Primary ERP state document (custom username/password auth lives inside this document).
+    // IMPORTANT: Keep get/create/update working until login is migrated to Firebase Auth.
+    // Prevents deleting the database, blocks listing collections, and validates top-level types.
+    match /erp/main {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if request.resource.data is map
+        && (!('users' in request.resource.data) || request.resource.data.users is list)
+        && (!('company' in request.resource.data) || request.resource.data.company is map)
+        && (!('customers' in request.resource.data) || request.resource.data.customers is list)
+        && (!('products' in request.resource.data) || request.resource.data.products is list)
+        && (!('invoices' in request.resource.data) || request.resource.data.invoices is list);
+      allow delete: if false;
+    }
+
+    // Web Push device registry used by server/pushService.ts via Firestore REST API.
+    // Single-document access only; listing and deletion remain blocked.
+    match /erp/push_registry {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if request.resource.data is map;
+      allow delete: if false;
+    }
+
+    // Only the two known backup snapshot documents are permitted; listing and deletion are blocked.
+    match /erp_backups/{backupId} {
+      allow get: if backupId in ['latest_nonempty', 'pre_purge_snapshot'];
+      allow list: if false;
+      allow create, update: if backupId in ['latest_nonempty', 'pre_purge_snapshot']
+        && request.resource.data is map;
+      allow delete: if false;
+    }
+
+    // Payment proof blobs: single-document access only; collection listing and deletion are blocked.
+    match /merchant_payment_proofs/{proofId} {
+      allow get: if proofId.size() > 0 && proofId.size() <= 160;
+      allow list: if false;
+      allow create, update: if proofId.size() > 0 && proofId.size() <= 160
+        && request.resource.data is map;
+      allow delete: if false;
+    }
+
+    // Default-deny every other collection and path in the database.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

@@ -22,6 +22,7 @@ import {
   Tag
 } from 'lucide-react';
 import { SpecialRatesModal } from './SpecialRatesModal';
+import { generateRandomPassword } from '../utils/passwordHash';
 import {
   countActiveSpecialRates,
   findLinkedMerchantsForCustomer,
@@ -80,6 +81,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
 
   // Document Upload Modal
   const [isDocModalOpen, setIsDocModalOpen] = useState(false);
+  const [tempLoginNotice, setTempLoginNotice] = useState<{ label: string; username: string; tempPassword: string } | null>(null);
   const [docForm, setDocForm] = useState({
     name: '',
     type: 'VAT Certificate' as CustomerDocument['type'],
@@ -471,11 +473,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                             onClick={async () => {
                               const username = (selectedCustomer.accountCode || selectedCustomer.registeredName).toLowerCase().replace(/[^a-z0-9]/g, '');
                               const email = selectedCustomer.primaryEmail || `${username}@savoure.co.za`;
+                              const tempPassword = generateRandomPassword();
                               await createUser({
                                 name: selectedCustomer.primaryContact || selectedCustomer.registeredName,
                                 email: email.toLowerCase(),
                                 username,
-                                password: 'password123',
+                                password: tempPassword,
                                 role: 'merchant',
                                 merchantAccessLevel: 'ceo',
                                 customerId: selectedCustomer.id,
@@ -499,6 +502,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                                   companySettings: false,
                                 },
                               });
+                              setTempLoginNotice({
+                                label: 'Accounts Team',
+                                username: username || email.toLowerCase(),
+                                tempPassword,
+                              });
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs shadow-xs transition-colors cursor-pointer"
                           >
@@ -515,11 +523,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                                 ? selectedCustomer.primaryEmail.split('@')[1]
                                 : 'savoure.co.za';
                               const staffEmailVal = `${baseSlug}.staff@${domain}`;
+                              const tempPassword = generateRandomPassword();
                               await createUser({
                                 name: `${selectedCustomer.tradingName || selectedCustomer.registeredName} Ordering Staff`,
                                 email: staffEmailVal.toLowerCase(),
                                 username: staffUsernameVal,
-                                password: 'password123',
+                                password: tempPassword,
                                 role: 'merchant',
                                 merchantAccessLevel: 'staff',
                                 linkedCeoUserId: linkedCeo?.id,
@@ -544,6 +553,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                                   companySettings: false,
                                 },
                               });
+                              setTempLoginNotice({
+                                label: 'Staff Ordering',
+                                username: staffUsernameVal || staffEmailVal.toLowerCase(),
+                                tempPassword,
+                              });
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 font-bold text-xs transition-colors cursor-pointer"
                           >
@@ -553,6 +567,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                         )}
                       </div>
                     </div>
+                    {tempLoginNotice && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-emerald-200">
+                        <span>
+                          <strong>{tempLoginNotice.label}</strong> login created for{' '}
+                          <span className="font-mono">{tempLoginNotice.username}</span>. Temporary password:{' '}
+                          <span className="font-mono font-bold text-white">{tempLoginNotice.tempPassword}</span>{' '}
+                          (share securely and change on first login).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTempLoginNotice(null)}
+                          className="text-emerald-300 hover:text-white cursor-pointer"
+                          aria-label="Dismiss temporary password notice"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

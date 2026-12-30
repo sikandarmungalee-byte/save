@@ -1426,19 +1426,6 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
           </div>
         </div>
 
-        {/* Compact Test Mode Notice */}
-        <div
-          role="status"
-          className="bg-red-600 text-white border-t border-red-700/80 px-4 py-1.5"
-        >
-          <div className="max-w-[1360px] mx-auto flex items-center justify-center gap-2 text-center text-[11px] sm:text-xs leading-snug">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-100" />
-            <span>
-              <strong className="font-bold tracking-wide uppercase">Test Mode:</strong>{' '}
-              This portal is currently in test mode — any changes or orders made are null and void.
-            </span>
-          </div>
-        </div>
       </header>
 
       {/* Main Workspace Container */}

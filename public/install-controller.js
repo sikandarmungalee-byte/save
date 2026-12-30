@@ -298,7 +298,7 @@
     }
     if (btnMacOpenTab) {
       btnMacOpenTab.addEventListener('click', () => {
-        window.open(window.location.origin + '/?source=pwa', '_blank');
+        window.open(window.location.origin + '/?source=pwa', '_blank', 'noopener,noreferrer');
       });
     }
 

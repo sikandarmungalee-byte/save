@@ -197,18 +197,6 @@ export const ShowcaseMerchantLoginPage: React.FC<ShowcaseMerchantLoginPageProps>
               </p>
             </div>
 
-            {/* Compact Test Mode Notice */}
-            <div
-              role="status"
-              className="px-3.5 py-2.5 rounded-xl bg-red-600 text-white border border-red-700 text-xs flex items-start sm:items-center gap-2 shadow-xs"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-100 mt-0.5 sm:mt-0" />
-              <span className="leading-snug">
-                <strong className="font-bold uppercase tracking-wide">Test Mode:</strong>{' '}
-                This portal is currently in test mode — any changes or orders made are null and void.
-              </span>
-            </div>
-
             {/* Live Portal Access, Ordering Window, Cutoff & MOQ Notice */}
             <div className="p-3.5 rounded-2xl border text-xs flex flex-col gap-1.5 bg-[#FBF7F1] border-[#E8D9CD] text-[#4C2A1A]">
               <div className="flex items-center justify-between gap-2 flex-wrap">

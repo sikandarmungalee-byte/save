@@ -6,6 +6,7 @@ import {
   EnquiryStatus,
   SupplyFormatOption,
 } from '../types/erp';
+import { escapeHtml } from '../utils/merchantGuideBuilder';
 import {
   Inbox,
   Search,
@@ -245,17 +246,17 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
           <tr>
             <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${idx + 1}</td>
             <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">
-              <strong>${item.productName}</strong>
-              ${item.sku ? `<div style="font-size:11px;color:#78716c;">SKU: ${item.sku}</div>` : ''}
+              <strong>${escapeHtml(item.productName)}</strong>
+              ${item.sku ? `<div style="font-size:11px;color:#78716c;">SKU: ${escapeHtml(item.sku)}</div>` : ''}
             </td>
-            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${item.packSize || 'Standard Pack'}</td>
-            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${item.supplyFormat}</td>
-            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;text-align:right;font-weight:700;">${item.quantity}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${escapeHtml(item.packSize || 'Standard Pack')}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${escapeHtml(item.supplyFormat)}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;text-align:right;font-weight:700;">${escapeHtml(item.quantity)}</td>
             <td style="padding:10px 12px;border-bottom:1px solid #e7e5e4;">${
               item.moqApplied
                 ? item.belowMoq
-                  ? `Below MOQ (${item.moqApplied}) — Standard Retail Pricing`
-                  : `Meets MOQ (${item.moqApplied})`
+                  ? `Below MOQ (${escapeHtml(item.moqApplied)}) — Standard Retail Pricing`
+                  : `Meets MOQ (${escapeHtml(item.moqApplied)})`
                 : 'Standard Enquiry'
             }</td>
           </tr>`
@@ -266,7 +267,7 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
     printWin.document.write(`
       <html>
         <head>
-          <title>Customer Enquiry ${enq.enquiryNumber}</title>
+          <title>Customer Enquiry ${escapeHtml(enq.enquiryNumber)}</title>
           <style>
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #2b150a; padding: 32px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
@@ -276,31 +277,31 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
         <body>
           <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #2b150a;padding-bottom:16px;">
             <div>
-              <div style="font-size:22px;font-weight:700;">${company?.companyName || 'Savouré'}</div>
+              <div style="font-size:22px;font-weight:700;">${escapeHtml(company?.companyName || 'Savouré')}</div>
               <div style="font-size:12px;color:#78716c;margin-top:4px;">CUSTOMER PRODUCT ENQUIRY SHEET (NO PRICING / NOT A CONFIRMED ORDER)</div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:18px;font-weight:700;">${enq.enquiryNumber}</div>
-              <div style="font-size:12px;color:#78716c;">Date: ${new Date(enq.createdAt).toLocaleDateString('en-ZA')}</div>
-              <div style="font-size:12px;color:#78716c;">Status: ${enq.status}</div>
+              <div style="font-size:18px;font-weight:700;">${escapeHtml(enq.enquiryNumber)}</div>
+              <div style="font-size:12px;color:#78716c;">Date: ${escapeHtml(new Date(enq.createdAt).toLocaleDateString('en-ZA'))}</div>
+              <div style="font-size:12px;color:#78716c;">Status: ${escapeHtml(enq.status)}</div>
             </div>
           </div>
 
           <div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:13px;">
             <div style="background:#faf7f4;padding:14px;border-radius:10px;">
               <div style="font-size:11px;text-transform:uppercase;color:#78716c;margin-bottom:6px;">Enquirer Details</div>
-              <div><strong>${enq.customerName}</strong></div>
-              ${enq.companyName ? `<div>${enq.companyName}</div>` : ''}
-              <div>Customer Type: ${enq.customerType}</div>
-              ${enq.email ? `<div>Email: ${enq.email}</div>` : ''}
-              ${enq.phone ? `<div>Phone: ${enq.phone}</div>` : ''}
-              ${enq.deliveryArea ? `<div>Delivery Area: ${enq.deliveryArea}</div>` : ''}
+              <div><strong>${escapeHtml(enq.customerName)}</strong></div>
+              ${enq.companyName ? `<div>${escapeHtml(enq.companyName)}</div>` : ''}
+              <div>Customer Type: ${escapeHtml(enq.customerType)}</div>
+              ${enq.email ? `<div>Email: ${escapeHtml(enq.email)}</div>` : ''}
+              ${enq.phone ? `<div>Phone: ${escapeHtml(enq.phone)}</div>` : ''}
+              ${enq.deliveryArea ? `<div>Delivery Area: ${escapeHtml(enq.deliveryArea)}</div>` : ''}
             </div>
             <div style="background:#faf7f4;padding:14px;border-radius:10px;">
               <div style="font-size:11px;text-transform:uppercase;color:#78716c;margin-bottom:6px;">Supply & MOQ Summary</div>
-              <div>Source: ${enq.source}</div>
-              <div>Preferred Format: ${enq.preferredSupplyFormat}</div>
-              <div>Total Packs Requested: <strong>${enq.totalPacks}</strong></div>
+              <div>Source: ${escapeHtml(enq.source)}</div>
+              <div>Preferred Format: ${escapeHtml(enq.preferredSupplyFormat)}</div>
+              <div>Total Packs Requested: <strong>${escapeHtml(enq.totalPacks)}</strong></div>
               <div>MOQ Classification: <strong>${
                 enq.moqStatus === 'BELOW_MOQ_RETAIL_PRICING'
                   ? 'Below MOQ — Applicable to Standard Retail Pricing'
@@ -327,7 +328,7 @@ export const EnquiriesView: React.FC<EnquiriesViewProps> = ({
 
           ${
             enq.message
-              ? `<div style="margin-top:18px;padding:12px 14px;background:#faf7f4;border-radius:10px;font-size:13px;"><strong>Customer Notes:</strong> ${enq.message}</div>`
+              ? `<div style="margin-top:18px;padding:12px 14px;background:#faf7f4;border-radius:10px;font-size:13px;"><strong>Customer Notes:</strong> ${escapeHtml(enq.message)}</div>`
               : ''
           }
           <div style="margin-top:26px;font-size:11px;color:#78716c;border-top:1px solid #e7e5e4;padding-top:12px;">
