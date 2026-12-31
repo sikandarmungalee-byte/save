@@ -7,10 +7,16 @@ import { Printer, X, FileText, RotateCcw } from 'lucide-react';
 interface InvoicePrintModalProps {
   invoice: InvoiceType | null;
   onClose: () => void;
+  readOnlyStatus?: boolean;
 }
 
-export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ invoice, onClose }) => {
-  const { updateInvoice, creditNotes } = useERP();
+export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
+  invoice,
+  onClose,
+  readOnlyStatus = false,
+}) => {
+  const { currentUser, updateInvoice, creditNotes } = useERP();
+  const canEditStatus = !readOnlyStatus && currentUser?.role !== 'merchant';
   const [viewMode, setViewMode] = useState<'updated' | 'original'>('updated');
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -66,6 +72,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ invoice, o
   };
 
   const handleStatusChange = async (newStatus: string) => {
+    if (!canEditStatus) return;
     setStatusError(null);
     const creditAmt = Number(invoice.creditApplied) || 0;
     let updatePayload: Partial<InvoiceType> = { status: newStatus as any };
@@ -95,25 +102,27 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({ invoice, o
             <span className="font-serif font-bold text-white text-base">
               Tax Invoice: <span className="font-mono text-[#DE9E74]">{invoice.invoiceNumber}</span>
             </span>
-            <select
-              value={invoice.status}
-              onChange={(e) => handleStatusChange(e.target.value)}
-              className={`text-[10px] px-2.5 py-1 rounded-lg font-mono font-bold uppercase tracking-wider cursor-pointer border transition-all focus:outline-hidden ${
-                invoice.status === 'Paid'
-                  ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
-                  : invoice.status === 'Partial'
-                  ? 'bg-amber-950/60 text-amber-300 border-amber-800'
-                  : 'bg-[#221B17] text-[#DE9E74] border border-[#3A2D25]'
-              }`}
-              title="Update Invoice Status"
-            >
-              <option value="Draft" className="bg-[#171311] text-white">Draft</option>
-              <option value="Sent" className="bg-[#171311] text-white">Sent</option>
-              <option value="Partial" className="bg-[#171311] text-white">Partial</option>
-              <option value="Paid" className="bg-[#171311] text-white">Paid</option>
-              <option value="Overdue" className="bg-[#171311] text-white">Overdue</option>
-              <option value="Cancelled" className="bg-[#171311] text-white">Cancelled</option>
-            </select>
+            {canEditStatus && (
+              <select
+                value={invoice.status}
+                onChange={(e) => handleStatusChange(e.target.value)}
+                className={`text-[10px] px-2.5 py-1 rounded-lg font-mono font-bold uppercase tracking-wider cursor-pointer border transition-all focus:outline-hidden ${
+                  invoice.status === 'Paid'
+                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                    : invoice.status === 'Partial'
+                    ? 'bg-amber-950/60 text-amber-300 border-amber-800'
+                    : 'bg-[#221B17] text-[#DE9E74] border border-[#3A2D25]'
+                }`}
+                title="Update Invoice Status"
+              >
+                <option value="Draft" className="bg-[#171311] text-white">Draft</option>
+                <option value="Sent" className="bg-[#171311] text-white">Sent</option>
+                <option value="Partial" className="bg-[#171311] text-white">Partial</option>
+                <option value="Paid" className="bg-[#171311] text-white">Paid</option>
+                <option value="Overdue" className="bg-[#171311] text-white">Overdue</option>
+                <option value="Cancelled" className="bg-[#171311] text-white">Cancelled</option>
+              </select>
+            )}
 
             {hasCreditAdjustments && (
               <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120F0D] border border-[#2C211B]">

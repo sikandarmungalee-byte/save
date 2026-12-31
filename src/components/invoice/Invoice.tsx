@@ -31,7 +31,24 @@ export const Invoice: React.FC<InvoiceProps> = ({
   onRemoveItem,
 }) => {
   const { businessSettings: contextSettings } = useERP();
-  const business = businessSettings || contextSettings;
+  const rawBusiness = businessSettings || contextSettings;
+  const stripPtyLtd = (value?: string) =>
+    (value || '')
+      .replace(/\s*\(?\s*pty\s*\)?\s*\.?\s*ltd\.?\b/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  const stripFlatbreadTagline = (value?: string) =>
+    (value || '')
+      .replace(/\s*premium\s+flatbreads\s*&\s*artisanal\s+pastries\.?/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  const business: BusinessSettingsType = {
+    ...rawBusiness,
+    businessName: stripPtyLtd(rawBusiness.businessName) || 'Savouré',
+    accountHolder: stripPtyLtd(rawBusiness.accountHolder) || stripPtyLtd(rawBusiness.businessName) || 'Savouré',
+    tagline: stripFlatbreadTagline(rawBusiness.tagline),
+    footerText: stripFlatbreadTagline(rawBusiness.footerText),
+  };
 
   // Calculate live values if needed
   const items = invoice.items || [];

@@ -3786,6 +3786,7 @@ export const MerchantPortal: React.FC<MerchantPortalProps> = ({ onBackToWebsite,
         <InvoicePrintModal
           invoice={selectedInvoiceForPrint}
           onClose={() => setSelectedInvoiceForPrint(null)}
+          readOnlyStatus={true}
         />
       )}
 

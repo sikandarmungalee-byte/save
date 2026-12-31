@@ -2652,7 +2652,7 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const businessSettings: BusinessSettings = {
-    businessName: company.companyName || 'Savouré (Pty) Ltd',
+    businessName: company.companyName || 'Savouré',
     tagline: company.tradingName || 'A Taste of Tradition',
     logo: company.logoUrl || '/images/savoure/savoure-logo.png',
     phone: company.phone || '061 364 5712',
@@ -2662,13 +2662,13 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     vatNumber: company.vatNumber || '',
     registrationNumber: company.registrationNumber || '',
     bankName: company.bankName || 'First National Bank (FNB)',
-    accountHolder: company.accountHolder || 'Savouré (Pty) Ltd',
+    accountHolder: company.accountHolder || 'Savouré',
     accountNumber: company.accountNumber || '62983104821',
     branchCode: company.branchCode || '250655',
     currency: company.currency || 'R',
     paymentTerms: company.defaultPaymentTerms || 'Strictly 30 days from invoice date. Please use your invoice number as EFT payment reference.',
     invoicePrefix: company.invoicePrefix || 'INV-',
-    footerText: company.footerText || 'Thank you for choosing Savouré. Premium flatbreads & artisanal pastries.',
+    footerText: company.footerText || 'Thank you for choosing Savouré.',
     swiftCode: company.swiftCode || 'FIRNZAJJ',
     vatRate: (company.vatNumber && company.vatNumber.trim() !== '') ? (company.vatRate ?? 15) : 0,
     pinCode: company.pinCode || '',
