@@ -1734,17 +1734,33 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Check users in state / cloud by email, username, phone, or name
     let effectiveMerchantSettings = merchantSettings;
     let sourceUsers = usersRef.current.length > 0 ? usersRef.current : users;
-    let matchedUser = sourceUsers.find(
-      (u) =>
-        !isLegacyDemoUser(u) &&
-        (u.email.toLowerCase() === cleanId ||
-          (u as any).username?.toLowerCase() === cleanId ||
-          u.name.toLowerCase() === cleanId ||
-          (Boolean((u as any).merchantPhone) && (u as any).merchantPhone.toLowerCase() === cleanId))
-    );
+    const findMatchingUser = (list: User[]) =>
+      list.find(
+        (u) =>
+          !isLegacyDemoUser(u) &&
+          (u.email.toLowerCase() === cleanId ||
+            (u as any).username?.toLowerCase() === cleanId ||
+            u.name.toLowerCase() === cleanId ||
+            (Boolean((u as any).merchantPhone) && (u as any).merchantPhone.toLowerCase() === cleanId))
+      );
 
-    // Fallback 1: check live Firestore directly in case state is still hydrating
-    if (!matchedUser) {
+    let matchedUser = findMatchingUser(sourceUsers);
+    let cloudAuthoritativeUser: User | undefined;
+
+    // ALWAYS consult live Firestore before authenticating when:
+    // - no match yet, OR
+    // - Firestore snapshot has not yet delivered authoritative data, OR
+    // - signing into the Admin ERP / matching a non-merchant account (so 2FA is never bypassed by stale cache), OR
+    // - cached record is missing password or TOTP secret (e.g. initial placeholder or sanitized /api/sync).
+    const mustRefreshFromCloud =
+      !matchedUser ||
+      !hasFirestoreSnapshotRef.current ||
+      portal === 'admin' ||
+      matchedUser.role !== 'merchant' ||
+      !matchedUser.password ||
+      Boolean(matchedUser.totpEnabled && !matchedUser.totpSecret);
+
+    if (mustRefreshFromCloud) {
       try {
         const snap = await getDoc(doc(db, 'erp', 'main'));
         if (snap.exists()) {
@@ -1752,16 +1768,14 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (cloud.merchantSettings) {
             effectiveMerchantSettings = normalizeMerchantSettings(cloud.merchantSettings);
           }
-          if (Array.isArray(cloud.users)) {
+          if (Array.isArray(cloud.users) && cloud.users.length > 0) {
             sourceUsers = cloud.users;
-            matchedUser = cloud.users.find(
-              (u) =>
-                !isLegacyDemoUser(u) &&
-                (u.email.toLowerCase() === cleanId ||
-                  (u as any).username?.toLowerCase() === cleanId ||
-                  u.name.toLowerCase() === cleanId ||
-                  (Boolean((u as any).merchantPhone) && (u as any).merchantPhone.toLowerCase() === cleanId))
-            );
+            const freshMatch = findMatchingUser(cloud.users);
+            if (freshMatch) {
+              matchedUser = freshMatch;
+              cloudAuthoritativeUser = freshMatch;
+              hasFirestoreSnapshotRef.current = true;
+            }
           }
         }
       } catch (e) {
@@ -1831,7 +1845,20 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (matchedUser) {
       let needsPasswordUpgrade = false;
-      if (!verifiedViaServer && matchedUser.password) {
+      if (!verifiedViaServer) {
+        if (!matchedUser.password || typeof matchedUser.password !== 'string') {
+          await recordLoginLog({
+            userId: matchedUser.id,
+            userName: matchedUser.name,
+            userEmail: matchedUser.email,
+            action: 'LOGIN',
+            status: 'FAILED',
+            details: 'Login blocked: Authoritative account credentials could not be loaded yet',
+          });
+          throw new Error(
+            'Unable to verify your account credentials right now. Please wait a moment for cloud sync and try again.'
+          );
+        }
         const pwCheck = await verifyPasswordClient(matchedUser.password, cleanPassword);
         if (pwCheck.needsServerVerify) {
           const srvRes = await safeFetchJson<{
@@ -1910,10 +1937,19 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // Verify Google Authenticator 2FA for internal Admin / Staff accounts when enabled
-      const verifiedUser = verifiedViaServer
-        ? matchedUser
-        : await verifyAndConsumeTwoFactor(matchedUser, sourceUsers);
+      // Verify Google Authenticator 2FA for internal Admin / Staff accounts whenever enabled in cloud
+      const twoFactorCandidate =
+        cloudAuthoritativeUser && cloudAuthoritativeUser.totpEnabled && cloudAuthoritativeUser.totpSecret
+          ? cloudAuthoritativeUser
+          : matchedUser;
+      const verifiedUser =
+        twoFactorCandidate.role !== 'merchant' &&
+        twoFactorCandidate.totpEnabled &&
+        twoFactorCandidate.totpSecret
+          ? await verifyAndConsumeTwoFactor(twoFactorCandidate, sourceUsers)
+          : verifiedViaServer
+          ? matchedUser
+          : await verifyAndConsumeTwoFactor(matchedUser, sourceUsers);
 
       // Seamlessly upgrade legacy plaintext passwords to salted PBKDF2-SHA256 hashes on successful login
       if (needsPasswordUpgrade && cleanPassword) {
