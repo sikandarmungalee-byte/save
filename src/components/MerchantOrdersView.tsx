@@ -25,7 +25,9 @@ import {
   Send,
   Download,
   RotateCcw,
-  Snowflake
+  Snowflake,
+  Trash2,
+  Loader2
 } from 'lucide-react';
 import {
   playOrderNotificationChime,
@@ -57,8 +59,11 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
   const [search, setSearch] = useState<string>('');
   const [selectedOrder, setSelectedOrder] = useState<MerchantOrder | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<MerchantOrder | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [notificationStatus, setNotificationStatus] = useState<string | null>(null);
   const [isRequestingPermission, setIsRequestingPermission] = useState<boolean>(false);
+  const canDeleteOrders = currentUser?.role !== 'merchant';
 
   // Statistics
   const totalOrders = merchantOrders.length;
@@ -136,6 +141,26 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
       setTimeout(() => setNotificationStatus(null), 6000);
     } finally {
       setConvertingId(null);
+    }
+  };
+
+  const handleConfirmDeleteOrder = async () => {
+    if (!orderToDelete || deletingId) return;
+    const target = orderToDelete;
+    setDeletingId(target.id);
+    try {
+      await deleteMerchantOrder(target.id);
+      if (selectedOrder?.id === target.id) {
+        setSelectedOrder(null);
+      }
+      setOrderToDelete(null);
+      setNotificationStatus(`🗑️ Order ${target.orderNumber} deleted and synced to cloud.`);
+      setTimeout(() => setNotificationStatus(null), 6000);
+    } catch (err: any) {
+      setNotificationStatus(`⚠️ Failed to delete order ${target.orderNumber}: ${err?.message || 'Unknown error'}`);
+      setTimeout(() => setNotificationStatus(null), 6000);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -603,6 +628,19 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
                       >
                         <MessageCircle className="w-3.5 h-3.5 fill-white" />
                       </a>
+
+                      {canDeleteOrders && (
+                        <button
+                          type="button"
+                          onClick={() => setOrderToDelete(ord)}
+                          disabled={deletingId === ord.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 font-semibold text-[11px] transition-colors cursor-pointer disabled:opacity-50"
+                          title={`Delete order ${ord.orderNumber}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -611,6 +649,101 @@ export const MerchantOrdersView: React.FC<MerchantOrdersViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Delete Order Confirmation Modal */}
+      {orderToDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-order-modal-title"
+          onClick={() => {
+            if (!deletingId) setOrderToDelete(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-3xl border border-[#E8D9CD] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 flex-1 min-w-0">
+                  <h2 id="delete-order-modal-title" className="font-serif text-lg font-bold text-[#2B150A]">
+                    Delete Order {orderToDelete.orderNumber}?
+                  </h2>
+                  <p className="text-xs text-[#66483B] leading-relaxed">
+                    This will permanently remove this order record from the orders list and Cloud Firestore.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[#FBF7F1] border border-[#E8D9CD] text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#7A6458]">Customer / Store</span>
+                  <span className="font-semibold text-[#2B150A] truncate">
+                    {orderToDelete.merchantStoreName || orderToDelete.merchantName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#7A6458]">Status</span>
+                  <span className="font-semibold text-[#2B150A]">{orderToDelete.status}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#7A6458]">Items</span>
+                  <span className="font-mono text-[#2B150A]">{orderToDelete.items?.length || 0}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#E8D9CD]/70">
+                  <span className="text-[#7A6458] font-semibold">Order Total</span>
+                  <span className="font-mono font-bold text-[#8D5037]">
+                    R {(Number(orderToDelete.total) || 0).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {orderToDelete.invoiceId && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    This order is linked to an invoice. Deleting it only removes the order record — any invoices, payments, or credit notes remain untouched.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={Boolean(deletingId)}
+                  onClick={() => setOrderToDelete(null)}
+                  className="px-4 py-2 rounded-full bg-stone-100 hover:bg-stone-200 text-[#2B150A] font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(deletingId)}
+                  onClick={handleConfirmDeleteOrder}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-60 shadow-xs"
+                >
+                  {deletingId === orderToDelete.id ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Order</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
