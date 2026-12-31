@@ -83,6 +83,12 @@ import {
 } from '../utils/cloudMergeHelper';
 import { verifyTotpToken, verifyBackupRecoveryCode } from '../utils/totpClient';
 import { clearBiometricHintForUser, saveBiometricHint } from '../utils/biometricAuth';
+import {
+  computeDueDateFromTerms,
+  isNoDueDate,
+  NO_DUE_DATE_VALUE,
+  resolveAccountPaymentTermsDays,
+} from '../utils/paymentTerms';
 
 export class TwoFactorRequiredError extends Error {
   public readonly code = 'TOTP_REQUIRED';
@@ -2690,7 +2696,12 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       primaryPhone: data.primaryPhone || '',
       primaryContact: data.primaryContact || '',
       creditLimit: Number(data.creditLimit) || 50000,
-      paymentTermsDays: Number(data.paymentTermsDays) || 30,
+      paymentTermsDays:
+        data.paymentTermsDays !== undefined &&
+        data.paymentTermsDays !== null &&
+        String(data.paymentTermsDays).trim() !== ''
+          ? Math.max(0, Math.round(Number(data.paymentTermsDays) || 0))
+          : 30,
       branches: data.branches || [],
       documents: data.documents || [],
       specialRates: data.specialRates,
@@ -2963,6 +2974,15 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const resolvedCustName = targetCustName || custObj?.registeredName || linkedMerchant?.merchantStoreName || linkedMerchant?.name || (currentUser?.role === 'merchant' ? (currentUser.merchantStoreName || currentUser.name) : 'Direct Client');
     const resolvedTradingName = targetTradingName || custObj?.tradingName || linkedMerchant?.merchantStoreName || resolvedCustName;
 
+    const resolvedIssueDate = data.issueDate || data.date || new Date().toISOString().split('T')[0];
+    const resolvedTermsDays = resolveAccountPaymentTermsDays(linkedMerchant, custObj);
+    const resolvedDueDate =
+      data.dueDate !== undefined && data.dueDate !== null && String(data.dueDate).trim() !== ''
+        ? isNoDueDate(data.dueDate)
+          ? NO_DUE_DATE_VALUE
+          : String(data.dueDate).trim()
+        : computeDueDateFromTerms(resolvedIssueDate, resolvedTermsDays);
+
     const newInv: Invoice = {
       id: data.id || 'inv_' + Date.now(),
       invoiceNumber: data.invoiceNumber || `INV-${new Date().getFullYear()}-${String(invoices.length + 1).padStart(4, '0')}`,
@@ -2977,8 +2997,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       merchantEmail,
       deliveryAddress: data.deliveryAddress || custObj?.branches?.[0]?.deliveryAddress || '',
       customerVat: data.customerVat || custObj?.vatNumber || '',
-      issueDate: data.issueDate || data.date || new Date().toISOString().split('T')[0],
-      dueDate: data.dueDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+      issueDate: resolvedIssueDate,
+      dueDate: resolvedDueDate,
       items,
       subtotal: Math.round(subtotal * 100) / 100,
       discount: discountPercent,
@@ -3072,7 +3092,9 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           audience: 'client',
           eventType: 'invoices',
           title: `New Invoice ${newInv.invoiceNumber}`,
-          body: `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued (due ${newInv.dueDate}). Tap to view.`,
+          body: isNoDueDate(newInv.dueDate)
+            ? `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued. Tap to view.`
+            : `Tax invoice for ${company.currency || 'R'}${newInv.grandTotal.toFixed(2)} issued (due ${newInv.dueDate}). Tap to view.`,
           url: '/?view=merchant&tab=invoices',
           tag: `inv-${newInv.id}`,
           targetUserIds: ceoTargetIds.length > 0 ? ceoTargetIds : undefined,
@@ -3492,6 +3514,16 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const invoiceNumber = `INV-${new Date().getFullYear()}-${String(invoices.length + 1).padStart(4, '0')}`;
     const dnNumber = `DN-${new Date().getFullYear()}-${String(deliveryNotes.length + 1).padStart(4, '0')}`;
 
+    const quoteIssueDate = new Date().toISOString().split('T')[0];
+    const quoteCust = customers.find((c) => c.id === quote?.customerId);
+    const quoteMerchant = users.find(
+      (u) =>
+        u.role === 'merchant' &&
+        ((quote?.customerId && (u.customerId === quote.customerId || u.id === quote.customerId)) ||
+          (quote?.customerName && u.merchantStoreName?.toLowerCase() === quote.customerName.toLowerCase()))
+    );
+    const quoteTermsDays = resolveAccountPaymentTermsDays(quoteMerchant, quoteCust);
+
     const newInvoice: Invoice = {
       id: 'inv_' + Date.now(),
       invoiceNumber,
@@ -3502,8 +3534,8 @@ export const ERPProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       branchName: quote?.branchName,
       deliveryAddress: 'Standard Delivery Site',
       customerVat: '',
-      issueDate: new Date().toISOString().split('T')[0],
-      dueDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+      issueDate: quoteIssueDate,
+      dueDate: computeDueDateFromTerms(quoteIssueDate, quoteTermsDays),
       items: quote?.items || [],
       subtotal: quote?.subtotal || 0,
       vatTotal: quote?.vatTotal || 0,

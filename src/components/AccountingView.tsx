@@ -558,7 +558,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({ initialTab = 'ov
         days60,
         days90Plus,
         creditLimit: c.creditLimit || 50000,
-        termsDays: c.paymentTermsDays || 30,
+        termsDays: c.paymentTermsDays !== undefined && c.paymentTermsDays !== null ? c.paymentTermsDays : 30,
       };
     });
   }, [customers, invoices]);

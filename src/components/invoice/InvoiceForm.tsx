@@ -4,6 +4,12 @@ import { Invoice, LineItem, InvoiceCustomerData } from '../../types/erp';
 import { Invoice as LuxuryInvoice } from './Invoice';
 import { CustomerForm } from './CustomerForm';
 import {
+  computeDueDateFromTerms,
+  isNoDueDate,
+  NO_DUE_DATE_VALUE,
+  resolveAccountPaymentTermsDays,
+} from '../../utils/paymentTerms';
+import {
   Plus,
   Trash2,
   Printer,
@@ -415,15 +421,41 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-medium text-[#A69385] mb-1">
-                    Due Date
-                  </label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white font-mono focus:outline-hidden focus:border-[#C98A5B]"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-medium text-[#A69385]">
+                      Due Date
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isNoDueDate(dueDate)) {
+                          const terms = resolveAccountPaymentTermsDays(linkedMerchant, linkedCust);
+                          setDueDate(computeDueDateFromTerms(date, terms ?? 30));
+                        } else {
+                          setDueDate(NO_DUE_DATE_VALUE);
+                        }
+                      }}
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                        isNoDueDate(dueDate)
+                          ? 'bg-[#C98A5B] text-[#120F0D]'
+                          : 'bg-[#221B17] text-[#A69385] hover:text-white'
+                      }`}
+                    >
+                      {isNoDueDate(dueDate) ? 'None (Active)' : 'Set None'}
+                    </button>
+                  </div>
+                  {isNoDueDate(dueDate) ? (
+                    <div className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-dashed border-[#C98A5B]/50 rounded-lg text-[#DE9E74] font-mono font-semibold">
+                      None
+                    </div>
+                  ) : (
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-[#120F0D] border border-[#2C211B] rounded-lg text-white font-mono focus:outline-hidden focus:border-[#C98A5B]"
+                    />
+                  )}
                 </div>
 
                 <div>

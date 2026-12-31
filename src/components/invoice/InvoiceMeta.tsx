@@ -1,5 +1,6 @@
 import React from 'react';
 import { Invoice, BusinessSettings } from '../../types/erp';
+import { formatDueDateDisplay, isNoDueDate, NO_DUE_DATE_VALUE } from '../../utils/paymentTerms';
 
 interface InvoiceMetaProps {
   invoice: Invoice;
@@ -15,8 +16,22 @@ export const InvoiceMeta: React.FC<InvoiceMetaProps> = ({
   creditNoteReference,
 }) => {
   const displayDate = invoice.date || invoice.issueDate || new Date().toISOString().split('T')[0];
-  const displayDueDate = invoice.dueDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
-  const paymentTerms = business.paymentTerms || 'Strictly 30 days from invoice date.';
+  const noDueDate = isNoDueDate(invoice.dueDate);
+  const displayDueDate = formatDueDateDisplay(invoice.dueDate);
+  const computedDiffDays = (() => {
+    if (noDueDate) return null;
+    const m1 = /^(\d{4})-(\d{2})-(\d{2})/.exec(displayDate);
+    const m2 = /^(\d{4})-(\d{2})-(\d{2})/.exec(displayDueDate);
+    if (!m1 || !m2) return null;
+    const d1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+    const d2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+    return Math.round((d2 - d1) / 86400000);
+  })();
+  const paymentTerms = noDueDate
+    ? NO_DUE_DATE_VALUE
+    : computedDiffDays !== null && computedDiffDays >= 0 && computedDiffDays !== 30
+    ? `Payment due within ${computedDiffDays} ${computedDiffDays === 1 ? 'day' : 'days'} from invoice date.`
+    : business.paymentTerms || 'Strictly 30 days from invoice date.';
   const cnList = creditNoteReference
     ? [creditNoteReference]
     : Array.isArray(invoice.creditNoteNumbers)
@@ -98,23 +113,6 @@ export const InvoiceMeta: React.FC<InvoiceMetaProps> = ({
             {paymentTerms}
           </span>
         </div>
-
-        {/* Status Badge */}
-        {invoice.status && (
-          <div className="pt-2">
-            <span
-              className={`inline-block px-2.5 py-0.5 rounded text-[10px] font-mono uppercase font-bold tracking-wider border ${
-                invoice.status === 'Paid'
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                  : invoice.status === 'Partial'
-                  ? 'bg-amber-50 text-amber-900 border-amber-300'
-                  : 'bg-[#FAF6F0] text-[#8C5329] border-[#C98A5B]/50'
-              }`}
-            >
-              Status: {invoice.status}
-            </span>
-          </div>
-        )}
       </div>
     </div>
   );

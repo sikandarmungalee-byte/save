@@ -23,6 +23,7 @@ import {
   Users,
   CheckCircle2,
   ShieldAlert,
+  Calendar,
 } from 'lucide-react';
 import { SpecialRatesModal } from './SpecialRatesModal';
 import {
@@ -30,6 +31,11 @@ import {
   findLinkedCustomerForMerchant,
 } from '../utils/merchantPricing';
 import { evaluateMerchantOutstandingHold } from '../utils/merchantRules';
+import {
+  computeDueDateFromTerms,
+  formatPaymentTermsLabel,
+  resolveAccountPaymentTermsDays,
+} from '../utils/paymentTerms';
 
 interface MerchantsManagementViewProps {
   initialBranchFilter?: string;
@@ -40,7 +46,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   initialBranchFilter = 'ALL',
   initialOpenCreate = false,
 }) => {
-  const { users, createUser, updateUser, deleteUser, invoices, customers } = useERP();
+  const { users, createUser, updateUser, deleteUser, invoices, customers, updateCustomer } = useERP();
 
   const [search, setSearch] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState(initialBranchFilter);
@@ -70,6 +76,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
   const [customMoqUnits, setCustomMoqUnits] = useState('');
   const [customMinOrderValue, setCustomMinOrderValue] = useState('');
   const [outstandingOrderBlockLimit, setOutstandingOrderBlockLimit] = useState('');
+  const [paymentTermsMode, setPaymentTermsMode] = useState<'none' | 'days'>('days');
+  const [paymentTermsDaysInput, setPaymentTermsDaysInput] = useState('30');
 
   // Optional Dual-Login Creation (Create CEO + Staff Ordering login together)
   const [alsoCreateStaffLogin, setAlsoCreateStaffLogin] = useState(false);
@@ -91,6 +99,12 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
 
   // Special Rates modal state
   const [targetMerchantForRates, setTargetMerchantForRates] = useState<User | null>(null);
+
+  // Quick Payment Due Date Terms modal state
+  const [targetMerchantForTerms, setTargetMerchantForTerms] = useState<User | null>(null);
+  const [quickTermsMode, setQuickTermsMode] = useState<'none' | 'days'>('days');
+  const [quickTermsDaysInput, setQuickTermsDaysInput] = useState('30');
+  const [savingQuickTerms, setSavingQuickTerms] = useState(false);
 
   // Default suggested branches
   const PRESET_BRANCHES = [
@@ -202,6 +216,8 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setCustomMoqUnits('');
     setCustomMinOrderValue('');
     setOutstandingOrderBlockLimit('');
+    setPaymentTermsMode('days');
+    setPaymentTermsDaysInput('30');
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -244,6 +260,15 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setOutstandingOrderBlockLimit(
       ceoMerchant.outstandingOrderBlockLimit ? String(ceoMerchant.outstandingOrderBlockLimit) : ''
     );
+    const parentCust = findLinkedCustomerForMerchant(ceoMerchant, customers);
+    const resolvedParentTerms = resolveAccountPaymentTermsDays(ceoMerchant, parentCust);
+    if (resolvedParentTerms === null) {
+      setPaymentTermsMode('none');
+      setPaymentTermsDaysInput('');
+    } else {
+      setPaymentTermsMode('days');
+      setPaymentTermsDaysInput(String(resolvedParentTerms));
+    }
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -281,6 +306,15 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     setOutstandingOrderBlockLimit(
       m.outstandingOrderBlockLimit ? String(m.outstandingOrderBlockLimit) : ''
     );
+    const linkedCustForEdit = findLinkedCustomerForMerchant(m, customers);
+    const resolvedEditTerms = resolveAccountPaymentTermsDays(m, linkedCustForEdit);
+    if (resolvedEditTerms === null) {
+      setPaymentTermsMode('none');
+      setPaymentTermsDaysInput('');
+    } else {
+      setPaymentTermsMode('days');
+      setPaymentTermsDaysInput(String(resolvedEditTerms));
+    }
     setAlsoCreateStaffLogin(false);
     setStaffName('');
     setStaffEmail('');
@@ -333,6 +367,13 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
     const parsedOutstandingLimit = outstandingOrderBlockLimit
       ? Math.max(0, Number(outstandingOrderBlockLimit) || 0)
       : 0;
+    const parsedPaymentTermsDays: number | null =
+      paymentTermsMode === 'none'
+        ? null
+        : (() => {
+            const num = Math.round(Number(paymentTermsDaysInput) || 0);
+            return num <= 0 ? null : num;
+          })();
     const resolvedStoreName =
       merchantStoreName.trim() || linkedCust?.tradingName || `${assignedBranch} Wholesale Depot`;
 
@@ -356,8 +397,14 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
           outstandingOrderBlockLimit: parsedOutstandingLimit,
+          paymentTermsDays: parsedPaymentTermsDays,
           ...(password.trim() ? { password: password.trim() } : {}),
         });
+        if (linkedCust) {
+          await updateCustomer(linkedCust.id, {
+            paymentTermsDays: parsedPaymentTermsDays === null ? 0 : parsedPaymentTermsDays,
+          });
+        }
         setActionBanner({
           type: 'success',
           text: `Updated ${name.trim()} (${merchantAccessLevel === 'staff' ? 'Staff · Ordering Only' : 'Accounts Team · Full Access'}).`,
@@ -385,6 +432,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           customMoqUnits: parsedMoqUnits,
           customMinOrderValue: parsedMinOrderValue,
           outstandingOrderBlockLimit: parsedOutstandingLimit,
+          paymentTermsDays: parsedPaymentTermsDays,
           specialRates: linkedCust?.specialRates || parentCeo?.specialRates,
           specialDiscountPercent: linkedCust?.specialDiscountPercent ?? parentCeo?.specialDiscountPercent,
           permissions: {
@@ -423,6 +471,7 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
             customMoqUnits: parsedMoqUnits,
             customMinOrderValue: parsedMinOrderValue,
             outstandingOrderBlockLimit: parsedOutstandingLimit,
+            paymentTermsDays: parsedPaymentTermsDays,
             specialRates: linkedCust?.specialRates,
             specialDiscountPercent: linkedCust?.specialDiscountPercent,
             permissions: {
@@ -450,11 +499,79 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
           });
         }
       }
+      if (linkedCust && !editingMerchant) {
+        await updateCustomer(linkedCust.id, {
+          paymentTermsDays: parsedPaymentTermsDays === null ? 0 : parsedPaymentTermsDays,
+        });
+      }
       setIsModalOpen(false);
     } catch (err: any) {
       setFormError(err.message || 'Failed to save merchant.');
     } finally {
       setFormLoading(false);
+    }
+  };
+
+  const openQuickTermsModal = (m: User) => {
+    const linkedCust = findLinkedCustomerForMerchant(m, customers);
+    const resolved = resolveAccountPaymentTermsDays(m, linkedCust);
+    setTargetMerchantForTerms(m);
+    if (resolved === null) {
+      setQuickTermsMode('none');
+      setQuickTermsDaysInput('');
+    } else {
+      setQuickTermsMode('days');
+      setQuickTermsDaysInput(String(resolved));
+    }
+  };
+
+  const handleSaveQuickTerms = async (modeOverride?: 'none' | 'days', daysOverride?: number) => {
+    if (!targetMerchantForTerms || savingQuickTerms) return;
+    const mode = modeOverride ?? quickTermsMode;
+    const nextDays: number | null =
+      mode === 'none'
+        ? null
+        : (() => {
+            const raw = daysOverride !== undefined ? daysOverride : Number(quickTermsDaysInput);
+            const rounded = Math.round(raw || 0);
+            return rounded <= 0 ? null : rounded;
+          })();
+
+    setSavingQuickTerms(true);
+    try {
+      const m = targetMerchantForTerms;
+      const linkedCust = findLinkedCustomerForMerchant(m, customers);
+      await updateUser(m.id, { paymentTermsDays: nextDays });
+
+      // Keep paired logins & linked customer record in sync so auto-generated invoices always match
+      const pairedMerchants = merchantUsers.filter(
+        (u) =>
+          u.id !== m.id &&
+          ((m.customerId && u.customerId === m.customerId) ||
+            u.linkedCeoUserId === m.id ||
+            (m.linkedCeoUserId && (u.id === m.linkedCeoUserId || u.linkedCeoUserId === m.linkedCeoUserId)))
+      );
+      for (const peer of pairedMerchants) {
+        await updateUser(peer.id, { paymentTermsDays: nextDays });
+      }
+      if (linkedCust) {
+        await updateCustomer(linkedCust.id, {
+          paymentTermsDays: nextDays === null ? 0 : nextDays,
+        });
+      }
+
+      setActionBanner({
+        type: 'success',
+        text: `Payment due date for ${m.merchantStoreName || m.name} set to ${formatPaymentTermsLabel(nextDays)}.`,
+      });
+      setTargetMerchantForTerms(null);
+    } catch (err: any) {
+      setActionBanner({
+        type: 'error',
+        text: err?.message || 'Failed to update payment due date terms.',
+      });
+    } finally {
+      setSavingQuickTerms(false);
     }
   };
 
@@ -833,6 +950,27 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                             <span>+ Staff Login</span>
                           </button>
                         )}
+
+                        <button
+                          onClick={() => openQuickTermsModal(m)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            resolveAccountPaymentTermsDays(m, findLinkedCustomerForMerchant(m, customers)) === null
+                              ? 'bg-stone-800 hover:bg-stone-700 text-stone-200 border-stone-600'
+                              : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35'
+                          }`}
+                          title="Quick-set invoice payment due date (days or None)"
+                        >
+                          <Calendar className="w-3 h-3" />
+                          <span>
+                            {(() => {
+                              const resolved = resolveAccountPaymentTermsDays(
+                                m,
+                                findLinkedCustomerForMerchant(m, customers)
+                              );
+                              return resolved === null ? 'Due: None' : `Due: ${resolved}d`;
+                            })()}
+                          </span>
+                        </button>
 
                         <button
                           onClick={() => setTargetMerchantForRates(m)}
@@ -1324,6 +1462,72 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
                 </div>
               </div>
 
+              {/* Invoice Payment Due Date Terms */}
+              <div className="p-4 rounded-xl bg-[#221B17] border border-[#3A2D25] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-serif font-bold uppercase tracking-wider text-[#DE9E74] flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-[#C98A5B] shrink-0" />
+                    <span>Invoice Payment Due Date Terms</span>
+                  </label>
+                  <span className="text-[10px] font-mono text-amber-200">
+                    {paymentTermsMode === 'none'
+                      ? 'Shows: None'
+                      : `Auto due: +${Math.max(0, Math.round(Number(paymentTermsDaysInput) || 0))} days`}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#A69385]">
+                  When an invoice is auto-generated from an order or quote for this account, the due date is set automatically. Choose <strong className="text-white">None</strong> to display <strong className="text-white">None</strong> on invoices.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentTermsMode('none');
+                      setPaymentTermsDaysInput('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      paymentTermsMode === 'none'
+                        ? 'bg-[#C98A5B] text-[#120F0D] border-[#C98A5B]'
+                        : 'bg-[#120F0D] text-[#EDE6DE] border-[#2C211B] hover:border-[#C98A5B]/50'
+                    }`}
+                  >
+                    None
+                  </button>
+                  {[3, 7, 14, 30].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setPaymentTermsMode('days');
+                        setPaymentTermsDaysInput(String(d));
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        paymentTermsMode === 'days' && Number(paymentTermsDaysInput) === d
+                          ? 'bg-[#C98A5B] text-[#120F0D] border-[#C98A5B]'
+                          : 'bg-[#120F0D] text-[#EDE6DE] border-[#2C211B] hover:border-[#C98A5B]/50'
+                      }`}
+                    >
+                      {d} Days
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      value={paymentTermsMode === 'days' ? paymentTermsDaysInput : ''}
+                      onChange={(e) => {
+                        setPaymentTermsMode('days');
+                        setPaymentTermsDaysInput(e.target.value);
+                      }}
+                      placeholder="Custom"
+                      className="w-20 px-2.5 py-1.5 bg-[#120F0D] border border-[#2C211B] focus:border-[#C98A5B] rounded-lg text-xs text-white font-mono outline-none"
+                    />
+                    <span className="text-[11px] text-[#A69385]">days</span>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-[#A69385] mb-1">
                   Account Status
@@ -1484,6 +1688,136 @@ export const MerchantsManagementView: React.FC<MerchantsManagementViewProps> = (
         onClose={() => setTargetMerchantForRates(null)}
         merchant={targetMerchantForRates}
       />
+
+      {/* Quick Payment Due Date Terms Modal */}
+      {targetMerchantForTerms && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!savingQuickTerms) setTargetMerchantForTerms(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#1A1411] border border-[#C98A5B]/40 rounded-2xl p-6 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#2C211B] pb-4">
+              <div>
+                <h3 className="text-lg font-serif font-bold text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#C98A5B]" />
+                  <span>Payment Due Date Terms</span>
+                </h3>
+                <p className="text-xs text-[#A69385] mt-1">
+                  {targetMerchantForTerms.merchantStoreName || targetMerchantForTerms.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTargetMerchantForTerms(null)}
+                className="text-[#8A776B] hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-xs text-[#C5B7AC] leading-relaxed">
+                Pick a preset or enter custom days. Auto-generated invoices for this merchant will automatically calculate the due date—or show <strong className="text-white">None</strong> when set to None.
+              </p>
+
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={savingQuickTerms}
+                  onClick={() => {
+                    setQuickTermsMode('none');
+                    setQuickTermsDaysInput('');
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    quickTermsMode === 'none'
+                      ? 'bg-[#C98A5B] text-[#120F0D] border-[#C98A5B]'
+                      : 'bg-[#120F0D] text-[#EDE6DE] border-[#2C211B] hover:border-[#C98A5B]/50'
+                  }`}
+                >
+                  None
+                </button>
+                {[3, 7, 14, 21, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={savingQuickTerms}
+                    onClick={() => {
+                      setQuickTermsMode('days');
+                      setQuickTermsDaysInput(String(d));
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      quickTermsMode === 'days' && Number(quickTermsDaysInput) === d
+                        ? 'bg-[#C98A5B] text-[#120F0D] border-[#C98A5B]'
+                        : 'bg-[#120F0D] text-[#EDE6DE] border-[#2C211B] hover:border-[#C98A5B]/50'
+                    }`}
+                  >
+                    {d} Days
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <label className="text-xs text-[#A69385] whitespace-nowrap">Custom days:</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={quickTermsMode === 'days' ? quickTermsDaysInput : ''}
+                  onChange={(e) => {
+                    setQuickTermsMode('days');
+                    setQuickTermsDaysInput(e.target.value);
+                  }}
+                  placeholder="e.g. 5"
+                  className="flex-1 px-3 py-2 bg-[#120F0D] border border-[#2C211B] focus:border-[#C98A5B] rounded-lg text-xs text-white font-mono outline-none"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#221B17] border border-[#3A2D25] text-xs flex items-center justify-between gap-2">
+                <span className="text-[#A69385]">Preview on invoice issued today:</span>
+                <span className="font-mono font-bold text-[#DE9E74]">
+                  {(() => {
+                    const today = new Date().toISOString().split('T')[0];
+                    const terms =
+                      quickTermsMode === 'none'
+                        ? null
+                        : (() => {
+                            const n = Math.round(Number(quickTermsDaysInput) || 0);
+                            return n <= 0 ? null : n;
+                          })();
+                    return computeDueDateFromTerms(today, terms);
+                  })()}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#2C211B]">
+              <button
+                type="button"
+                disabled={savingQuickTerms}
+                onClick={() => setTargetMerchantForTerms(null)}
+                className="px-4 py-2 rounded-lg text-xs text-[#A69385] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingQuickTerms}
+                onClick={() => handleSaveQuickTerms()}
+                className="px-5 py-2 rounded-lg bg-[#C98A5B] hover:bg-[#B87A4D] text-[#120F0D] font-bold text-xs cursor-pointer disabled:opacity-60"
+              >
+                {savingQuickTerms ? 'Saving...' : 'Save Due Terms'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

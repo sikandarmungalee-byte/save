@@ -77,11 +77,6 @@ export const InvoiceHeader: React.FC<InvoiceHeaderProps> = ({ business }) => {
                 VAT: <span className="font-mono font-medium text-[#23170F]">{business.vatNumber}</span>
               </span>
             )}
-            {business.registrationNumber && business.registrationNumber.trim() !== '' && (
-              <span className="text-[#6E5B4F] sm:ml-2 block sm:inline">
-                Reg: <span className="font-mono text-[#23170F]">{business.registrationNumber}</span>
-              </span>
-            )}
           </div>
         </div>
       </div>

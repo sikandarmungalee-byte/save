@@ -122,7 +122,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
       primaryPhone: c.primaryPhone,
       primaryContact: c.primaryContact,
       creditLimit: c.creditLimit ? String(c.creditLimit) : '',
-      paymentTermsDays: c.paymentTermsDays ? String(c.paymentTermsDays) : '',
+      paymentTermsDays:
+        c.paymentTermsDays !== undefined && c.paymentTermsDays !== null
+          ? String(c.paymentTermsDays)
+          : '',
       notes: c.notes || '',
     });
     setIsCustomerModalOpen(true);
@@ -131,6 +134,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerForm.registeredName) return;
+    const rawTerms = customerForm.paymentTermsDays.trim();
+    const resolvedTermsDays =
+      rawTerms === '' ? 0 : Math.max(0, Math.round(Number(rawTerms) || 0));
 
     if (editingCustomerId) {
       const updated = await updateCustomer(editingCustomerId, {
@@ -145,7 +151,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
         primaryPhone: customerForm.primaryPhone,
         primaryContact: customerForm.primaryContact,
         creditLimit: parseFloat(customerForm.creditLimit) || 0,
-        paymentTermsDays: parseInt(customerForm.paymentTermsDays) || 30,
+        paymentTermsDays: resolvedTermsDays,
         notes: customerForm.notes,
       } as any);
       if (selectedCustomer?.id === editingCustomerId) {
@@ -162,7 +168,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
         primaryPhone: customerForm.primaryPhone,
         primaryContact: customerForm.primaryContact,
         creditLimit: parseFloat(customerForm.creditLimit) || 0,
-        paymentTermsDays: parseInt(customerForm.paymentTermsDays) || 30,
+        paymentTermsDays: resolvedTermsDays,
         notes: customerForm.notes,
         branches: [],
         documents: [],
@@ -685,9 +691,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                 <div>
                   <span className="text-neutral-500 block text-[10px] uppercase font-mono">Payment Terms</span>
                   <span className="text-[#DE9E74] font-bold font-mono text-sm">
-                    {selectedCustomer.paymentTermsDays} Days
+                    {!selectedCustomer.paymentTermsDays || selectedCustomer.paymentTermsDays <= 0
+                      ? 'None'
+                      : `${selectedCustomer.paymentTermsDays} ${selectedCustomer.paymentTermsDays === 1 ? 'Day' : 'Days'}`}
                   </span>
-                  <div className="text-neutral-400 text-[11px]">From statement issue</div>
+                  <div className="text-neutral-400 text-[11px]">
+                    {!selectedCustomer.paymentTermsDays || selectedCustomer.paymentTermsDays <= 0
+                      ? 'No due date on invoices'
+                      : 'From invoice issue date'}
+                  </div>
                 </div>
               </div>
 
@@ -1063,14 +1075,28 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ initialOpenCreate 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-neutral-300 mb-1">
-                    Payment Terms (Days)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-neutral-300">
+                      Payment Terms (Days)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCustomerForm({ ...customerForm, paymentTermsDays: '0' })}
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                        customerForm.paymentTermsDays === '0' || customerForm.paymentTermsDays.trim() === ''
+                          ? 'bg-[#C98A5B] text-neutral-950'
+                          : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
+                      }`}
+                    >
+                      None
+                    </button>
+                  </div>
                   <input
                     type="number"
+                    min="0"
                     value={customerForm.paymentTermsDays}
                     onChange={(e) => setCustomerForm({ ...customerForm, paymentTermsDays: e.target.value })}
-                    placeholder="e.g. 30"
+                    placeholder="0 = None, or e.g. 3, 7, 30"
                     className="w-full px-3 py-2 text-xs bg-neutral-800 border border-neutral-700 rounded text-white font-mono placeholder-neutral-500"
                   />
                 </div>

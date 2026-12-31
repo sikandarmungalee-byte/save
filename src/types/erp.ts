@@ -88,6 +88,7 @@ export interface User {
   customMoqUnits?: number;    // Optional per-merchant total minimum order quantity (packs/units)
   customMinOrderValue?: number; // Optional per-merchant minimum order amount (R)
   outstandingOrderBlockLimit?: number; // Optional per-merchant unpaid invoice limit (R); ordering is blocked when outstanding >= this amount until settled
+  paymentTermsDays?: number | null; // Optional per-merchant invoice payment due terms in days (null or 0 = None / no due date)
   specialRates?: Record<string, number>; // Custom per-product (or productId___sizeId) unit prices for this merchant
   specialDiscountPercent?: number; // Optional blanket % discount when no per-product override is set
   totpEnabled?: boolean; // Google Authenticator 2-Step Verification active
